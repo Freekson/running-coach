@@ -25,6 +25,7 @@
   --color-sleep-awake: #c4a073;
   --shadow-overlay: 0 4px 12px rgb(0 0 0 / 18%);
   --icon-gap: 8px;
+  --action-gap: 12px;
   --control-height: 40px;
   --control-height-compact: 36px;
   --control-padding-block: 7px;

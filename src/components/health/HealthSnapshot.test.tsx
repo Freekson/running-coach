@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import type { HealthSnapshotData } from '@/lib/health-snapshot'
 import { HealthSnapshot } from './HealthSnapshot'
+import styles from './health-snapshot.module.scss'
 
 const empty: HealthSnapshotData = {
   restingHr: null,
@@ -38,6 +39,105 @@ it('renders the compact dashboard preview with verified sleep score and an Open 
   expect(markup).toContain('lucide-bed-double')
   expect(markup).toContain('lucide-moon-star')
   expect(markup).toContain('href="/app/health"')
+})
+
+it.each([
+  {
+    name: 'never checked',
+    data: empty,
+    status: 'Not checked yet',
+    explanation: 'Sync health data to check',
+    loading: false,
+  },
+  {
+    name: 'checked empty',
+    data: { ...empty, restingHrChecked: true, sleepChecked: true },
+    status: 'No data',
+    explanation: 'No verified measurement available',
+    loading: false,
+  },
+  {
+    name: 'unavailable',
+    data: null,
+    status: 'Unavailable',
+    explanation: 'Saved health data could not be loaded',
+    loading: false,
+  },
+  {
+    name: 'loading',
+    data: null,
+    status: 'Loading…',
+    explanation: 'Loading saved health data',
+    loading: true,
+  },
+])(
+  'keeps three neutral placeholders with truthful descriptions when $name',
+  ({ data, status, explanation, loading }) => {
+    const markup = renderToStaticMarkup(
+      <HealthSnapshot
+        data={data}
+        asOfInstant="2026-11-08T12:00:00Z"
+        variant="compact"
+        loading={loading}
+      />,
+    )
+    expect(markup.match(/<dd>/g)).toHaveLength(3)
+    expect(markup.match(new RegExp(`class="${styles.emptyValue}"`, 'g'))).toHaveLength(3)
+    expect(markup).toContain('aria-hidden="true">—</span>')
+    expect(markup).toContain(status)
+    expect(markup).toContain(explanation)
+    expect(markup).not.toContain('0 bpm')
+    expect(markup).not.toContain('0 /100')
+    if (loading) {
+      expect(markup).toContain('aria-busy="true"')
+      expect(markup).not.toContain('<a ')
+    }
+    if (data === null && !loading) expect(markup).toContain('href="/app/dashboard"')
+  },
+)
+
+it('preserves measured zero sleep and sleep score alongside a missing HR', () => {
+  const zero = { value: 0, date: '2026-11-08', timezone: 'UTC', fetchedAt: '2026-11-08T08:00:00Z' }
+  const markup = renderToStaticMarkup(
+    <HealthSnapshot
+      data={{ ...empty, sleep: zero, sleepScore: zero, sleepChecked: true }}
+      asOfInstant="2026-11-08T12:00:00Z"
+      variant="compact"
+    />,
+  )
+  expect(markup).toContain('0 h 0 min')
+  expect(markup).toContain('0 /100')
+  expect(markup.match(new RegExp(`class="${styles.emptyValue}"`, 'g'))).toHaveLength(1)
+})
+
+it('explains failed sleep checks for both missing sleep metrics without hiding saved values', () => {
+  const markup = renderToStaticMarkup(
+    <HealthSnapshot
+      data={empty}
+      asOfInstant="2026-11-08T12:00:00Z"
+      variant="compact"
+      failedSleepDate="2026-11-07"
+    />,
+  )
+  expect(markup.match(/Request failed/g)).toHaveLength(2)
+  expect(markup.match(/Garmin could not check 2026-11-07/g)).toHaveLength(2)
+  const saved = renderToStaticMarkup(
+    <HealthSnapshot
+      data={{
+        ...empty,
+        sleep: {
+          value: 25_200_000,
+          date: '2026-11-07',
+          timezone: 'UTC',
+          fetchedAt: '2026-11-08T08:00:00Z',
+        },
+      }}
+      asOfInstant="2026-11-08T12:00:00Z"
+      variant="compact"
+      failedSleepDate="2026-11-07"
+    />,
+  )
+  expect(saved).toContain('7 h 0 min')
 })
 
 function render(data: HealthSnapshotData, asOfInstant = '2026-11-08T12:00:00.000Z') {

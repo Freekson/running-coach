@@ -139,7 +139,8 @@ it('clears the chart highlight and restores current-week statistics after hover 
 it('keeps each section usable when another read fails and works without activities or health', async () => {
   await act(async () => root.render(<DashboardContent {...props} overview={null} health={null} />))
   expect(host.textContent).toContain('Training overview unavailable')
-  expect(host.textContent).toContain('Health snapshot unavailable')
+  expect(host.textContent).toContain('Saved health data could not be loaded')
+  expect(host.querySelectorAll('[aria-labelledby="health-snapshot-heading"] dd')).toHaveLength(3)
   expect(host.textContent).toContain('Evening run')
   await act(async () =>
     root.render(

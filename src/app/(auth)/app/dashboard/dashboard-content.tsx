@@ -162,11 +162,7 @@ export function DashboardContent({
         ) : (
           <SectionError title="Recent activities" />
         )}
-        {health ? (
-          <HealthSnapshot data={health} asOfInstant={asOfInstant} variant="compact" />
-        ) : (
-          <SectionError title="Health snapshot" />
-        )}
+        <HealthSnapshot data={health} asOfInstant={asOfInstant} variant="compact" />
       </div>
       <GarminSyncPanel initial={sync} asOfInstant={asOfInstant} />
     </main>

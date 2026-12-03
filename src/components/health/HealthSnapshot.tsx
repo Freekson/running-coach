@@ -37,6 +37,7 @@ function Measurement({
   checked,
   failedDate,
   compact = false,
+  state = 'ready',
   icon: Icon,
 }: {
   label: string
@@ -47,8 +48,29 @@ function Measurement({
   checked: boolean
   failedDate?: string | null
   compact?: boolean
+  state?: 'ready' | 'loading' | 'unavailable'
   icon?: LucideIcon
 }) {
+  const emptyLabel =
+    state === 'loading'
+      ? 'Loading…'
+      : state === 'unavailable'
+        ? 'Unavailable'
+        : failedDate
+          ? 'Request failed'
+          : checked
+            ? 'No data'
+            : 'Not checked yet'
+  const explanation =
+    state === 'loading'
+      ? 'Loading saved health data'
+      : state === 'unavailable'
+        ? 'Saved health data could not be loaded. Try again.'
+        : failedDate
+          ? `Garmin could not check ${failedDate}; retry the saved sync`
+          : checked
+            ? 'No verified measurement available'
+            : 'Sync health data to check'
   const stale = reading
     ? Date.parse(`${localDay(asOfInstant, reading.timezone)}T12:00:00Z`) -
         Date.parse(`${reading.date}T12:00:00Z`) >
@@ -61,26 +83,25 @@ function Measurement({
         {label}
       </dt>
       <dd>
-        {reading
-          ? `${format(reading.value)}${unit ? ` ${unit}` : ''}`
-          : failedDate
-            ? 'Request failed'
-            : checked
-              ? 'No data'
-              : 'Not checked yet'}
+        {reading ? (
+          `${format(reading.value)}${unit ? ` ${unit}` : ''}`
+        ) : compact ? (
+          <>
+            <span className={styles.emptyValue} aria-hidden="true">
+              —
+            </span>
+            <span className={styles.visuallyHidden}>{explanation}</span>
+          </>
+        ) : (
+          emptyLabel
+        )}
       </dd>
       {!compact && (
         <p>
-          {reading
-            ? `${reading.date} · Garmin${stale ? ' · Older reading' : ''}`
-            : failedDate
-              ? `Garmin could not check ${failedDate}; retry the saved sync`
-              : checked
-                ? 'No verified measurement available'
-                : 'Sync health data to check'}
+          {reading ? `${reading.date} · Garmin${stale ? ' · Older reading' : ''}` : explanation}
         </p>
       )}
-      {compact && stale && <p>Older reading</p>}
+      {compact && <p>{reading ? (stale ? 'Older reading' : null) : emptyLabel}</p>}
       {!compact && reading && <p>Date timezone: {reading.timezone} (inferred)</p>}
     </div>
   )
@@ -92,18 +113,22 @@ export function HealthSnapshot({
   asOfInstant,
   failedSleepDate,
   variant = 'default',
+  loading = false,
 }: {
-  data: HealthSnapshotData
+  data: HealthSnapshotData | null
   asOfInstant: string
   failedSleepDate?: string | null
   variant?: 'default' | 'compact'
+  loading?: boolean
 }) {
   const clientReady = useClientReady()
+  const state = loading ? 'loading' : data ? 'ready' : 'unavailable'
   return (
     <Card
       as="section"
       className={`${styles.card} ${variant === 'compact' ? styles.compact : ''}`}
       aria-labelledby="health-snapshot-heading"
+      aria-busy={loading || undefined}
     >
       <SectionHeading
         icon={variant === 'compact' ? Heart : HeartPulse}
@@ -114,24 +139,26 @@ export function HealthSnapshot({
       <dl className={styles.grid}>
         <Measurement
           label={variant === 'compact' ? 'Resting HR' : 'Resting heart rate'}
-          reading={data.restingHr}
+          reading={loading ? null : (data?.restingHr ?? null)}
           unit="bpm"
           format={(value) => String(value)}
           asOfInstant={asOfInstant}
-          checked={data.restingHrChecked}
+          checked={data?.restingHrChecked ?? false}
+          state={state}
           compact={variant === 'compact'}
           icon={variant === 'compact' ? HeartPulse : undefined}
         />
         <Measurement
           label={variant === 'compact' ? 'Sleep' : 'Sleep duration'}
-          reading={data.sleep}
+          reading={loading ? null : (data?.sleep ?? null)}
           unit=""
           format={(value) => {
             const minutes = Math.round(value / 60_000)
             return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
           }}
           asOfInstant={asOfInstant}
-          checked={data.sleepChecked}
+          checked={data?.sleepChecked ?? false}
+          state={state}
           failedDate={failedSleepDate}
           compact={variant === 'compact'}
           icon={variant === 'compact' ? BedDouble : undefined}
@@ -139,11 +166,13 @@ export function HealthSnapshot({
         {variant === 'compact' && (
           <Measurement
             label="Sleep Score"
-            reading={data.sleepScore ?? null}
+            reading={loading ? null : (data?.sleepScore ?? null)}
             unit="/100"
             format={String}
             asOfInstant={asOfInstant}
-            checked={data.sleepChecked}
+            checked={data?.sleepChecked ?? false}
+            failedDate={failedSleepDate}
+            state={state}
             compact
             icon={MoonStar}
           />
@@ -151,7 +180,7 @@ export function HealthSnapshot({
       </dl>
       {variant !== 'compact' && (
         <p className={styles.note}>
-          {data.lastUpdatedAt
+          {data?.lastUpdatedAt
             ? `Last Garmin health check: ${clientReady ? (formatLocalDateTime(data.lastUpdatedAt) ?? 'Time unavailable') : 'Loading local time…'}`
             : 'No Garmin health check yet.'}
         </p>
@@ -162,10 +191,17 @@ export function HealthSnapshot({
             <Info size={20} strokeWidth={2} aria-hidden="true" focusable="false" />
             Latest health metrics from Garmin. View full trends in Health.
           </p>
-          <Link href="/app/health">
-            Open Health{' '}
-            <ArrowRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-          </Link>
+          {loading ? (
+            <span className={styles.loadingLink}>
+              Open Health{' '}
+              <ArrowRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
+            </span>
+          ) : (
+            <Link href={state === 'unavailable' ? '/app/dashboard' : '/app/health'}>
+              {state === 'unavailable' ? 'Try again' : 'Open Health'}{' '}
+              <ArrowRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
+            </Link>
+          )}
         </footer>
       )}
     </Card>

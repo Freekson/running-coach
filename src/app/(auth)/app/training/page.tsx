@@ -17,6 +17,7 @@ import { getAppUser } from '../access'
 import { AppShell } from '../app-shell'
 import { ActivitySyncPanel } from './activity-sync-panel'
 import { ActivityHistory } from './activity-history'
+import { TrainingPlanActions } from './training-plan-actions'
 import styles from './training.module.scss'
 
 const unavailable: GarminSyncState = {
@@ -62,10 +63,7 @@ export default async function TrainingPage({
           <div>
             <h1>Activity History</h1>
             <p>Browse and filter your imported workouts.</p>
-            <ButtonLink href="/app/training/plan/new">Create training plan</ButtonLink>
-            <ButtonLink href="/app/training/plan/refresh" variant="secondary">
-              Refresh approved plan
-            </ButtonLink>
+            <TrainingPlanActions />
           </div>
           <ActivitySyncPanel
             initial={sync.status === 'fulfilled' ? sync.value : unavailable}

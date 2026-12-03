@@ -61,10 +61,37 @@
   .measurement dd {
     font-size: clamp(1.125rem, 2vw, 1.75rem);
     font-variant-numeric: tabular-nums;
+    line-height: var(--type-leading-compact);
+    min-height: 2.8em;
+    display: flex;
+    align-items: center;
+    overflow-wrap: anywhere;
+  }
+  .measurement dt {
+    min-height: 2.8em;
+    line-height: var(--type-leading-compact);
+    svg {
+      flex: none;
+    }
+  }
+  .emptyValue {
+    color: var(--color-text-muted);
+    font-size: var(--type-size-body);
+    font-weight: var(--type-weight-regular);
   }
   .measurement p {
     font-size: var(--type-size-caption);
+    min-height: 3.1em;
   }
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .footer {
@@ -87,10 +114,13 @@
   svg {
     flex: none;
   }
-  a {
+  a,
+  .loadingLink {
     display: inline-flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--icon-gap);
+    min-inline-size: 8rem;
     white-space: nowrap;
   }
 }
@@ -103,5 +133,14 @@
     border-left: 0;
     border-top: 1px solid var(--color-border);
     padding: 12px 0 0;
+  }
+  .compact .measurement dt {
+    min-height: 1.4em;
+  }
+  .compact .measurement dd {
+    min-height: 1.4em;
+  }
+  .compact .measurement p {
+    min-height: 1.55em;
   }
 }

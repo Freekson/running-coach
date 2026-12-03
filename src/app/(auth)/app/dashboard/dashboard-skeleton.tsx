@@ -1,4 +1,5 @@
 import { Card } from '@/components/ui/Card'
+import { HealthSnapshot } from '@/components/health/HealthSnapshot'
 import styles from './dashboard.module.scss'
 import skeleton from './dashboard-skeleton.module.scss'
 
@@ -89,18 +90,7 @@ export function DashboardSkeleton() {
               ))}
             </div>
           </Card>
-          <Card className={`${styles.card} ${skeleton.health}`}>
-            <TitleSkeleton />
-            <div className={skeleton.healthMetrics}>
-              {Array.from({ length: 3 }, (_, index) => (
-                <div key={index}>
-                  <span className={skeleton.line} />
-                  <span className={skeleton.value} />
-                </div>
-              ))}
-            </div>
-            <span className={skeleton.line} />
-          </Card>
+          <HealthSnapshot data={null} asOfInstant="" variant="compact" loading />
         </div>
         <Card className={`${styles.card} ${styles.cardHeader}`}>
           <TitleSkeleton />

@@ -54,6 +54,8 @@ Keep source copy and Storybook examples in English unless an issue explicitly re
 
 ## Reusable patterns
 
+Action groups use `--action-gap` (12px) for space between controls and wrap onto new rows when needed.
+
 ### Dialogs
 
 Use shared `Dialog` for modal content and `ConfirmDialog` for explicit neutral or destructive decisions. Both use the browser's modal `<dialog>` behavior for focus trapping and focus restoration. Provide a clear title, optional description, and an `onClose` handler that clears sensitive one-time content. Set `pending` during mutations to disable confirmation and prevent Escape, backdrop, or close-button dismissal until the response resolves. Keep primary and cancel actions labeled with concrete verbs.

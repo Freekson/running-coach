@@ -26,6 +26,8 @@
   --shadow-overlay: 0 4px 12px rgb(0 0 0 / 18%);
   --icon-gap: 8px;
   --action-gap: 12px;
+  --card-padding: clamp(1.125rem, 2.5vw, 1.5rem);
+  --card-gap: 1rem;
   --control-height: 40px;
   --control-height-compact: 36px;
   --control-padding-block: 7px;
@@ -168,6 +170,22 @@ a:active {
 .button--secondary:active {
   background: var(--color-surface-raised);
   color: var(--color-text);
+}
+
+.button--destructive {
+  border-color: var(--color-error);
+  background: var(--color-error);
+  color: var(--color-bg);
+}
+
+.button--destructive:hover {
+  background: color-mix(in srgb, var(--color-error) 88%, var(--color-text));
+  color: var(--color-bg);
+}
+
+.button--destructive:active {
+  background: color-mix(in srgb, var(--color-error) 82%, var(--color-surface));
+  color: var(--color-bg);
 }
 
 .button:disabled,

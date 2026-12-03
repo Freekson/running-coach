@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { createNavigation, useRouter } from '@storybook/nextjs-vite/navigation.mock'
 import { ToastProvider } from '@/components/ui/Toast'
 import { MeasurementSystemProvider } from '../measurement-system-provider'
 import { AthleteSettings } from './athlete-settings'
@@ -6,6 +7,10 @@ import { AthleteSettings } from './athlete-settings'
 const meta = {
   title: 'Athlete/Settings',
   component: AthleteSettings,
+  beforeEach: () => {
+    // Match the connection stories' Next 16 App Router mock.
+    useRouter.mockReturnValue({ ...createNavigation({}), bfcacheId: 'b0' })
+  },
   render: (args) => (
     <ToastProvider>
       <MeasurementSystemProvider initialSystem={args.initial.profile.measurementSystem}>

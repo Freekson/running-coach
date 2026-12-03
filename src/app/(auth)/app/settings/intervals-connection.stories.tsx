@@ -71,6 +71,13 @@ export const DeliveryNeedsAttention: Story = {
     deliveryInitial: { status: 'FAILED', source: null, verifiedAt: null },
   },
 }
+export const DeliveryPreparing: Story = {
+  ...Connected,
+  args: {
+    ...Connected.args,
+    deliveryInitial: { status: 'CHECKING', source: null, verifiedAt: null },
+  },
+}
 export const Narrow: Story = {
   ...Connected,
   decorators: [
@@ -80,4 +87,11 @@ export const Narrow: Story = {
       </div>
     ),
   ],
+}
+export const NarrowNotConfigured: Story = {
+  decorators: Narrow.decorators,
+}
+export const NarrowDeliveryPrepared: Story = {
+  ...DeliveryPrepared,
+  decorators: Narrow.decorators,
 }

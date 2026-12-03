@@ -149,7 +149,7 @@ export function ConfirmDialog({
             Cancel
           </Button>
           <Button
-            className={variant === 'destructive' ? styles.destructive : undefined}
+            variant={variant === 'destructive' ? 'destructive' : 'primary'}
             onClick={onConfirm}
             loading={props.pending}
           >

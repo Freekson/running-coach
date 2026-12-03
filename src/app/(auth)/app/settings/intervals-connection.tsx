@@ -109,6 +109,11 @@ function IntervalsConnectionPanel({
   const displayedError = error || deliveryError
   const saved = connection.status !== 'DISCONNECTED'
   const connected = connection.status === 'CONNECTED'
+  const prerequisite = !saved
+    ? 'Connect your account to test calendar access and prepare workout delivery.'
+    : connection.status === 'ERROR'
+      ? 'Replace your key to prepare workout delivery, or test it again to check access.'
+      : null
   const label = connected
     ? 'Connected'
     : connection.status === 'KEY_SAVED'
@@ -250,7 +255,7 @@ function IntervalsConnectionPanel({
         <SectionHeading
           icon={CalendarArrowUp}
           title="Intervals.icu"
-          subtitle="Outbound scheduled workout delivery"
+          subtitle="Send approved workouts to your Intervals.icu calendar."
           level={2}
         />
         <Badge
@@ -267,22 +272,12 @@ function IntervalsConnectionPanel({
       </div>
       <p>
         {connected
-          ? 'Calendar access verified. Garmin forwarding settings and watch delivery are not verified.'
+          ? 'Calendar access verified. Garmin forwarding and watch delivery are not verified.'
           : connection.status === 'KEY_SAVED'
-            ? 'Key saved. Test the connection to confirm calendar access.'
+            ? 'Test the saved key to confirm calendar access.'
             : saved
-              ? 'The saved key was rejected or is unavailable. It may be invalid, expired or revoked. Replace it to reconnect.'
-              : 'Add a key from your own account to enable connection testing.'}
-      </p>
-      <p>
-        Connect your own Intervals.icu account for planned workouts. Garmin Activity/Health Sync now
-        imports completed data independently and requires no Intervals.icu account.
-      </p>
-      <p>
-        Preparing or publishing pace workouts may configure missing delivery settings in your
-        Intervals.icu account. Existing settings are preserved. This can affect zones and load
-        estimates shown in Intervals.icu; Running Coach does not treat these settings as your
-        fitness measurements.
+              ? 'The saved key was rejected or is unavailable.'
+              : 'Use a personal API key from your own account.'}
       </p>
       <div className={styles.actions}>
         <Button
@@ -299,18 +294,11 @@ function IntervalsConnectionPanel({
         <Button
           variant="secondary"
           disabled={Boolean(pending) || !saved}
+          aria-describedby={prerequisite ? 'intervals-prerequisite' : undefined}
           loading={pending === 'test'}
           onClick={() => void run('test')}
         >
           Test connection
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={Boolean(pending) || !saved || connection.status === 'ERROR'}
-          loading={pending === 'pace'}
-          onClick={() => void prepareDelivery()}
-        >
-          Prepare workout delivery
         </Button>
         {saved && (
           <Button
@@ -325,10 +313,38 @@ function IntervalsConnectionPanel({
           </Button>
         )}
       </div>
-      {delivery?.status === 'READY' && (
+      {prerequisite && <p id="intervals-prerequisite">{prerequisite}</p>}
+      <div className={styles.preparation}>
+        {saved && (
+          <p id="intervals-preparation-warning">
+            Preparing or publishing pace workouts may configure missing Run threshold and zone
+            settings. This can affect zones and load estimates in Intervals.icu. Existing settings
+            are preserved; delivery references are not fitness measurements.
+          </p>
+        )}
+        <Button
+          variant="secondary"
+          disabled={Boolean(pending) || !saved || connection.status === 'ERROR'}
+          aria-describedby={
+            [prerequisite && 'intervals-prerequisite', saved && 'intervals-preparation-warning']
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
+          loading={pending === 'pace'}
+          onClick={() => void prepareDelivery()}
+        >
+          Prepare workout delivery
+        </Button>
+      </div>
+      {delivery?.status === 'CHECKING' && (
+        <p id="intervals-preparation-status" role="status">
+          Delivery preparation started. Refresh to check its status, or retry if it was interrupted.
+        </p>
+      )}
+      {saved && connection.status !== 'ERROR' && delivery?.status === 'READY' && (
         <p role="status">
-          Delivery settings verified. No workout was published. Garmin Connect and watch receipt
-          remain unverified.
+          Delivery settings verified. Preparation does not publish workouts. Garmin Connect and
+          watch receipt remain unverified.
         </p>
       )}
       {delivery?.status === 'FAILED' && !displayedError && (
@@ -342,47 +358,35 @@ function IntervalsConnectionPanel({
         </p>
       )}
       <details className={styles.guide}>
-        <summary>Set up Garmin workout forwarding</summary>
+        <summary>Setup steps & Garmin forwarding</summary>
         <ol>
           <li>
-            Sign in to your own Intervals.icu account. In Settings, find Developer Settings and
-            generate or copy your personal API key. Connect it here. Personal keys grant broad
-            access; Running Coach uses the planned-workout calendar and Run delivery settings.
+            In your Intervals.icu Developer Settings, copy your personal API key. Connect it here,
+            then use Test connection to check calendar access.
           </li>
           <li>
-            In Intervals.icu Settings → Connections → Garmin Connect, connect your own Garmin
-            account and enable <strong>Upload planned workouts</strong>. Approve the Garmin
-            permission to upload planned workouts. Activity import is a separate setting and is not
-            required by Running Coach.
+            Use Prepare workout delivery to verify pace settings before publishing. Missing values
+            can be configured automatically; no threshold-pace entry is needed.
           </li>
           <li>
-            Use Test connection here to check calendar access. This does not verify your Garmin
-            settings or watch.
+            For watch delivery, open Intervals.icu Settings → Connections → Garmin Connect. Connect
+            your Garmin account, enable <strong>Upload planned workouts</strong> and approve the
+            upload permission.
           </li>
           <li>
-            Use Prepare workout delivery to verify pace delivery settings and configure missing
-            values automatically. No threshold-pace knowledge or manual entry is required. If
-            preparation fails, follow the displayed recovery message and try again before
-            publishing.
+            Explicitly Publish from an approved plan. Intervals.icu may forward workouts within
+            approximately the next 7 days. Sync with Garmin Connect and check the workout on your
+            watch; publication alone does not verify watch receipt.
           </li>
         </ol>
+        <p>Connecting, testing, preparing delivery and approving a plan do not publish workouts.</p>
         <p>
-          Connecting, testing and approving a plan do not publish workouts. Running Coach →
-          Intervals.icu publication requires a separate explicit Publish action, available in a
-          later release.
-        </p>
-        <p>
-          Once published, Intervals.icu → Garmin may forward scheduled workouts automatically within
-          approximately the next 7 days. Workouts outside that window may wait. Sync your watch with
-          Garmin Connect and check the session on the watch; calendar access or publication is not
-          proof of watch delivery.
-        </p>
-        <p>
-          Garmin Activity/Health Sync now stays manually initiated. Running Coach does not import
-          completed activities or health data through Intervals.icu.
+          Garmin Activity/Health Sync now imports completed data independently, is manually
+          initiated and requires no Intervals.icu account.
         </p>
         <a href="https://intervals.icu/settings" target="_blank" rel="noopener noreferrer">
-          Open Intervals.icu settings <ExternalLink size={16} strokeWidth={2} aria-hidden="true" />
+          Open Intervals.icu settings{' '}
+          <ExternalLink size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
         </a>
       </details>
       {keyOpen && (
@@ -410,9 +414,10 @@ function IntervalsConnectionPanel({
         >
           <form id="intervals-key-form" onSubmit={save} className={styles.form} noValidate>
             <p>
-              When you prepare or publish pace workouts, Running Coach may configure missing
-              delivery settings in this account. This can affect Intervals.icu zones and load
-              estimates.
+              Personal keys grant broad access. Running Coach uses the planned-workout calendar and
+              Run delivery settings. Preparing or publishing pace workouts may configure missing
+              threshold and zone settings, affecting Intervals.icu zones and load estimates.
+              Connecting alone does not change those settings.
             </p>
             <FormField
               id="intervals-api-key"

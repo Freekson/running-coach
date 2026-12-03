@@ -68,7 +68,7 @@ export function AccountData() {
         >
           Download account data
         </ButtonLink>
-        <Button variant="secondary" onClick={() => setOpen(true)}>
+        <Button variant="destructive" onClick={() => setOpen(true)}>
           Delete account
         </Button>
       </div>
@@ -84,6 +84,7 @@ export function AccountData() {
               Cancel
             </Button>
             <Button
+              variant="destructive"
               onClick={() => void remove()}
               loading={pending}
               disabled={confirmation !== 'DELETE' || !revoked}

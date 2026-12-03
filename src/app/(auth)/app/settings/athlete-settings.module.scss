@@ -54,8 +54,8 @@
 }
 
 .section {
-  padding: clamp(18px, 2.5vw, 24px);
-  gap: 24px;
+  padding: var(--card-padding);
+  gap: var(--card-gap);
 }
 
 .fields {
@@ -605,10 +605,6 @@
   .pageHeader > button,
   .sectionHeadingWithAction > button {
     width: 100%;
-  }
-
-  .section {
-    padding: 18px;
   }
 
   .dayGrid {

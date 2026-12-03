@@ -48,6 +48,7 @@ it('labels the dialog and cancels without confirming', () => {
   expect(dialog.classList.contains('custom-dialog')).toBe(true)
   expect(dialog.getAttribute('aria-labelledby')).toBeTruthy()
   expect(dialog.getAttribute('aria-describedby')).toBeTruthy()
+  expect(dialog.querySelector('.button--destructive')?.textContent).toBe('Delete')
   act(() => dialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true })))
   expect(close).toHaveBeenCalledOnce()
   expect(confirm).not.toHaveBeenCalled()

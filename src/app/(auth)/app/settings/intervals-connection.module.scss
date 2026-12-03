@@ -1,8 +1,8 @@
 .card {
   display: grid;
-  gap: 16px;
+  gap: var(--card-gap);
   min-width: 0;
-  padding: clamp(18px, 2.5vw, 24px);
+  padding: var(--card-padding);
   overflow-wrap: anywhere;
 }
 
@@ -11,7 +11,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: var(--action-gap);
 }
 
 .header {
@@ -26,7 +26,13 @@
 }
 
 .guide {
+  min-width: 0;
+}
+
+.preparation {
   display: grid;
+  justify-items: start;
+  gap: var(--action-gap);
   min-width: 0;
 }
 
@@ -38,7 +44,12 @@
 .guide p,
 .guide a,
 .guide li {
-  margin-top: 12px;
+  margin-top: var(--action-gap);
+}
+
+.guide ol {
+  margin: 0;
+  padding-inline-start: var(--card-padding);
 }
 
 .guide a {
@@ -49,7 +60,7 @@
 
 .form {
   display: grid;
-  gap: 16px;
+  gap: var(--card-gap);
 }
 
 .card .error,

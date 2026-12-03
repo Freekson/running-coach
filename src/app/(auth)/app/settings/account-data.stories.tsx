@@ -16,7 +16,15 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const Default: Story = {}
-export const Narrow: Story = { parameters: { viewport: { defaultViewport: 'mobile1' } } }
+export const Narrow: Story = {
+  decorators: [
+    (Story) => (
+      <div style={{ width: 320, maxWidth: '100%' }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
 export const Confirmation: Story = {
   play: async ({ canvasElement }) => {
     const button = [...canvasElement.querySelectorAll('button')].find(

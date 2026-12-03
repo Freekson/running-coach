@@ -64,13 +64,76 @@ afterEach(async () => {
   globalThis.fetch = originalFetch
 })
 
+it('keeps setup in disclosure and explains the disabled action prerequisites', () => {
+  const guide = host.querySelector('details')!
+  expect(guide.open).toBe(false)
+  expect(guide.querySelector('summary')?.textContent).toBe('Setup steps & Garmin forwarding')
+  expect(guide.textContent).toContain('Explicitly Publish from an approved plan')
+  expect(host.textContent).not.toMatch(/later release|\bMVP\b/i)
+  for (const label of ['Test connection', 'Prepare workout delivery']) {
+    const action = button(label)
+    expect(action.disabled).toBe(true)
+    const hint = host.querySelector(`#${action.getAttribute('aria-describedby')}`)!
+    expect(hint.textContent).toContain('Connect your account')
+    expect(hint.closest('details')).toBeNull()
+  }
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
+it('keeps consent visible beside preparation and in the connection dialog', async () => {
+  await act(async () => button('Connect Intervals.icu').click())
+  const dialog = host.querySelector('dialog')!
+  expect(dialog.textContent).toContain('Personal keys grant broad access')
+  expect(dialog.textContent).toContain('missing threshold and zone settings')
+  expect(dialog.textContent).toContain('Connecting alone does not change those settings')
+  await act(async () => button('Cancel').click())
+  await act(async () => root.render(<IntervalsConnection initial={status} />))
+  const warning = host.querySelector('#intervals-preparation-warning')!
+  expect(warning.closest('details')).toBeNull()
+  expect(warning.parentElement).toBe(button('Prepare workout delivery').parentElement)
+  expect(warning.textContent).toContain('affect zones and load')
+  expect(warning.textContent).toContain('Existing settings are preserved')
+  expect(button('Prepare workout delivery').getAttribute('aria-describedby')).toContain(warning.id)
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
+it('explains how to recover a rejected key before preparing delivery', async () => {
+  await act(async () =>
+    root.render(<IntervalsConnection initial={{ ...status, status: 'ERROR' }} />),
+  )
+  expect(host.textContent).toContain('Connection issue')
+  expect(button('Prepare workout delivery').disabled).toBe(true)
+  expect(host.querySelector('#intervals-prerequisite')?.textContent).toContain('Replace your key')
+  expect(button('Test connection').disabled).toBe(false)
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
+it('shows saved preparation progress and keeps interrupted preparation recoverable', async () => {
+  await act(async () =>
+    root.render(
+      <IntervalsConnection
+        initial={status}
+        deliveryInitial={{ status: 'CHECKING', source: null, verifiedAt: null }}
+      />,
+    ),
+  )
+  expect(button('Prepare workout delivery').disabled).toBe(false)
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    'retry if it was interrupted',
+  )
+  expect(host.textContent).not.toContain('Delivery settings verified')
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
 it('connects, explicitly tests and confirms disconnect without publishing or exposing the saved key', async () => {
   expect(fetchMock).not.toHaveBeenCalled()
   expect(button('Test connection').disabled).toBe(true)
   expect(host.textContent).toContain('requires no Intervals.icu account')
   expect(host.textContent).toContain('Upload planned workouts')
   expect(host.textContent).toContain('next 7 days')
-  expect(host.textContent).toContain('Connecting, testing and approving a plan do not publish')
+  expect(host.textContent).toContain(
+    'Connecting, testing, preparing delivery and approving a plan do not publish',
+  )
   await act(async () => button('Connect Intervals.icu').click())
   expect(host.querySelector<HTMLInputElement>('input')!.type).toBe('password')
   const key = 'synthetic-intervals-browser-key'
@@ -108,7 +171,7 @@ it('connects, explicitly tests and confirms disconnect without publishing or exp
 
 it('explicitly prepares delivery after disclosure without asking for threshold pace or publishing', async () => {
   await act(async () => root.render(<IntervalsConnection initial={status} />))
-  expect(host.textContent).toContain('may configure missing delivery settings')
+  expect(host.textContent).toContain('may configure missing Run threshold and zone')
   expect(host.textContent).toContain('affect zones and load')
   expect(fetchMock).not.toHaveBeenCalled()
   fetchMock.mockResolvedValueOnce(
@@ -124,7 +187,7 @@ it('explicitly prepares delivery after disclosure without asking for threshold p
     '/api/integrations/intervals/pace',
     expect.objectContaining({ method: 'POST', body: '{}' }),
   )
-  expect(host.textContent).toContain('No workout was published')
+  expect(host.textContent).toContain('Preparation does not publish workouts')
   expect(host.querySelector('input')).toBeNull()
 })
 

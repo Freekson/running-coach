@@ -1,7 +1,7 @@
 .section,
 .content {
   display: grid;
-  gap: 1rem;
+  gap: var(--card-gap);
   min-width: 0;
 
   p {
@@ -11,16 +11,20 @@
   }
 }
 
+.section {
+  padding: var(--card-padding);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: var(--action-gap);
 }
 
 .checkbox {
   display: flex;
   align-items: flex-start;
-  gap: 0.75rem;
+  gap: var(--action-gap);
   color: var(--color-text);
 
   input {

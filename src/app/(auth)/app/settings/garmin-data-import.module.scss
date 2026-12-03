@@ -1,8 +1,8 @@
 .section {
   display: grid;
-  gap: 18px;
+  gap: var(--card-gap);
   min-width: 0;
-  padding: clamp(18px, 2.5vw, 24px);
+  padding: var(--card-padding);
 }
 
 .headingRow,

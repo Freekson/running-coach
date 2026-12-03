@@ -2,7 +2,7 @@ import Link from 'next/link'
 import type { ComponentProps, ComponentPropsWithoutRef } from 'react'
 
 type ButtonStyleProps = {
-  variant?: 'primary' | 'secondary'
+  variant?: 'primary' | 'secondary' | 'destructive'
   size?: 'default' | 'compact'
   className?: string
 }
@@ -11,6 +11,7 @@ function buttonClasses({ variant = 'primary', size = 'default', className }: But
   return [
     'button',
     variant === 'secondary' && 'button--secondary',
+    variant === 'destructive' && 'button--destructive',
     size === 'compact' && 'button--compact',
     className,
   ]

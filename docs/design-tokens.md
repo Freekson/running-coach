@@ -56,6 +56,10 @@ Keep source copy and Storybook examples in English unless an issue explicitly re
 
 Action groups use `--action-gap` (12px) for space between controls and wrap onto new rows when needed.
 
+Settings cards use `--card-padding` (18–24px at the default font size, scaling with text) for interior padding and `--card-gap` (1rem) for content spacing. Preserve these in narrow and zoomed layouts; cards do not receive padding from the base `.card` class.
+
+Use `Button variant="destructive"` for permanent deletion and other destructive actions. It uses the semantic error color with dark text, preserves focus styling, and shares the standard disabled and loading states. Keep downloads and cancel actions secondary.
+
 ### Dialogs
 
 Use shared `Dialog` for modal content and `ConfirmDialog` for explicit neutral or destructive decisions. Both use the browser's modal `<dialog>` behavior for focus trapping and focus restoration. Provide a clear title, optional description, and an `onClose` handler that clears sensitive one-time content. Set `pending` during mutations to disable confirmation and prevent Escape, backdrop, or close-button dismissal until the response resolves. Keep primary and cancel actions labeled with concrete verbs.

@@ -84,19 +84,6 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.actions .destructive:not(:disabled) {
-  background: var(--color-error);
-  border-color: var(--color-error);
-  color: var(--color-surface);
-}
-.actions .destructive:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-error) 88%, var(--color-text));
-  color: var(--color-surface);
-}
-.actions .destructive:active:not(:disabled) {
-  background: color-mix(in srgb, var(--color-error) 82%, var(--color-surface));
-  color: var(--color-surface);
-}
 @media (max-width: 480px) {
   .actions > button {
     flex: 1 1 120px;

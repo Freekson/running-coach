@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { localDateSchema } from './goals'
-import { planConstraintsSchema } from './plan-constraints'
+import { planConstraintsSchema, timezoneSchema } from './plan-constraints'
 import { dateWindowSchema, planUuidSchema } from '@/schemas/plan-content.v1'
 
 export const exportConsentSchema = z.strictObject({
@@ -47,7 +47,10 @@ export const exportSelectionSchema = z.strictObject({
   consent: exportConsentSchema,
   background: exportBackgroundSchema.optional(),
 })
-export const openExportSchema = z.strictObject({ goalId: planUuidSchema })
+export const openExportSchema = z.strictObject({
+  goalId: planUuidSchema,
+  browserTimezone: timezoneSchema.optional(),
+})
 export const exportScheduleSchema = z.strictObject({
   draftId: planUuidSchema,
   expectedVersion: z.number().int().nonnegative(),

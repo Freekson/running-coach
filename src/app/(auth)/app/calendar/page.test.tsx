@@ -13,6 +13,7 @@ vi.mock('@/server/auth/current-user', () => ({
 }))
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-running-coach-app-path': '/app/calendar' }),
+  cookies: async () => ({ get: () => undefined }),
 }))
 vi.mock('next/navigation', () => ({
   redirect: (path: string) => {
@@ -36,12 +37,14 @@ beforeEach(() => {
 })
 it('loads only the authenticated owner inside the existing app shell', async () => {
   expect((await Page()).type).toBe(AppShell)
-  expect(read).toHaveBeenCalledWith({ userId: 'owner' }, { view: 'week' })
+  expect(read).toHaveBeenCalledWith({ userId: 'owner' }, { view: 'week' }, undefined, undefined)
   currentUser.mockResolvedValue({ id: 'different-admin', role: 'ADMIN' })
   await Page({ searchParams: Promise.resolve({ date: '2026-11-01', view: 'month' }) })
   expect(read).toHaveBeenLastCalledWith(
     { userId: 'different-admin' },
     { date: '2026-11-01', view: 'month' },
+    undefined,
+    undefined,
   )
 })
 it('redirects an unauthenticated calendar and does not query private data', async () => {

@@ -7,7 +7,8 @@ import { Button, ButtonLink } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { DateField } from '@/components/ui/DateField'
-import { FormField } from '@/components/ui/FormField'
+import { useToast } from '@/components/ui/Toast'
+import { localDateSchema } from '@/lib/goals'
 import { Dialog } from '@/components/ui/Dialog'
 import { EmptyState } from '@/components/ui/States'
 import {
@@ -42,6 +43,7 @@ type MoveInput = {
   workoutId: string
   scheduledDate: string
   timezone: string
+  browserTimezone?: string
 }
 export type TrainingCalendarProps = {
   data: TrainingCalendarData
@@ -56,14 +58,26 @@ export function TrainingCalendar({
   onReschedule,
   onReload,
 }: TrainingCalendarProps) {
+  const toast = useToast()
   const [editing, setEditing] = useState<CalendarWorkout | null>(null)
   const [date, setDate] = useState('')
-  const [timezone, setTimezone] = useState('')
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState<RescheduleResult | null>(null)
-  const [notice, setNotice] = useState('')
   async function save() {
     if (!editing || !onReschedule || pending || refreshing) return
+    if (
+      !localDateSchema.safeParse(date).success ||
+      date < editing.minDate ||
+      date < data.today ||
+      date > editing.maxDate
+    ) {
+      setResult({
+        success: false,
+        code: 'invalid',
+        error: `Choose today or a later date within ${editing.minDate} – ${editing.maxDate}.`,
+      })
+      return
+    }
     setPending(true)
     setResult(null)
     try {
@@ -72,19 +86,24 @@ export function TrainingCalendar({
         expectedRevisionId: editing.revisionId,
         workoutId: editing.id,
         scheduledDate: date,
-        timezone,
+        timezone: editing.timezone,
+        browserTimezone: data.timezone,
       })
       setResult(next)
       if (next.success) {
         setEditing(null)
-        setNotice('Session moved.')
+        toast('success', 'Session moved.', 'calendar-move')
+      } else if (
+        next.code === 'unavailable' ||
+        next.code === 'unauthorized' ||
+        next.code === 'missing'
+      ) {
+        setEditing(null)
+        toast('error', next.error, 'calendar-move')
       }
     } catch {
-      setResult({
-        success: false,
-        code: 'unavailable',
-        error: 'The session could not be moved. Please try again.',
-      })
+      setEditing(null)
+      toast('error', 'The session could not be moved. Please try again.', 'calendar-move')
     } finally {
       setPending(false)
     }
@@ -143,10 +162,6 @@ export function TrainingCalendar({
             : `${dateLabel(data.days[0].date)} – ${dateLabel(data.days[data.days.length - 1].date)}, ${data.date.slice(0, 4)}`}
         </h2>
       </div>
-      <p className={styles.caption}>
-        Calendar timezone: {data.timezone}. Sessions keep their scheduled local date and timezone.
-        Activities use their recorded timezone when available.
-      </p>
       {!data.hasPlan && (
         <Card>
           <EmptyState
@@ -161,7 +176,7 @@ export function TrainingCalendar({
         </Card>
       )}
       <p role="status" className={styles.caption}>
-        {refreshing ? 'Updating calendar…' : notice}
+        {refreshing ? 'Updating calendar…' : ''}
       </p>
       <div
         className={styles.days}
@@ -217,9 +232,7 @@ export function TrainingCalendar({
                     onClick={() => {
                       setEditing(workout)
                       setDate(workout.date)
-                      setTimezone(workout.timezone)
                       setResult(null)
-                      setNotice('')
                     }}
                   >
                     Move session
@@ -265,14 +278,13 @@ export function TrainingCalendar({
             <Button
               disabled={
                 !date ||
-                !timezone.trim() ||
                 refreshing ||
                 (result !== null && !result.success && result.code === 'conflict')
               }
               loading={pending}
               onClick={save}
             >
-              Approve date change
+              Save changes
             </Button>
           </>
         }
@@ -281,42 +293,41 @@ export function TrainingCalendar({
           <div className={styles.form}>
             <DateField
               id="session-date"
-              label="Scheduled date"
+              label="New date"
               value={date}
-              onChange={setDate}
-              min={editing.minDate}
+              onChange={(value) => {
+                setDate(value)
+                setResult((current) =>
+                  current && !current.success && current.code === 'conflict' ? current : null,
+                )
+              }}
+              min={editing.minDate > data.today ? editing.minDate : data.today}
               max={editing.maxDate}
               disabled={pending || refreshing}
             />
-            <FormField
-              label="Session timezone"
-              id="session-timezone"
-              value={timezone}
-              onChange={(event) => setTimezone(event.target.value)}
-              disabled={pending || refreshing}
-              placeholder="Europe/London"
-            />
             <p className={styles.caption}>
-              Choose a future date within {editing.minDate} – {editing.maxDate}. Approving saves a
-              new plan revision.
+              Choose today or a later date within {editing.minDate} – {editing.maxDate}. To schedule
+              beyond this window, update your training plan.
             </p>
-            {result && !result.success && (
-              <div role="alert">
-                <p>{result.error}</p>
-                {result.code === 'conflict' && onReload && (
-                  <Button
-                    variant="secondary"
-                    disabled={refreshing}
-                    onClick={() => {
-                      setEditing(null)
-                      onReload()
-                    }}
-                  >
-                    Reload calendar
-                  </Button>
-                )}
-              </div>
-            )}
+            {result &&
+              !result.success &&
+              !['unavailable', 'unauthorized', 'missing'].includes(result.code) && (
+                <div role="alert">
+                  <p>{result.error}</p>
+                  {result.code === 'conflict' && onReload && (
+                    <Button
+                      variant="secondary"
+                      disabled={refreshing}
+                      onClick={() => {
+                        setEditing(null)
+                        onReload()
+                      }}
+                    >
+                      Reload calendar
+                    </Button>
+                  )}
+                </div>
+              )}
           </div>
         )}
       </Dialog>

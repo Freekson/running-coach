@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { ToastProvider } from '@/components/ui/Toast'
 import type { RescheduleResult } from '@/lib/training-calendar'
 import { CalendarLoading } from './calendar-loading'
 import { calendarFixture } from './calendar.fixtures'
@@ -7,6 +8,13 @@ import { TrainingCalendar } from './training-calendar'
 const meta = {
   title: 'Training/Calendar',
   component: TrainingCalendar,
+  decorators: [
+    (Story) => (
+      <ToastProvider>
+        <Story />
+      </ToastProvider>
+    ),
+  ],
   args: {
     data: calendarFixture(),
     onReschedule: async (): Promise<RescheduleResult> => ({ success: true }),
@@ -58,6 +66,15 @@ export const Conflict: Story = {
   },
 }
 export const Refreshing: Story = { args: { refreshing: true } }
+export const Unavailable: Story = {
+  args: {
+    onReschedule: async () => ({
+      success: false,
+      code: 'unavailable',
+      error: 'The session could not be moved. Please try again.',
+    }),
+  },
+}
 export const Loading: Story = { render: () => <CalendarLoading /> }
 
 const delayed = calendarFixture()

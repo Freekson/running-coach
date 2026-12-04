@@ -7,6 +7,9 @@ import { CalendarLoading } from './calendar-loading'
 import { calendarFixture } from './calendar.fixtures'
 import { TrainingCalendar, type TrainingCalendarProps } from './training-calendar'
 
+const { notify } = vi.hoisted(() => ({ notify: vi.fn() }))
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => notify }))
+
 let host: HTMLDivElement, root: Root
 const save = vi.fn<NonNullable<TrainingCalendarProps['onReschedule']>>()
 const reload = vi.fn()
@@ -23,6 +26,7 @@ beforeEach(() => {
   root = createRoot(host)
   save.mockReset().mockResolvedValue({ success: true })
   reload.mockReset()
+  notify.mockReset()
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -109,9 +113,12 @@ it('submits only the chosen session and its expected revision after explicit dat
     workoutId: '00000000-0000-4000-8000-000000000004',
     scheduledDate: '2026-11-16',
     timezone: 'America/New_York',
+    browserTimezone: 'America/New_York',
   })
   expect(host.querySelector('dialog')?.open).toBe(false)
-  expect(host.querySelector('[role="status"]')?.textContent).toContain('Session moved')
+  expect(notify).toHaveBeenCalledWith('success', 'Session moved.', 'calendar-move')
+  expect(host.textContent).not.toContain('Session moved')
+  expect(host.querySelector('#session-timezone')).toBeNull()
 })
 it('keeps conflict feedback visible and offers a calendar reload', async () => {
   save.mockResolvedValue({
@@ -126,8 +133,28 @@ it('keeps conflict feedback visible and offers a calendar reload', async () => {
   expect(host.querySelector<HTMLButtonElement>('dialog footer button:last-child')?.disabled).toBe(
     true,
   )
+  await click('#session-date')
+  await click('button[aria-label="November 16, 2026"]')
+  expect(host.querySelector<HTMLButtonElement>('dialog footer button:last-child')?.disabled).toBe(
+    true,
+  )
   await click('[role="alert"] button')
   expect(reload).toHaveBeenCalledOnce()
+})
+
+it('offers only a new date, allows Today and retains the session timezone', async () => {
+  await render()
+  await click('button[aria-label="Move Evening recovery"]')
+  expect(host.querySelector('#session-timezone')).toBeNull()
+  expect(host.textContent).toContain('New date')
+  expect(host.textContent).toContain('Save changes')
+  await click('#session-date')
+  await click('button[aria-label="November 12, 2026"]')
+  await click('dialog footer button:last-child')
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({ scheduledDate: '2026-11-12', timezone: 'America/New_York' }),
+  )
+  expect(notify).toHaveBeenCalledWith('success', 'Session moved.', 'calendar-move')
 })
 it('disables repeated submissions and dismissal while saving', async () => {
   let resolve!: (value: RescheduleResult) => void
@@ -155,7 +182,11 @@ it('shows a safe retryable error on network failure and a labeled loading state'
   await render()
   await click('button[aria-label="Move Easy run"]')
   await click('dialog footer button:last-child')
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Please try again')
+  expect(notify).toHaveBeenCalledWith(
+    'error',
+    expect.stringContaining('Please try again'),
+    'calendar-move',
+  )
   expect(host.textContent).not.toContain('private network error')
   await act(async () => root.render(<CalendarLoading />))
   expect(host.querySelector('[role="status"]')?.textContent).toContain(

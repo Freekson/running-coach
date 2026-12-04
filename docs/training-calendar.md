@@ -13,8 +13,12 @@ calendar arithmetic container. A scheduled date is never interpreted as the
 instant a workout starts. The existing `PlanRevisionWorkout.scheduledDate`
 PostgreSQL DATE and explicit IANA `timezone` remain authoritative. Profile
 timezone changes, travel and DST cannot relocate date-only prescriptions.
-The profile timezone determines Today and the default displayed week; missing
-or invalid preferences fall back to UTC, which is displayed explicitly.
+An explicit profile timezone determines Today and the default displayed week.
+Otherwise the calendar uses the browser's validated IANA timezone, passed through
+the existing timezone cookie; UTC is only the last-resort fallback. On a first
+visit the calendar waits for browser detection and refreshes the server read,
+so it does not present a temporary UTC week as the athlete's local calendar.
+The browser hint never supplies an owner or changes persisted session dates.
 Calendar navigation accepts years 1900–9998, leaving room for padded weeks and
 activity-query margins. The range helper validates this boundary independently
 and caps generated weeks/months at 7/42 days. Month-end arithmetic avoids
@@ -44,15 +48,23 @@ external API and require neither provider credentials nor a live connection.
 
 `rescheduleCalendarWorkout(owner, input)` accepts a plan ID, expected current
 revision ID, stable workout ID, destination local date and explicit timezone.
-The server derives the owner from the verified session. The dialog's
-**Approve date change** action is explicit human approval of this single edit.
+The server derives the owner from the verified session. The dialog exposes only
+**New date** and **Save changes**. The explicitly moved session uses the athlete's
+resolved timezone for both destination validation and its new membership, so a
+move to Today remains planned even when the original timezone is a day ahead.
+The server prefers the profile timezone, then the validated browser hint, with
+the submitted session timezone as a fallback for older callers. Reading the
+calendar does not convert legacy sessions.
 
-Moves are limited to future editable sessions within their approved detail
-window. The whole current local day is protected because sessions have no
-scheduled clock time. Both the original session timezone and the destination
-timezone are checked; travel cannot unlock history. Completed, locked and
+Moves may target today or a future date within the approved detail window.
+Unlocked current-day sessions may move; dates already past in the original
+session timezone remain protected. Completed, locked and
 canceled sessions cannot move. Extending the detail window requires the
 existing plan refresh workflow.
+
+Success uses the shared five-second Toast and refreshes the visible calendar.
+Date/bounds and revision-conflict errors stay beside the form; backend failures
+use actionable error Toasts. No move triggers inbound sync or publication.
 
 The move transaction copies the approved strategy and constraints into an
 existing-model source draft, appends a full immutable revision, changes only
@@ -65,9 +77,10 @@ Membership rows remain the source of truth for each session's timezone;
 the source draft retains the plan-level constraints. Definitions, unrelated
 sessions, operational locks and all older approved snapshots stay unchanged.
 Refresh preserves each existing identity's session timezone, including unchanged
-echoed locked/completed sessions. Only new identities inherit the draft timezone;
-explicit calendar moves can change a session's timezone. Future-date validation
-uses the resulting session timezone.
+echoed locked/completed sessions. Only new identities inherit the draft timezone.
+Submitted timezone values remain runtime-validated. Destination dates and the
+moved membership use the same resolved timezone while source history remains
+protected in its stored session timezone.
 The shared `appendApprovedRevision` persistence helper is also used by ordinary
 plan approval. There is no parallel planning model or automatic publication.
 
@@ -76,6 +89,16 @@ completion/locking and plan approvals. A stale request produces conflict
 feedback and a reload action. A move to the same date and zone creates no new
 revision. Validation, missing resources and unavailable accounts have safe
 user-facing messages; database details are never returned.
+
+## Planning timezone persistence (RUN-85)
+
+New manual planning requests carry a runtime-validated browser timezone. Draft
+creation resolves an explicit profile preference first, then the browser, then
+UTC, and stores that choice in the draft constraints. Today, detail-window defaults,
+prompts and JSON exports use that stored timezone. Reopening a draft, refreshing an
+approved plan or changing a display preference does not rewrite its saved zone,
+scheduled local dates or immutable revision history. No schema migration or
+profile backfill is needed.
 
 ## Activity link migration and deployment
 

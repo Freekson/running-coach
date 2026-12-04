@@ -98,6 +98,30 @@ it('starts with explicit opt-outs and prepares unknown background without mandat
   expect(onPreview.mock.calls[0][0].background).toBeUndefined()
   expect(container.textContent).toContain('Missing Garmin records do not prove inactivity')
 })
+
+it('passes the browser timezone when opening a request without a saved setup', async () => {
+  onOpen.mockResolvedValueOnce({ success: true, value: setup })
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="new-request"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  const open = container.querySelector<HTMLButtonElement>('button')!
+  await click(open)
+  expect(onOpen).toHaveBeenCalledWith({
+    goalId: 'synthetic-goal',
+    browserTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  })
+  expect(container.textContent).not.toContain('display preference')
+  expect(container.querySelector('#detail-start')).not.toBeNull()
+})
 it('preserves approved constraints when the legacy goal export opens a refresh', async () => {
   await act(async () =>
     root.render(

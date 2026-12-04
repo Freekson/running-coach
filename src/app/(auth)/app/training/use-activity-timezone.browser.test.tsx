@@ -22,8 +22,8 @@ afterEach(() => {
   host.remove()
   vi.unstubAllGlobals()
 })
-function Scene({ serverZone }: { serverZone: string }) {
-  const result = useActivityTimezone(serverZone)
+function Scene({ serverZone, preferred }: { serverZone: string; preferred?: string | null }) {
+  const result = useActivityTimezone(serverZone, preferred)
   return <div data-ready={result.ready}>{result.timezone}</div>
 }
 it('saves the browser timezone and refreshes saved data when the server used a different zone', async () => {
@@ -42,4 +42,13 @@ it('does not refresh a page already filtered in the browser timezone', async () 
     root.render(<Scene serverZone={Intl.DateTimeFormat().resolvedOptions().timeZone} />),
   )
   expect(refresh).not.toHaveBeenCalled()
+})
+
+it('keeps an explicit athlete preference without refreshing endlessly toward the browser zone', async () => {
+  const preferred =
+    Intl.DateTimeFormat().resolvedOptions().timeZone === 'UTC' ? 'Asia/Tokyo' : 'UTC'
+  await act(async () => root.render(<Scene serverZone={preferred} preferred={preferred} />))
+  expect(refresh).not.toHaveBeenCalled()
+  expect(host.querySelector('[data-ready]')?.getAttribute('data-ready')).toBe('true')
+  expect(host.textContent).toBe(preferred)
 })

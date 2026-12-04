@@ -17,7 +17,11 @@ export async function rescheduleWorkoutAction(input: unknown): Promise<Reschedul
     if (error instanceof AccountUnavailableError)
       return { success: false, code: 'unauthorized', error: 'This account is unavailable.' }
     if (error instanceof z.ZodError)
-      return { success: false, code: 'invalid', error: 'Choose a valid date and timezone.' }
+      return {
+        success: false,
+        code: 'invalid',
+        error: 'Choose a valid date. Reload the calendar if the problem continues.',
+      }
     if (error instanceof OwnedResourceNotFoundError)
       return { success: false, code: 'missing', error: 'Session not found.' }
     if (error instanceof PlanConflictError)

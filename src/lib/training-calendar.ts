@@ -67,6 +67,7 @@ export const rescheduleWorkoutSchema = z.strictObject({
   workoutId: z.uuid().toLowerCase(),
   scheduledDate: localDateSchema,
   timezone: timezoneSchema,
+  browserTimezone: timezoneSchema.optional(),
 })
 
 export type CalendarWorkout = {
@@ -105,6 +106,7 @@ export type TrainingCalendarData = {
   view: CalendarQuery['view']
   timezone: string
   today: string
+  preferredTimezone?: string | null
   hasPlan: boolean
   days: CalendarDay[]
 }

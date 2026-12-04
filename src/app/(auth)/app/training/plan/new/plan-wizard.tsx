@@ -9,6 +9,7 @@ import { LoadingState } from '@/components/ui/States'
 import type { GoalRecord } from '@/lib/goals'
 import type { PlanImportResult } from '@/lib/plan-import'
 import type { ApprovedPlanChoice } from '@/lib/plan-refresh'
+import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { useClientReady } from '@/lib/use-client-ready'
 import { EXCHANGE_LIMITS } from '@/schemas/plan-exchange.v1'
 import { PlanExportScreen } from '../../../goals/[id]/export/plan-export'
@@ -140,7 +141,13 @@ function Wizard({
   }, [])
 
   async function open(input: { goalId: string }) {
-    const result = await onOpen(input)
+    const result = await onOpen({
+      ...input,
+      browserTimezone: resolveAthleteTimezone(
+        null,
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ),
+    })
     if (result.success) {
       invalidate()
       setState((previous) => ({

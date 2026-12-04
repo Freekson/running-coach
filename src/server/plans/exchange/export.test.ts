@@ -101,6 +101,19 @@ function request(artifact: { json: string }) {
   return exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
 }
 
+it('exports the saved planning timezone and athlete-local day across UTC midnight', async () => {
+  vi.setSystemTime(new Date('2026-11-15T16:00:00Z'))
+  const exported = request(
+    await issuePlanExport(owner, {
+      ...command,
+      allowedDetailWindow: { startDate: '2026-11-17', endDate: '2026-12-14' },
+    }),
+  )
+  expect(exported.timezone).toBe('Asia/Tokyo')
+  expect(exported.athleteLocalDate).toBe('2026-11-16')
+  expect(exported.draft.constraints.timezone).toBe('Asia/Tokyo')
+})
+
 function mockRefresh() {
   const fixture = refreshFixture(owner)
   if (fixture.mode !== 'refresh') throw new Error('Wrong fixture')

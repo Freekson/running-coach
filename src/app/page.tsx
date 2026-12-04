@@ -1,6 +1,4 @@
-import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
-import { ArrowRight } from 'lucide-react'
 
 export default function HomePage() {
   return (
@@ -11,10 +9,6 @@ export default function HomePage() {
         Running Coach is taking shape as a private space to plan endurance training, review your
         progress, and keep your next session in view.
       </p>
-      <ButtonLink href="/status">
-        Check app status{' '}
-        <ArrowRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-      </ButtonLink>
       <div className="feature-grid">
         <Card as="article" className="feature-card">
           <span className="feature-number">01</span>

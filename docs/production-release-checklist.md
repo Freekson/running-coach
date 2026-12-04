@@ -64,8 +64,10 @@ Vercel protection/login redirects fail the smoke; run through the authorized
 deployment access mechanism, without weakening protection to pass. These checks
 do not establish authenticated ownership, JSON exchange or watch receipt.
 
-- [ ] Sign in as ADMIN, see operational health and use a controlled synthetic
-      failure to verify the report and scrubbed Vercel warning. USER gets 403 from
+- [ ] Sign in as ADMIN and open `/api/admin/operations` directly in that browser
+      session. Use a controlled synthetic failure to verify the JSON report and
+      scrubbed Vercel warning. Confirm Admin shows invitation/user management
+      without an Operational health panel. USER gets 403 from
       the API; expired/forged/demoted sessions cannot gain operational access.
       Confirm platform log access/retention and no raw credentials or health output.
 - [ ] Test fresh signup without invite and expired/used/revoked links, then a
@@ -139,7 +141,7 @@ this implementation. RUN-53 remains open until required live evidence is recorde
   verification: **Not run**. RUN-16/RUN-52 being Done does not replace these checks.
 
 Suggested PR title: `feat(ops): add private diagnostics and release recovery gates (RUN-53)`.
-The change adds scrubbed operational reporting and an ADMIN aggregate panel/API,
+The change adds scrubbed operational reporting and an ADMIN aggregate API,
 gates trusted releases on a synthetic backup/restore drill, and supplies deployment
 smoke checks and recovery/release runbooks. It changes no schema or provider
 retry/publish behavior. Live acceptance and the dependency advisory remain open.

@@ -33,12 +33,25 @@ export const planConstraintsSchema = z
 
 export type PlanConstraints = z.infer<typeof planConstraintsSchema>
 
+export function resolveAthleteTimezone(preferred: unknown, browser: unknown): string {
+  return timezoneSchema.safeParse(preferred).data ?? timezoneSchema.safeParse(browser).data ?? 'UTC'
+}
+
+export function browserTimezoneFromCookie(value: string | undefined): string | undefined {
+  try {
+    return timezoneSchema.safeParse(decodeURIComponent(value ?? '')).data
+  } catch {
+    return undefined
+  }
+}
+
 export function planConstraintDefaults(
   profile: {
     defaultTrainingDaysPerWeek: number | null
     defaultAvailableWeekdays: unknown
     preferredTimezone: string | null
   } | null,
+  browserTimezone?: string,
 ): PlanConstraints {
   const days = availableWeekdaysSchema.safeParse(profile?.defaultAvailableWeekdays)
   const sessions = z.number().int().min(1).max(7).safeParse(profile?.defaultTrainingDaysPerWeek)
@@ -52,8 +65,6 @@ export function planConstraintDefaults(
     availableWeekdays,
     maxSessionMinutes: null,
     startDate: null,
-    timezone: timezoneSchema.safeParse(profile?.preferredTimezone).success
-      ? profile?.preferredTimezone
-      : 'UTC',
+    timezone: resolveAthleteTimezone(profile?.preferredTimezone, browserTimezone),
   })
 }

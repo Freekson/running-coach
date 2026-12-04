@@ -2,6 +2,9 @@ import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/States'
 import { calendarQuerySchema } from '@/lib/training-calendar'
+import { cookies } from 'next/headers'
+import { activityTimezoneCookie } from '@/lib/activity-history'
+import { browserTimezoneFromCookie } from '@/lib/plan-constraints'
 import { getOwnerContext } from '@/server/authorization/ownership'
 import { getMeasurementSystem } from '@/server/athlete/profile'
 import { getTrainingCalendar } from '@/server/plans/calendar'
@@ -18,9 +21,14 @@ export default async function CalendarPage({
   if (!user) return <AccountUnavailable />
   const owner = getOwnerContext(user)
   const query = calendarQuerySchema.safeParse((await searchParams) ?? {})
+  const browserTimezone = browserTimezoneFromCookie(
+    (await cookies()).get(activityTimezoneCookie)?.value,
+  )
   const [measurement, calendar] = await Promise.allSettled([
     getMeasurementSystem(owner),
-    query.success ? getTrainingCalendar(owner, query.data) : Promise.resolve(null),
+    query.success
+      ? getTrainingCalendar(owner, query.data, undefined, browserTimezone)
+      : Promise.resolve(null),
   ])
   const data = calendar.status === 'fulfilled' ? calendar.value : null
   return (

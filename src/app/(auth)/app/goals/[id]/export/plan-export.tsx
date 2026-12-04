@@ -9,6 +9,7 @@ import { FormField } from '@/components/ui/FormField'
 import { Select } from '@/components/ui/Select'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { addHealthDays } from '@/lib/health-history'
+import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import {
   defaultExportConsent,
   type ExportArtifact,
@@ -33,7 +34,7 @@ type Props = {
   onPendingChange?: (pending: boolean) => void
   onContinue?: (setup: ExportSetup) => void
   onInvalidate?: () => void
-  onOpen: (input: { goalId: string }) => Promise<Result<ExportSetup>>
+  onOpen: (input: { goalId: string; browserTimezone?: string }) => Promise<Result<ExportSetup>>
   onPreview: (input: ExportSelection) => Promise<Result<ExportArtifact>>
   onSchedule: (input: {
     draftId: string
@@ -117,7 +118,13 @@ export function PlanExportScreen({
     setPending(true)
     setError('')
     try {
-      const response = await onOpen({ goalId })
+      const response = await onOpen({
+        goalId,
+        browserTimezone: resolveAthleteTimezone(
+          null,
+          Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ),
+      })
       if (!response.success) {
         setError(response.error)
         return
@@ -265,10 +272,6 @@ export function PlanExportScreen({
             {stage !== 'exchange' && (
               <fieldset disabled={pending} className={styles.group}>
                 <legend>Schedule and request window</legend>
-                <p>
-                  {setup.measurementSystem === 'METRIC' ? 'Metric' : 'Imperial'} display preference
-                  · {constraints.timezone}. Exported measurements state their canonical units.
-                </p>
                 <p>
                   Goal date: {setup.goalDate ?? 'No fixed date'}. The detail window must fit before
                   the goal date.

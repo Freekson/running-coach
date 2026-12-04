@@ -10,7 +10,11 @@ import {
   type CalendarWorkout,
   type TrainingCalendarData,
 } from '@/lib/training-calendar'
-import { planConstraintsSchema, timezoneSchema } from '@/lib/plan-constraints'
+import {
+  planConstraintsSchema,
+  resolveAthleteTimezone,
+  timezoneSchema,
+} from '@/lib/plan-constraints'
 import {
   ownerId,
   ownedIdWhere,
@@ -35,6 +39,7 @@ export async function getTrainingCalendar(
   owner: OwnerContext,
   input: unknown = {},
   now = new Date(),
+  browserTimezone?: string,
 ): Promise<TrainingCalendarData> {
   const userId = ownerId(owner)
   const query = calendarQuerySchema.parse(input)
@@ -43,7 +48,8 @@ export async function getTrainingCalendar(
       where: { userId },
       select: { preferredTimezone: true },
     })
-    const timezone = timezoneSchema.safeParse(profile?.preferredTimezone).data ?? 'UTC'
+    const preferredTimezone = timezoneSchema.safeParse(profile?.preferredTimezone).data ?? null
+    const timezone = resolveAthleteTimezone(preferredTimezone, browserTimezone)
     const today = calendarToday(timezone, now)
     const date = query.date ?? today
     const range = calendarRange(date, query.view)
@@ -160,14 +166,16 @@ export async function getTrainingCalendar(
             !completed &&
             !member.workout.lockedAt &&
             !member.cancelled &&
-            date > localToday &&
+            date >= localToday &&
+            today <= snapshot.detailWindow.endDate &&
             date >= snapshot.detailWindow.startDate &&
             date <= snapshot.detailWindow.endDate,
           movedFrom:
             previousDate && (previousDate !== date || previous?.timezone !== member.timezone)
               ? previousDate
               : null,
-          minDate: snapshot.detailWindow.startDate,
+          minDate:
+            today > snapshot.detailWindow.startDate ? today : snapshot.detailWindow.startDate,
           maxDate: snapshot.detailWindow.endDate,
           activity: activity
             ? { id: activity.id, title: activity.activityTitle ?? activity.sportType }
@@ -201,6 +209,7 @@ export async function getTrainingCalendar(
       date,
       view: query.view,
       timezone,
+      preferredTimezone,
       today,
       hasPlan: plans.length > 0,
       days: range.dates.map((date) => {
@@ -246,14 +255,20 @@ export async function rescheduleCalendarWorkout(
       member.cancelled ||
       member.workout.completedAt ||
       member.workout.lockedAt ||
-      oldDate <= calendarToday(member.timezone, now)
+      oldDate < calendarToday(member.timezone, now)
     )
-      throw new CalendarEditError(
-        'Past, current-day, completed, locked or canceled sessions cannot be moved.',
-      )
+      throw new CalendarEditError('Past, completed, locked or canceled sessions cannot be moved.')
     const snapshot = scheduleSnapshotSchema.parse(base.snapshot)
-    if (command.scheduledDate <= calendarToday(command.timezone, now))
-      throw new CalendarEditError('Choose a future date in the session timezone.')
+    const profile = await tx.athleteProfile.findUnique({
+      where: { userId },
+      select: { preferredTimezone: true },
+    })
+    const timezone = resolveAthleteTimezone(
+      profile?.preferredTimezone,
+      command.browserTimezone ?? command.timezone,
+    )
+    if (command.scheduledDate < calendarToday(timezone, now))
+      throw new CalendarEditError('Choose today or a future date.')
     if (
       command.scheduledDate < snapshot.detailWindow.startDate ||
       command.scheduledDate > snapshot.detailWindow.endDate ||
@@ -263,7 +278,7 @@ export async function rescheduleCalendarWorkout(
       throw new CalendarEditError(
         'Move sessions within the approved detail window. Refresh the plan to extend it.',
       )
-    if (command.scheduledDate === oldDate && command.timezone === member.timezone) return base.id
+    if (command.scheduledDate === oldDate && timezone === member.timezone) return base.id
     const workouts = base.workouts.map((w) => ({
       ...scheduledPlanWorkoutSchema.parse({
         workoutId: w.workoutId,
@@ -274,7 +289,7 @@ export async function rescheduleCalendarWorkout(
         definition: w.definition,
         cancelled: w.cancelled,
       }),
-      timezone: w.workoutId === command.workoutId ? command.timezone : w.timezone,
+      timezone: w.workoutId === command.workoutId ? timezone : w.timezone,
     }))
     // A calendar move is explicit human approval of one date/zone change. It
     // preserves the approved strategy and every other membership row exactly.

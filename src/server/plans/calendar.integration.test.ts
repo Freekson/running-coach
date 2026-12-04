@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { config } from 'dotenv'
 import type { PrismaClient } from '@prisma/client'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getPrismaClient } from '@/server/db/client'
 import {
   getOwnerContext,
@@ -59,6 +59,9 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
       })
     ).id
   }, 30000)
+  beforeEach(async () => {
+    await prisma.athleteProfile.deleteMany({ where: { userId: owner.userId } })
+  })
   afterAll(async () => {
     if (!prisma) return
     await prisma.user.deleteMany({ where: { authSubject: { startsWith: prefix } } })
@@ -267,24 +270,75 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     )
     expect((await getPlanRevision(owner, revision.planId, nextId)).workouts[0]).toMatchObject({
       scheduledDate: new Date('2090-01-06'),
-      timezone: 'America/New_York',
+      timezone: 'Asia/Tokyo',
     })
     expect((await getPlanRevision(owner, revision.planId, revision.id)).workouts[0].timezone).toBe(
       'UTC',
     )
   })
 
-  it('protects current-day and past dates using the original session timezone even during travel', async () => {
-    const content = contentFixture(),
-      revision = await approve(content)
-    for (const at of ['2090-01-05T00:00:00Z', '2090-01-06T00:00:00Z'])
+  it.each(['profile', 'browser'] as const)(
+    'keeps a move to local Today recoverable when the %s timezone is behind the saved zone',
+    async (source) => {
+      const content = contentFixture()
+      const revision = await approve(content, {
+        ...constraintsFixture,
+        timezone: 'America/New_York',
+      })
+      const original = await getPlanRevision(owner, revision.planId, revision.id)
+      if (source === 'profile')
+        await prisma.athleteProfile.create({
+          data: { userId: owner.userId, preferredTimezone: 'Pacific/Honolulu' },
+        })
+      const at = new Date('2090-01-04T07:01:00Z')
+      const workoutId = content.workouts[0].workoutId
+      const nextId = await rescheduleCalendarWorkout(
+        owner,
+        {
+          ...command(revision, workoutId, '2090-01-03', 'America/New_York'),
+          browserTimezone: source === 'profile' ? 'Asia/Tokyo' : 'Pacific/Honolulu',
+        },
+        at,
+      )
+      const calendar = await getTrainingCalendar(
+        owner,
+        { date: '2090-01-03' },
+        at,
+        'Pacific/Honolulu',
+      )
+      expect(calendar.today).toBe('2090-01-03')
+      expect(
+        calendar.days.flatMap((d) => d.workouts).find((w) => w.id === workoutId),
+      ).toMatchObject({
+        date: '2090-01-03',
+        timezone: 'Pacific/Honolulu',
+        status: 'planned',
+        editable: true,
+      })
+      expect(await getPlanRevision(owner, revision.planId, revision.id)).toEqual(original)
       await expect(
         rescheduleCalendarWorkout(
           owner,
-          command(revision, content.workouts[0].workoutId, '2090-01-08', 'Pacific/Honolulu'),
-          new Date(at),
+          {
+            ...command({ ...revision, id: nextId }, workoutId, '2090-01-04', 'Pacific/Honolulu'),
+            browserTimezone: 'Pacific/Honolulu',
+          },
+          at,
         ),
-      ).rejects.toBeInstanceOf(CalendarEditError)
+      ).resolves.toBeTypeOf('string')
+    },
+  )
+
+  it('allows current-day edits while protecting past dates in the original session timezone', async () => {
+    const content = contentFixture(),
+      revision = await approve(content)
+    await expect(
+      rescheduleCalendarWorkout(
+        owner,
+        command(revision, content.workouts[0].workoutId, '2090-01-08', 'Pacific/Honolulu'),
+        new Date('2090-01-06T00:00:00Z'),
+      ),
+    ).rejects.toBeInstanceOf(CalendarEditError)
     await expect(
       rescheduleCalendarWorkout(
         owner,
@@ -299,6 +353,13 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
         now,
       ),
     ).rejects.toBeInstanceOf(CalendarEditError)
+    await expect(
+      rescheduleCalendarWorkout(
+        owner,
+        command(revision, content.workouts[0].workoutId, '2090-01-07'),
+        new Date('2090-01-05T12:00:00Z'),
+      ),
+    ).resolves.toBeTypeOf('string')
   })
 
   it.each(['editable', 'locked', 'completed'])(

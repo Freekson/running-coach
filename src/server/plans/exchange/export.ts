@@ -50,7 +50,7 @@ export async function openPlanExport(
   options?: { initialOnly: true } | { planId: string; expectedRevisionId: string },
 ): Promise<ExportSetup> {
   const userId = ownerId(owner)
-  const { goalId } = openExportSchema.parse(input)
+  const { goalId, browserTimezone } = openExportSchema.parse(input)
   return planTransaction(async (tx) => {
     const goal = await tx.goal.findFirst({
       where: ownedWhere(owner, { id: goalId, archived: false }),
@@ -97,7 +97,7 @@ export async function openPlanExport(
         ? planConstraintsSchema.parse(
             z.object({ constraints: z.unknown() }).parse(base.snapshot).constraints,
           )
-        : planConstraintDefaults(profile)
+        : planConstraintDefaults(profile, browserTimezone)
       draft = await tx.planDraft.create({
         data: {
           userId,

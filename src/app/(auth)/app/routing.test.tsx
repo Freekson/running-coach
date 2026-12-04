@@ -149,6 +149,12 @@ import HealthPage from './health/page'
 import HealthLoading from './health/loading'
 import { HealthSkeleton } from './health/health-skeleton'
 import AdminPage from './admin/page'
+import { AdminManagement } from './admin/admin-management'
+import {
+  listInvitations,
+  listRegisteredUsers,
+} from '@/server/auth/invitation/invitation-management'
+import { getOperationalSummary } from '@/server/observability/summary'
 import WorkoutsPage from './workouts/page'
 import { AppShell } from './app-shell'
 import { AccountUnavailable } from './account-unavailable'
@@ -250,6 +256,9 @@ describe('authenticated /app routes', () => {
     expect(getAthleteSettings).not.toHaveBeenCalled()
     expect(getAthleteProfile).not.toHaveBeenCalled()
     expect(getIntervalsPaceStatus).not.toHaveBeenCalled()
+    expect(listInvitations).not.toHaveBeenCalled()
+    expect(listRegisteredUsers).not.toHaveBeenCalled()
+    expect(getOperationalSummary).not.toHaveBeenCalled()
   })
 
   it('provides honest content for each linked route', async () => {
@@ -391,16 +400,22 @@ describe('authenticated /app routes', () => {
     getCurrentUser.mockResolvedValue({ id: 'user-b', role: 'USER', email: 'b@example.test' })
     await expect(AdminPage()).rejects.toThrow('Not found')
     expect(notFound).toHaveBeenCalledOnce()
+    expect(listInvitations).not.toHaveBeenCalled()
+    expect(listRegisteredUsers).not.toHaveBeenCalled()
+    expect(getOperationalSummary).not.toHaveBeenCalled()
   })
 
-  it('allows an admin to reach the admin management page', async () => {
+  it('renders admin management without loading or rendering operational aggregates', async () => {
     getCurrentUser.mockResolvedValue({ id: 'admin-a', role: 'ADMIN', email: 'admin@example.test' })
     const result = await AdminPage()
     expect(result.type).toBe(AppShell)
-    const [management, operations] = result.props.children
+    const management = result.props.children
+    expect(management.type).toBe(AdminManagement)
     expect(management.props.invitations).toEqual([])
     expect(management.props.users).toEqual([])
-    expect(operations.props.summary).toBeNull()
+    expect(listInvitations).toHaveBeenCalledWith(1)
+    expect(listRegisteredUsers).toHaveBeenCalledWith(1)
+    expect(getOperationalSummary).not.toHaveBeenCalled()
   })
 
   it('rechecks the session when rendering the dashboard again', async () => {

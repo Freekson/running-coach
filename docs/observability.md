@@ -1,10 +1,18 @@
 # Operational observability (RUN-53)
 
-Open **Admin → Operational health** or authenticated `GET /api/admin/operations`.
+While signed in as ADMIN, open `GET /api/admin/operations` directly in the same
+browser session to inspect the JSON report. The normal Admin page contains only
+invitation and user management; it does not load operational aggregates.
 An active ADMIN session is required, including on the service itself; anonymous
 requests get 401 and another USER gets 403. Responses use `private, no-store`.
-Reload the page to refresh. An unavailable report returns 503, never an empty
+Reload the endpoint to refresh. An unavailable report returns 503, never an empty
 healthy report. This is operational access, not access to another athlete's data.
+
+There are no public status navigation links. The existing `/status` deployment
+probe and protected `/api/internal/db-verify` runtime check remain available to
+release tooling. RUN-93 owns replacing the public status page with a minimal
+machine health endpoint and updating its callers atomically; this UI change does
+not relocate probes or expose diagnostic aggregates publicly.
 
 The report contains only:
 

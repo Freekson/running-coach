@@ -26,7 +26,6 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
               </Link>
               <nav aria-label="Main navigation">
                 <Link href="/">Home</Link>
-                <Link href="/status">Status</Link>
                 <Link href="/sign-in">Sign in</Link>
                 <Link href="/app">My space</Link>
               </nav>

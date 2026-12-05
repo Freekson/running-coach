@@ -103,6 +103,28 @@ async function submit() {
   )
 }
 
+it.each([undefined, 'create'] as const)(
+  'shows the generated server name after unnamed creation from entry point %s',
+  async (editor) => {
+    const saved = { ...goal, id: '00000000-0000-4000-8000-000000000002', name: 'Run 5 km' }
+    actions.save.mockResolvedValue(mutation(saved))
+    await act(async () =>
+      root.render(<GoalsController snapshot={snapshot([goal])} editor={editor} />),
+    )
+    if (!editor) await act(async () => button('New goal').click())
+    await change('distance', '5')
+    await submit()
+    expect(actions.save).toHaveBeenCalledWith(
+      expect.objectContaining({ name: '', distanceMeters: 5000 }),
+      undefined,
+      navigator.language,
+    )
+    expect(host.textContent).toContain(saved.name)
+    expect(host.textContent).toContain(goal.name)
+    expect(host.querySelector('dialog')).toBeNull()
+  },
+)
+
 it('opens and cancels create/edit locally, preserving card nodes with no request or route refresh', async () => {
   await act(async () => root.render(<GoalsController snapshot={snapshot([goal])} />))
   const card = host.querySelector('article')

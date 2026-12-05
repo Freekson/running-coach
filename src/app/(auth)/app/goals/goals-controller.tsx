@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import type { GoalRecord } from '@/lib/goals'
 import type { GoalSnapshot } from '@/lib/goal-snapshot'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
 import { goalInput, goalView, type GoalFields } from './goal-view'
 import { GoalsScreen } from './goals-screen'
 import {
@@ -25,6 +26,7 @@ export function GoalsController({
   snapshot: GoalSnapshot
   editor?: GoalRecord | 'create'
 }) {
+  const locale = useBrowserLocale()
   const [state, setState] = useState(() => createGoalState(snapshot))
   if (state.received !== snapshot) {
     setState(acceptGoalSnapshot(state, snapshot))
@@ -35,7 +37,7 @@ export function GoalsController({
     return result
   }
   async function save(fields: GoalFields, id?: string) {
-    const result = await mutate(() => saveGoalAction(goalInput(fields), id))
+    const result = await mutate(() => saveGoalAction(goalInput(fields), id, locale))
     setState((previous) => acceptGoalMutation(previous, result.value.id, result))
   }
   return (

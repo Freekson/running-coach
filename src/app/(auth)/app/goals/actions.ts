@@ -36,8 +36,8 @@ async function mutate<T>(
   }
 }
 
-export async function saveGoalAction(input: unknown, id?: string) {
-  return mutate((owner) => saveGoalWithReceipt(owner, input, id))
+export async function saveGoalAction(input: unknown, id?: string, locale?: string) {
+  return mutate((owner) => saveGoalWithReceipt(owner, input, id, locale))
 }
 export async function archiveGoalAction(id: string, archived: boolean) {
   return mutate((owner) => archiveGoalWithReceipt(owner, id, archived))

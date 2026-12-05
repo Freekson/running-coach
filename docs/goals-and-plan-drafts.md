@@ -18,6 +18,18 @@ target times use optional integer seconds. Calendar dates use `YYYY-MM-DD` and S
 - Consistency requires a run count and measurement window, rather than distance.
 - Surface and optional target date are explicit fields. New goals have no elevation
   input. Existing elevation targets are preserved and can be edited on active goals.
+- Names are optional on creation (RUN-87). Empty, whitespace-only or omitted names
+  receive an English, goal-type-aware title with browser-localized numbers and metric
+  units. Performance goals without a time use a distance-only title. Volume and
+  consistency titles describe the recurring measurement window rather than implying
+  a particular calendar deadline. Explicit names keep existing whitespace trimming.
+  Saved-goal, edit and plan-snapshot contracts still require a nonempty name.
+- Generated names avoid all existing names for that owner, including custom and
+  archived goals, using the first available suffix `(2)`, `(3)`, etc. Allocation
+  reads and insertion run in the existing serializable transaction; conflicts retry
+  the complete allocation against a new snapshot. Other owners do not consume
+  suffixes. Custom duplicate names remain allowed; existing goals are never renamed.
+  No schema or data migration is required.
 - Independent goals can be active or archived. Archive/restore preserves the goal.
 - Delete is permanent and requires confirmation. A referenced goal must be archived
   instead of deleted, preserving draft references.

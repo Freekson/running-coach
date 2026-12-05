@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { goalInputSchema, type GoalInput } from './goals'
+import { goalCreationInputSchema, goalInputSchema, type GoalInput } from './goals'
 import { planConstraintDefaults, planConstraintsSchema } from './plan-constraints'
 
 const base: GoalInput = {
@@ -15,6 +15,23 @@ const base: GoalInput = {
 }
 
 describe('canonical goals', () => {
+  it.each(['', ' \t ', undefined])(
+    'accepts a blank or omitted name only on creation: %s',
+    (name) => {
+      expect(goalCreationInputSchema.parse({ ...base, name }).name).toBe('')
+      expect(goalInputSchema.safeParse({ ...base, name }).success).toBe(false)
+    },
+  )
+  it('preserves custom names with the existing outer-whitespace trimming', () => {
+    expect(goalCreationInputSchema.parse({ ...base, name: '  My  first race!  ' }).name).toBe(
+      'My  first race!',
+    )
+    expect(goalCreationInputSchema.safeParse({ ...base, name: 'x'.repeat(161) }).success).toBe(
+      false,
+    )
+    expect(goalCreationInputSchema.safeParse({ ...base, distanceMeters: null }).success).toBe(false)
+    expect(goalCreationInputSchema.safeParse({ ...base, userId: 'forged' }).success).toBe(false)
+  })
   it.each([3000, 42195, 83501.125, 161000, 246800])(
     'supports arbitrary distance %s without a time',
     (distanceMeters) => {

@@ -1,4 +1,4 @@
-import { goalInputSchema, type GoalInput, type GoalRecord } from '@/lib/goals'
+import { goalCreationInputSchema, type GoalInput, type GoalRecord } from '@/lib/goals'
 import type { GoalProgress } from '@/lib/goal-progress'
 
 export type GoalType = GoalInput['type']
@@ -51,7 +51,7 @@ export function goalInput(fields: GoalFields): GoalInput {
       ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3])
       : NaN
     : null
-  return goalInputSchema.parse({
+  return goalCreationInputSchema.parse({
     name: fields.name,
     type: fields.type,
     distanceMeters: fields.type === 'CONSISTENCY' ? null : Number(fields.distanceKm) * 1000,

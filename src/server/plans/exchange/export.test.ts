@@ -411,7 +411,7 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
         consent: { ...command.consent, athleteReport: true },
         background: {
           experience,
-          firstWorkoutEver: experience === 'new_runner' ? true : null,
+          firstWorkoutEver: null,
           previousExperience: 'Ten years running; break since May',
           easyEffort: 'Easy 6:30/km, conversational',
           limitationsOrFatigue: 'PRIVATE-PAIN',
@@ -428,6 +428,11 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
       })
       const context = request(artifact).trainingContext
       expect(context.athleteReport?.experience).toBe(experience)
+      expect(context.athleteReport?.firstWorkoutEver).toBeNull()
+      expect(context.athleteReport?.provenance).toMatchObject({
+        source: 'ATHLETE',
+        quality: 'reported',
+      })
       expect(context.athleteReport?.raceOrTestResults).toHaveLength(2)
       expect(context.athleteReport?.easyEffort?.value).toContain('conversational')
       expect(context.athleteReport?.limitationsOrFatigue).toBeUndefined()

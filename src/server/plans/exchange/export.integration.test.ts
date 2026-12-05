@@ -293,4 +293,59 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
       (await prisma.planDraft.findUniqueOrThrow({ where: { id: setup.draftId } })).version,
     ).toBe(setup.version)
   })
+
+  it.each(['new_runner', 'returning_runner', 'currently_training', 'unknown'] as const)(
+    'round-trips consented %s background with empty Garmin history and unknown first-ever status',
+    async (experience) => {
+      const user = await prisma.user.create({
+        data: { authSubject: `${prefix}-${experience}` },
+      })
+      const athlete = getOwnerContext({ id: user.id, role: 'USER', email: null })
+      const goal = await prisma.goal.create({
+        data: {
+          userId: athlete.userId,
+          name: 'Synthetic background goal',
+          type: 'COMPLETION',
+          distanceMeters: 5000,
+          surface: 'ANY',
+          targetDate: new Date(addHealthDays(today, 90)),
+        },
+      })
+      const setup = await openPlanExport(
+        athlete,
+        { goalId: goal.id, browserTimezone: 'Asia/Tokyo' },
+        { initialOnly: true },
+      )
+      const command = {
+        draftId: setup.draftId,
+        expectedVersion: setup.version,
+        allowedDetailWindow: {
+          startDate: addHealthDays(today, 1),
+          endDate: addHealthDays(today, 28),
+        },
+        background: { experience, firstWorkoutEver: null },
+      }
+      const artifact = await issuePlanExport(athlete, {
+        ...command,
+        consent: { ...defaultExportConsent, athleteReport: true },
+      })
+      const request = await getIssuedPlanExport(athlete, artifact.requestId)
+      expect(request.trainingContext.athleteReport).toMatchObject({
+        experience,
+        firstWorkoutEver: null,
+        provenance: {
+          source: 'ATHLETE',
+          quality: 'reported',
+          observedAt: request.generatedAt,
+        },
+      })
+      expect(request.trainingContext.lastRecordedRunAt).toBeNull()
+      expect(await prisma.activity.count({ where: { userId: athlete.userId } })).toBe(0)
+      await expect(getIssuedPlanExport(owner, artifact.requestId)).rejects.toThrow('not found')
+      const excluded = await issuePlanExport(athlete, { ...command, consent: defaultExportConsent })
+      expect(
+        (await getIssuedPlanExport(athlete, excluded.requestId)).trainingContext.athleteReport,
+      ).toBeUndefined()
+    },
+  )
 })

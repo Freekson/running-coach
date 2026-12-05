@@ -1,7 +1,15 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { ToastProvider } from '@/components/ui/Toast'
 import { PlanExportScreen } from './plan-export'
 
 const meta = {
+  decorators: [
+    (Story) => (
+      <ToastProvider>
+        <Story />
+      </ToastProvider>
+    ),
+  ],
   title: 'Goals/Plan request',
   component: PlanExportScreen,
   args: {

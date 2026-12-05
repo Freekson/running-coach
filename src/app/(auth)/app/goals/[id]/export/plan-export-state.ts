@@ -40,3 +40,13 @@ export const exportFormStateSchema = z.object({
   }),
 })
 export type ExportFormState = z.infer<typeof exportFormStateSchema>
+
+export function normalizeExportFormState(state: ExportFormState): ExportFormState {
+  if (state.background.experience !== 'unknown') return state
+  return {
+    ...state,
+    background: { ...state.background, experience: 'new_runner' },
+    // A request containing the old experience must be prepared again before sharing.
+    result: state.consent.athleteReport ? undefined : state.result,
+  }
+}

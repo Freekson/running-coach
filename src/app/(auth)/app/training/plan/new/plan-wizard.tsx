@@ -5,19 +5,32 @@ import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { FormField } from '@/components/ui/FormField'
 import { Select } from '@/components/ui/Select'
-import { LoadingState } from '@/components/ui/States'
+import { useToast } from '@/components/ui/Toast'
+import { PlanWizardSkeleton } from './plan-wizard-skeleton'
+import { SectionHeading } from '@/components/ui/SectionHeading'
+import { ArrowLeft, ArrowRight, Check, CircleCheck, Flag, Plus } from 'lucide-react'
+import { ConfirmDialog } from '@/components/ui/Dialog'
 import type { GoalRecord } from '@/lib/goals'
 import type { PlanImportResult } from '@/lib/plan-import'
 import type { ApprovedPlanChoice } from '@/lib/plan-refresh'
 import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { useClientReady } from '@/lib/use-client-ready'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
+import { formatLocalDate } from '@/lib/local-date-format'
 import { EXCHANGE_LIMITS } from '@/schemas/plan-exchange.v1'
 import { PlanExportScreen } from '../../../goals/[id]/export/plan-export'
 import type { ExportFormState } from '../../../goals/[id]/export/plan-export-state'
 import { GoalForm } from '../../../goals/goal-form'
 import type { GoalFields } from '../../../goals/goal-view'
 import { PlanReview } from './plan-review'
-import { emptyWizard, readWizard, wizardStorageKey, type WizardState } from './wizard-state'
+import {
+  emptyWizard,
+  readWizard,
+  reconcileWizardGoal,
+  wizardGoalStorageKey,
+  wizardStorageKey,
+  type WizardState,
+} from './wizard-state'
 import styles from './plan-wizard.module.scss'
 import { RevisionPublication, type PublicationActions } from '../revision-publication'
 
@@ -58,9 +71,63 @@ export type PlanWizardProps = {
 export function PlanWizard(props: PlanWizardProps) {
   const ready = useClientReady()
   return ready ? (
-    <Wizard key={`${props.ownerId}:${props.refresh?.id ?? 'initial'}`} {...props} />
+    <RestoreWizard key={`${props.ownerId}:${props.refresh?.id ?? 'initial'}`} {...props} />
   ) : (
-    <LoadingState label="Loading your plan draft" />
+    <PlanWizardSkeleton />
+  )
+}
+
+function RestoreWizard(props: PlanWizardProps) {
+  const notify = useToast()
+  function readSavedDraft() {
+    const saved = readWizard(
+      window.localStorage,
+      wizardStorageKey(props.ownerId, props.refresh?.id),
+    )
+    return props.refresh
+      ? { ...saved, goalId: props.refresh.goalId }
+      : reconcileWizardGoal(
+          saved,
+          props.goals.find((goal) => goal.id === saved.goalId),
+        )
+  }
+  const [saved, setSaved] = useState<WizardState | undefined>(() => {
+    try {
+      return readSavedDraft()
+    } catch {
+      return undefined
+    }
+  })
+  const readError = 'Your saved draft could not be read. Retry loading it before continuing.'
+  useEffect(() => {
+    if (!saved) notify('error', readError, 'plan-draft-read')
+  }, [saved, notify])
+
+  if (saved) return <Wizard {...props} initialState={saved} />
+  return (
+    <main className={styles.screen}>
+      <header>
+        <h1>Restore training draft</h1>
+      </header>
+      <Card className={styles.stack}>
+        <div className={styles.actions}>
+          <Button
+            onClick={() => {
+              try {
+                setSaved(readSavedDraft())
+              } catch {
+                notify('error', readError, 'plan-draft-read')
+              }
+            }}
+          >
+            Retry loading draft
+          </Button>
+          <ButtonLink href="/app/training" variant="secondary">
+            Back to Training
+          </ButtonLink>
+        </div>
+      </Card>
+    </main>
   )
 }
 
@@ -75,27 +142,29 @@ function Wizard({
   onCreateGoal,
   refresh,
   publication,
-}: PlanWizardProps) {
+  initialState,
+}: PlanWizardProps & { initialState: WizardState }) {
+  const locale = useBrowserLocale()
+  const notify = useToast()
+  function reportError(message: string) {
+    notify('error', message, 'plan-creation-error')
+  }
   const key = wizardStorageKey(ownerId, refresh?.id)
-  const [state, setState] = useState<WizardState>(() => {
-    try {
-      const saved = readWizard(window.localStorage, key)
-      return refresh ? { ...saved, goalId: refresh.goalId } : saved
-    } catch {
-      return { ...emptyWizard, goalId: refresh?.goalId ?? '' }
-    }
-  })
+  const [state, setState] = useState(initialState)
   const [goals, setGoals] = useState(initialGoals)
+  const [choosingGoal, setChoosingGoal] = useState(false)
+  const [savedDraft, setSavedDraft] = useState<WizardState>()
+  const focusGoalAfterChange = useRef(false)
   const [creatingGoal, setCreatingGoal] = useState(false)
   const [operationPending, setPending] = useState(false)
   const [exportPending, setExportPending] = useState(false)
   const [readingFile, setReadingFile] = useState(false)
   const pending = operationPending || exportPending || readingFile
   const [openCount, setOpenCount] = useState(0)
+  const [pendingGoal, setPendingGoal] = useState<WizardState>()
   const busy = useRef(false)
   const reviewGeneration = useRef(0)
   const [storageFailed, setStorageFailed] = useState(false)
-  const [error, setError] = useState('')
   const [validation, setValidation] = useState<PlanImportResult>()
   const [reviewedResponse, setReviewedResponse] = useState<ReviewedResponse>()
   const [acknowledged, setAcknowledged] = useState<string[]>([])
@@ -108,6 +177,12 @@ function Wizard({
   }>()
   const heading = useRef<HTMLHeadingElement>(null)
   const goal = goals.find((g) => g.id === state.goalId)
+  const goalDistance = goal?.distanceMeters
+    ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(
+        goal.distanceMeters / (state.setup?.measurementSystem === 'IMPERIAL' ? 1609.344 : 1000),
+      )} ${state.setup?.measurementSystem === 'IMPERIAL' ? 'mi' : 'km'}`
+    : null
+  const locallySaved = savedDraft === state && !storageFailed
   const artifact = state.exportState?.result
   const reviewMatches =
     !!reviewedResponse &&
@@ -120,13 +195,40 @@ function Wizard({
     if (approved) return
     try {
       window.localStorage.setItem(key, JSON.stringify(state))
+      if (!refresh && state.setup && state.goalId)
+        window.localStorage.setItem(
+          wizardGoalStorageKey(ownerId, state.goalId),
+          JSON.stringify(state),
+        )
+      queueMicrotask(() => {
+        setSavedDraft(state)
+        setStorageFailed(false)
+      })
     } catch {
-      queueMicrotask(() => setStorageFailed(true))
+      queueMicrotask(() => {
+        setStorageFailed(true)
+        setSavedDraft(undefined)
+      })
     }
-  }, [state, key, approved])
+  }, [state, key, approved, ownerId, refresh])
+  useEffect(() => {
+    if (storageFailed) {
+      notify(
+        'warning',
+        'Browser storage is unavailable or full. Keep this tab open or copy your response before leaving. Saved server constraints and approved plans are preserved.',
+        'plan-draft-storage',
+      )
+    }
+  }, [storageFailed, notify])
   useEffect(() => {
     heading.current?.focus()
   }, [state.step])
+  useEffect(() => {
+    if (!choosingGoal && focusGoalAfterChange.current) {
+      document.getElementById('wizard-change-goal')?.focus()
+      focusGoalAfterChange.current = false
+    }
+  }, [choosingGoal, state.goalId])
 
   const invalidate = useCallback(() => {
     reviewGeneration.current++
@@ -170,16 +272,60 @@ function Wizard({
     if (!goal || busy.current) return
     busy.current = true
     setPending(true)
-    setError('')
     try {
       const result = await open({ goalId: goal.id })
-      if (!result.success) setError(result.error)
+      if (!result.success) reportError(result.error)
     } catch {
-      setError('The draft could not be opened. Please try again.')
+      reportError('The draft could not be opened. Please try again.')
     } finally {
       busy.current = false
       setPending(false)
     }
+  }
+  function switchGoal(next: WizardState) {
+    invalidate()
+    setState({ ...next, step: 1 })
+    setOpenCount((count) => count + 1)
+    setPendingGoal(undefined)
+    setChoosingGoal(false)
+  }
+  function selectGoal(goalId: string) {
+    focusGoalAfterChange.current = true
+    if (goalId === state.goalId) {
+      setChoosingGoal(false)
+      return
+    }
+    let next: WizardState = { ...emptyWizard, goalId }
+    const hasCurrentWork = !!(state.goalId && (state.setup || state.exportState || state.text))
+    let storage: Storage
+    try {
+      storage = window.localStorage
+      const saved = readWizard(storage, wizardGoalStorageKey(ownerId, goalId))
+      if (saved.goalId === goalId && saved.setup)
+        next = reconcileWizardGoal(
+          saved,
+          goals.find((goal) => goal.id === goalId),
+        )
+    } catch {
+      reportError(
+        'The saved draft for this goal could not be read. Select the goal again to retry.',
+      )
+      return
+    }
+    try {
+      if (hasCurrentWork) {
+        const currentKey = wizardGoalStorageKey(ownerId, state.goalId)
+        const current = JSON.stringify(state)
+        if (storage.getItem(currentKey) !== current) storage.setItem(currentKey, current)
+      }
+    } catch {
+      setStorageFailed(true)
+      if (hasCurrentWork) {
+        setPendingGoal(next)
+        return
+      }
+    }
+    switchGoal(next)
   }
   function command(): ImportCommand | null {
     if (!state.setup || !artifact) return null
@@ -196,14 +342,13 @@ function Wizard({
     if (!input || busy.current || exportPending) return
     if (approve && (!reviewMatches || reviewedResponse?.generation !== reviewGeneration.current)) {
       invalidate()
-      setError('The response or request changed. Validate and review it again before approval.')
+      reportError('The response or request changed. Validate and review it again before approval.')
       return
     }
     const generation = reviewGeneration.current
     const text = approve && reviewedResponse ? reviewedResponse.text : state.text
     busy.current = true
     setPending(true)
-    setError('')
     if (!approve) {
       setReviewedResponse(undefined)
       setConfirm(false)
@@ -212,13 +357,13 @@ function Wizard({
       if (approve) {
         const result = await onApprove({ ...input, approve: true }, text)
         if (!result.success) {
-          setError(result.error)
+          reportError(result.error)
           return
         }
         if (!result.value.approved) {
           setValidation(result.value.validation)
           setConfirm(false)
-          setError(
+          reportError(
             'Approval was not saved. Review the current errors or warnings below and try again.',
           )
           return
@@ -226,6 +371,7 @@ function Wizard({
         setApproved(result.value)
         try {
           window.localStorage.removeItem(key)
+          if (!refresh) window.localStorage.removeItem(wizardGoalStorageKey(ownerId, state.goalId))
         } catch {
           /* Approval is already saved on the server. */
         }
@@ -233,7 +379,7 @@ function Wizard({
         const result = await onPreview(input, text)
         if (generation !== reviewGeneration.current) return
         if (!result.success) {
-          setError(result.error)
+          reportError(result.error)
           return
         }
         setValidation(result.value)
@@ -252,7 +398,7 @@ function Wizard({
         if (result.value.valid) setState((previous) => ({ ...previous, step: 3 }))
       }
     } catch {
-      setError('The response could not be processed. Your draft is preserved. Please try again.')
+      reportError('The response could not be processed. Your draft is preserved. Please try again.')
     } finally {
       busy.current = false
       setPending(false)
@@ -261,13 +407,14 @@ function Wizard({
   async function readFile(file: File | undefined) {
     if (!file || busy.current || exportPending) return
     if (file.size > EXCHANGE_LIMITS.responseBytes) {
-      setError(`Choose a JSON response no larger than ${EXCHANGE_LIMITS.responseBytes / 1024} KB.`)
+      reportError(
+        `Choose a JSON response no larger than ${EXCHANGE_LIMITS.responseBytes / 1024} KB.`,
+      )
       return
     }
     busy.current = true
     setReadingFile(true)
     invalidate()
-    setError('')
     const generation = reviewGeneration.current
     try {
       const text = await file.text()
@@ -277,7 +424,7 @@ function Wizard({
       setState((previous) => ({ ...previous, text }))
     } catch {
       if (generation === reviewGeneration.current)
-        setError('The file could not be read. Paste the JSON response below instead.')
+        reportError('The file could not be read. Paste the JSON response below instead.')
     } finally {
       busy.current = false
       setReadingFile(false)
@@ -314,57 +461,87 @@ function Wizard({
 
   return (
     <main className={styles.screen}>
-      <ButtonLink href="/app/training" variant="secondary" disabled={pending}>
-        Save and exit to Training
-      </ButtonLink>
+      <div className={styles.topbar}>
+        <ButtonLink
+          href="/app/training"
+          variant="secondary"
+          className={styles.textAction}
+          disabled={pending}
+        >
+          <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
+          Back to Training
+        </ButtonLink>
+        <span className={styles.saveStatus} role="status">
+          {locallySaved && <Check size={16} strokeWidth={2} aria-hidden="true" />}
+          {storageFailed
+            ? 'Draft not saved'
+            : locallySaved
+              ? 'Draft saved locally'
+              : 'Saving draft…'}
+        </span>
+      </div>
       <header>
         <h1>{refresh ? 'Refresh training plan' : 'Create training plan'}</h1>
         <p>
-          Your work is kept in this browser for your account. Approved plans remain safe while you{' '}
-          {refresh ? 'refresh near-term detail.' : 'create a new one.'}
+          {state.step === 1
+            ? refresh
+              ? 'Choose the next weeks of workouts for your approved plan.'
+              : 'Set your goal and schedule to prepare a training plan.'
+            : 'Your draft is saved in this browser as you work.'}
         </p>
       </header>
-      {storageFailed && (
-        <p role="alert" className={styles.warning}>
-          Browser storage is unavailable or full. Keep this tab open or copy your response before
-          leaving. Saved server constraints and approved plans are preserved.
-        </p>
-      )}
       <ol className={styles.steps} aria-label="Plan creation steps">
         {(
-          [
-            refresh ? 'Approved plan & window' : 'Goal & Constraints',
-            'Export / Chat / Import',
-            'Preview / Approve',
-          ] as const
+          [refresh ? 'Plan & window' : 'Goal & schedule', 'ChatGPT', 'Review & approve'] as const
         ).map((label, index) => (
-          <li key={label} aria-current={state.step === index + 1 ? 'step' : undefined}>
+          <li
+            key={label}
+            aria-current={state.step === index + 1 ? 'step' : undefined}
+            data-complete={index + 1 < state.step || undefined}
+          >
             {index + 1}. {label}
           </li>
         ))}
       </ol>
-      <h2 ref={heading} tabIndex={-1}>
+      <h2
+        ref={heading}
+        tabIndex={-1}
+        className={state.step === 1 ? styles.visuallyHidden : undefined}
+      >
         Step {state.step}:{' '}
         {
           [
-            refresh ? 'Approved plan & window' : 'Goal & Constraints',
+            refresh ? 'Approved plan & window' : 'Goal & Training Schedule',
             'Export / Chat / Import',
             'Preview / Approve',
           ][state.step - 1]
         }
       </h2>
-      {error && (
-        <p role="alert" className={styles.error}>
-          {error}
-        </p>
-      )}
       {state.step === 1 && (
         <Card className={styles.stack}>
-          <p>
-            {refresh
-              ? `Refresh ${refresh.goalName}, revision ${refresh.revisionNumber}. Keep your goal, saved constraints and macro strategy; choose the next 14–28 detailed days.`
-              : 'Choose an existing goal or create your first goal, then set when and how often you can train. The full strategy can extend to your goal date; the first request covers 14–28 detailed days.'}
-          </p>
+          <div className={styles.cardHeading}>
+            <SectionHeading
+              icon={Flag}
+              title={refresh ? 'Approved plan' : 'Training goal'}
+              iconVariant="plain"
+            />
+            {goal && !refresh && (
+              <Button
+                id="wizard-change-goal"
+                variant="secondary"
+                className={styles.textAction}
+                disabled={pending}
+                aria-expanded={choosingGoal}
+                aria-controls="goal-selection"
+                onClick={() => {
+                  focusGoalAfterChange.current = choosingGoal
+                  setChoosingGoal((current) => !current)
+                }}
+              >
+                {choosingGoal ? 'Keep current goal' : 'Change goal'}
+              </Button>
+            )}
+          </div>
           {refresh && (
             <>
               <ButtonLink href="/app/training/plan/refresh" variant="secondary" disabled={pending}>
@@ -384,39 +561,74 @@ function Wizard({
           )}
           {!refresh && (
             <>
-              <Select
-                id="wizard-goal"
-                label="Training goal"
-                value={goal?.id ?? ''}
-                disabled={pending}
-                options={[
-                  { value: '', label: 'Choose a goal' },
-                  ...goals.map((g) => ({ value: g.id, label: g.name })),
-                ]}
-                onChange={(goalId) => {
-                  if (goalId === state.goalId) return
-                  invalidate()
-                  setState({ ...emptyWizard, goalId })
-                  setError('')
-                }}
-              />
-              <Button variant="secondary" onClick={() => setCreatingGoal(true)} disabled={pending}>
-                Create goal
-              </Button>
+              <div id="goal-selection" hidden={!!goal && !choosingGoal}>
+                <Select
+                  id="wizard-goal"
+                  label="Training goal"
+                  value={goal?.id ?? ''}
+                  disabled={pending}
+                  options={[
+                    { value: '', label: 'Choose a goal' },
+                    ...goals.map((g) => ({ value: g.id, label: g.name })),
+                  ]}
+                  onChange={selectGoal}
+                />
+              </div>
             </>
           )}
           {goal && (
             <>
-              <p>
-                {goal.type.toLowerCase()} · {goal.targetDate ?? 'No fixed date'}
-                {goal.distanceMeters ? ` · ${goal.distanceMeters} m` : ''}
-              </p>
-              <Button onClick={() => void start()} loading={pending}>
-                {state.setup ? 'Reopen saved draft' : 'Open plan draft'}
-              </Button>
+              {!choosingGoal && (
+                <div
+                  className={styles.selectedGoal}
+                  role="group"
+                  aria-label="Selected training goal"
+                >
+                  <div>
+                    <h3>{goal.name}</h3>
+                    <p>
+                      {goalDistance && <>{goalDistance} · </>}
+                      {goal.targetDate ? formatLocalDate(goal.targetDate, locale) : 'No fixed date'}
+                    </p>
+                  </div>
+                  <CircleCheck size={20} strokeWidth={2} aria-hidden="true" />
+                </div>
+              )}
+              {!state.setup && (
+                <div className={styles.actions}>
+                  <Button onClick={() => void start()} loading={pending}>
+                    Set training schedule
+                  </Button>
+                </div>
+              )}
             </>
           )}
+          {!refresh && (!goal || choosingGoal) && (
+            <div className={styles.actions}>
+              <Button
+                variant="secondary"
+                className={styles.textAction}
+                onClick={() => setCreatingGoal(true)}
+                disabled={pending}
+              >
+                <Plus size={16} strokeWidth={2} aria-hidden="true" />
+                Create a new goal
+              </Button>
+            </div>
+          )}
         </Card>
+      )}
+      {pendingGoal && (
+        <ConfirmDialog
+          open
+          title="Switch goals without saving?"
+          description="This browser could not save your current draft. Switching goals will replace the work currently shown."
+          confirmText="Switch goals"
+          onClose={() => setPendingGoal(undefined)}
+          onConfirm={() => {
+            if (pendingGoal) switchGoal(pendingGoal)
+          }}
+        />
       )}
       {creatingGoal && (
         <GoalForm
@@ -424,15 +636,14 @@ function Wizard({
           onSave={async (fields) => {
             const created = await onCreateGoal(fields)
             setGoals((previous) => [created, ...previous])
-            invalidate()
-            setState({ ...emptyWizard, goalId: created.id })
+            selectGoal(created.id)
           }}
         />
       )}
       {state.setup && goal && (
         <div hidden={state.step === 3}>
           {state.step === 2 && (
-            <Card>
+            <Card className={styles.stack}>
               <h3>Manual ChatGPT exchange</h3>
               <p>
                 1. Choose what to share and prepare the export. 2. Copy the prompt into ChatGPT or
@@ -452,6 +663,7 @@ function Wizard({
             initialSetup={state.setup}
             initialState={state.exportState}
             stage={state.step === 1 ? 'constraints' : 'exchange'}
+            formId="wizard-training-setup"
             preserveConstraints={!!refresh}
             onOpen={open}
             onPreview={onExport}
@@ -542,9 +754,8 @@ function Wizard({
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(validation.repairPrompt!)
-                    setError('')
                   } catch {
-                    setError('Select and copy the repair prompt manually.')
+                    reportError('Select and copy the repair prompt manually.')
                   }
                 }}
               >
@@ -631,6 +842,24 @@ function Wizard({
             </Card>
           )}
         </>
+      )}
+      {state.step === 1 && state.setup && goal && (
+        <footer className={styles.setupFooter}>
+          <span>Step 1 of 3</span>
+          <div className={styles.actions}>
+            <ButtonLink
+              href="/app/training"
+              variant="secondary"
+              disabled={pending || !locallySaved}
+            >
+              Save &amp; exit
+            </ButtonLink>
+            <Button type="submit" form="wizard-training-setup" loading={pending}>
+              Continue
+              <ArrowRight size={18} strokeWidth={2} aria-hidden="true" />
+            </Button>
+          </div>
+        </footer>
       )}
       {state.step > 1 && (
         <Button

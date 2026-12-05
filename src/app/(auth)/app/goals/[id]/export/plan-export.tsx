@@ -51,7 +51,7 @@ const consentLabels: Record<keyof ExportConsent, string> = {
   recordedActivityMetrics: 'Include recorded running distance, duration, pace and continuity',
   activityHeartRate: 'Include heart rate paired with each run',
   recordedLaps: 'Include available stored lap splits',
-  athleteReport: 'Include my optional training background and feedback',
+  athleteReport: 'Include my saved running background and training preferences',
   limitationsOrFatigue: 'Include my pain, fatigue and recovery limitations',
   recovery: 'Include stored sleep, resting heart rate and sufficiently covered HRV',
 }
@@ -452,8 +452,8 @@ export function PlanExportScreen({
                   }}
                 />
                 <p className={styles.hint}>
-                  Saved with your draft in this browser. You choose whether to share it with ChatGPT
-                  in Step 2.
+                  Saved with your draft in this browser and selected for export by default. You can
+                  change what you share in Step 2.
                 </p>
               </Card>
             )}
@@ -462,9 +462,17 @@ export function PlanExportScreen({
                 <fieldset disabled={pending} className={styles.group}>
                   <legend>Privacy choices</legend>
                   <p>
-                    All choices are optional and start off. Only selected data appears in the
-                    preview, JSON and prompt. Private account IDs, credentials and GPS files are
-                    excluded; review your goal title and any text you choose to share.
+                    Your goal and saved schedule are included. Available running history, distance,
+                    duration, pace, consistency, per-run heart rate, stored FIT lap splits and
+                    running background are selected by default. Uncheck any category below to
+                    exclude it. Sleep, HRV, resting heart rate and pain/fatigue notes stay off
+                    unless you select them. These choices apply to both the copied prompt and
+                    downloaded request.
+                  </p>
+                  <p>
+                    Preparing a preview uses only your saved data. Nothing is sent to ChatGPT and no
+                    Garmin sync starts. Private account/provider IDs, credentials, precise GPS and
+                    raw FIT files are excluded. Review your goal title and any text before sharing.
                   </p>
                   {Object.entries(consentLabels).map(([key, label]) => {
                     const field = key as keyof ExportConsent

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { ToastProvider } from '@/components/ui/Toast'
+import { defaultExportConsent } from '@/lib/plan-export'
 import { PlanExportScreen } from './plan-export'
 
 const meta = {
@@ -41,6 +42,23 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const PrivacyChoices: Story = {}
+export const SavedOptOuts: Story = {
+  args: {
+    initialState: {
+      consent: {
+        ...defaultExportConsent,
+        recordedActivityMetrics: false,
+        activityHeartRate: false,
+        recordedLaps: false,
+        athleteReport: false,
+      },
+      background: { experience: 'returning_runner', firstWorkoutEver: null },
+      start: '2026-11-17',
+      length: '28',
+      race: { date: '', distance: '', seconds: '', kind: 'race' },
+    },
+  },
+}
 export const FirstUse: Story = { args: { initialSetup: undefined } }
 export const Narrow: Story = {
   decorators: [

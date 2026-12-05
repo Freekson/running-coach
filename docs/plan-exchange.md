@@ -50,6 +50,14 @@ See `initial.package.json` and `refresh.package.json`. The response must echo
 version, request ID, mode and draft version. A valid package is not an approval.
 Caller authorization is required before assembling this private snapshot.
 
+RUN-89 requests exactly one downloadable `training-plan.json`: UTF-8, pretty-printed
+with two-space indentation and containing a single response object matching the
+existing schema. Both the copied prompt and package instructions require the same
+schemaVersion/requestId/mode/draftVersion correlation (and base revision for refresh),
+without introductory prose, Markdown fences, fragments or commentary. Clients that
+cannot attach a file are asked for JSON only; file upload and text paste use the same
+untrusted-response validation, repair, stale/owner checks and explicit approval flow.
+
 `parsePlanRequestJson` accepts the bare request field. `parsePlanResponseJson`
 bounds UTF-8 bytes before parsing and validates the response against its request.
 The complete outgoing package is capped at 256 KiB; incoming responses are capped
@@ -147,6 +155,20 @@ from recent form. See fixtures for novice self-report, returning after a long
 gap, current regular runner, no Garmin account, failed imports, covered emptiness,
 mixed sports, missing HR, average-speed-only runs, hilly sessions and
 inconsistent times.
+
+RUN-89 selects core running metrics/history, paired per-run HR, stored FIT laps and
+the saved running background/preferences by default for fresh export forms. Goal
+and saved schedule constraints remain included. The form discloses categories
+before the user prepares a preview, permits category opt-outs, and preserves saved
+choices (including older exclusions) rather than reapplying defaults on restore.
+Background selected in Step 1 is reused without another first-ever/background
+question. Recovery (sleep, HRV, resting HR) and pain/limitations/fatigue remain off
+unless explicitly selected. No preview or file is issued just by opening the form.
+Copied prompts and downloaded packages use the same consent-filtered snapshot;
+changing a choice invalidates the preview. Export never sends data to ChatGPT,
+triggers Garmin sync, approves a plan or publishes workouts. Account/provider IDs,
+credentials, precise GPS and raw FIT are excluded; versioned request/draft/workout
+correlation identities remain necessary for validation and refresh operations.
 
 Selection metadata is also subject to consent. When activity metrics are
 deselected, redact eligible-run, duplicate-candidate and run/lap truncation counts

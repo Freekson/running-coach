@@ -11,8 +11,11 @@ time limits. The goal's distance, deadline, surface and elevation remain in the
 request. Schedule edits use the existing optimistic draft version check and clear
 old generated draft content. Approved revisions and completed history never change.
 
-All six consent choices start off: recorded running metrics, per-run HR, laps,
-optional athlete background, limitations/fatigue, and recovery. HR/laps require
+Fresh forms select core recorded running metrics, per-run HR, FIT laps and saved
+running background/preferences by default (RUN-89), with disclosure and category
+opt-outs before explicit preview preparation. Saved choices, including older
+opt-outs, are preserved on restore. Limitations/fatigue and recovery start off and
+require separate opt-in. HR/laps require
 recorded metrics; limitations require athlete background. Optional experience is
 explicitly unknown until reported; legacy profile `BEGINNER` defaults never imply
 first-ever training. Reports support previous experience/breaks/travel, perceived
@@ -26,6 +29,10 @@ plus the exact request and full copyable prompt. Editing any selection removes
 the old preview and its copy/download actions. Both outputs use the exact stored
 snapshot, including PostgreSQL's normalized JSON numeric precision. The JSON
 includes the complete RUN-34 response schema and generation instructions.
+The prompt and package request exactly one UTF-8, pretty-printed `training-plan.json`
+response file with a single schema-compatible object, without prose or Markdown
+fences. If the ChatGPT client cannot attach a file, JSON-only text remains the
+fallback. Both import paths retain validation, repair and explicit approval.
 
 ## Stored evidence and limits
 

@@ -35,7 +35,7 @@ import {
   RefreshWindowError,
 } from '../transaction'
 import { buildTrainingEvidence, readTrainingEvidence } from './evidence'
-import { createPlanExchangePackage } from './package'
+import { createPlanExchangePackage, PLAN_EXCHANGE_OUTPUT_INSTRUCTIONS } from './package'
 import { readStoredActivityCoverage, readStoredRecovery } from './stored-context'
 import {
   assertRefreshGoalHorizon,
@@ -386,7 +386,7 @@ export async function issuePlanExport(
 export function exportArtifact(request: unknown): ExportArtifact {
   const packet = createPlanExchangePackage(request)
   const json = JSON.stringify(packet)
-  const prompt = `Follow the instructions in this complete request package and return the requested JSON response:\n${json}`
+  const prompt = `${PLAN_EXCHANGE_OUTPUT_INSTRUCTIONS}\nFollow the instructions in this complete request package:\n${json}`
   if (new TextEncoder().encode(prompt).byteLength > EXCHANGE_LIMITS.requestBytes)
     throw new z.ZodError([{ code: 'custom', path: [], message: 'Copy prompt exceeds byte limit' }])
   return {

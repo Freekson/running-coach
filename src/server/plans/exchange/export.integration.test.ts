@@ -88,6 +88,16 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
           elapsedMs: BigInt(1900000),
           avgHrBpm: 145,
           rawObjectRef: 'PRIVATE-FIT',
+          gpsAssetRef: 'PRIVATE-GPS',
+        },
+        {
+          userId: a.id,
+          sourceProvider: 'GARMIN',
+          garminAccountId: 'synthetic-replaced-account',
+          sportType: 'RUNNING',
+          startedAt: new Date(yesterday + 'T03:00:00Z'),
+          listStartedAt: new Date(yesterday + 'T03:00:00Z'),
+          distanceMeters: 80000,
         },
         {
           userId: b.id,
@@ -98,6 +108,20 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
           distanceMeters: 90000,
         },
       ],
+    })
+    const run = await prisma.activity.findFirstOrThrow({
+      where: { userId: a.id, garminAccountId: 'synthetic-export-current-account' },
+    })
+    await prisma.activityLap.create({
+      data: {
+        userId: a.id,
+        activityId: run.id,
+        lapIndex: 0,
+        sourceRecordType: 'FIT_LAP',
+        distanceMeters: 1000,
+        elapsedMs: BigInt(360000),
+        avgHrBpm: 142,
+      },
     })
     await prisma.dailyHealthMetric.createMany({
       data: [
@@ -130,6 +154,48 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
     if (!prisma) return
     await prisma.user.deleteMany({ where: { authSubject: { startsWith: prefix } } })
     await prisma.$disconnect()
+  })
+  it('RUN-89 exports default core data and lap HR without optional health or inaccessible account data', async () => {
+    const setup = await openPlanExport(owner, { goalId })
+    const artifact = await issuePlanExport(owner, {
+      draftId: setup.draftId,
+      expectedVersion: setup.version,
+      allowedDetailWindow: {
+        startDate: addHealthDays(today, 1),
+        endDate: addHealthDays(today, 28),
+      },
+      consent: defaultExportConsent,
+      background: {
+        experience: 'currently_training',
+        firstWorkoutEver: null,
+        limitationsOrFatigue: 'PRIVATE-PAIN',
+      },
+    })
+    const request = await getIssuedPlanExport(owner, artifact.requestId)
+    expect(request.trainingContext.recentRunSamples).toHaveLength(1)
+    expect(request.trainingContext.recentRunSamples[0]).toMatchObject({
+      distance: { value: 5000 },
+      averagePace: { value: 360 },
+      averageHr: { value: 145 },
+      lapSamples: [{ distance: { value: 1000 }, averageHr: { value: 142 } }],
+    })
+    expect(request.trainingContext.athleteReport?.experience).toBe('currently_training')
+    expect(request.trainingContext.athleteReport?.firstWorkoutEver).toBeNull()
+    expect(request.trainingContext.athleteReport?.limitationsOrFatigue).toBeUndefined()
+    expect(request.trainingContext.recoveryContext).toBeUndefined()
+    for (const privateValue of [
+      'PRIVATE-PAIN',
+      'PRIVATE-FIT',
+      'PRIVATE-GPS',
+      'synthetic-export-current-account',
+      'synthetic-replaced-account',
+      owner.userId,
+      other.userId,
+    ]) {
+      expect(artifact.json).not.toContain(privateValue)
+      expect(artifact.prompt).not.toContain(privateValue)
+    }
+    await expect(getIssuedPlanExport(other, artifact.requestId)).rejects.toThrow('not found')
   })
   it('opens a reusable owner draft and saves consent-filtered dated evidence without credentials', async () => {
     const setup = await openPlanExport(owner, { goalId })
@@ -222,7 +288,13 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
         startDate: addHealthDays(today, 1),
         endDate: addHealthDays(today, 28),
       },
-      consent: defaultExportConsent,
+      consent: {
+        ...defaultExportConsent,
+        recordedActivityMetrics: false,
+        activityHeartRate: false,
+        recordedLaps: false,
+        athleteReport: false,
+      },
     })
     await expect(getIssuedPlanExport(owner, savedId)).rejects.toThrow('changed')
     const current = await getIssuedPlanExport(owner, artifact.requestId)
@@ -342,7 +414,10 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
       expect(request.trainingContext.lastRecordedRunAt).toBeNull()
       expect(await prisma.activity.count({ where: { userId: athlete.userId } })).toBe(0)
       await expect(getIssuedPlanExport(owner, artifact.requestId)).rejects.toThrow('not found')
-      const excluded = await issuePlanExport(athlete, { ...command, consent: defaultExportConsent })
+      const excluded = await issuePlanExport(athlete, {
+        ...command,
+        consent: { ...defaultExportConsent, athleteReport: false },
+      })
       expect(
         (await getIssuedPlanExport(athlete, excluded.requestId)).trainingContext.athleteReport,
       ).toBeUndefined()

@@ -12,10 +12,10 @@ export const exportConsentSchema = z.strictObject({
   recovery: z.boolean(),
 })
 export const defaultExportConsent: ExportConsent = {
-  recordedActivityMetrics: false,
-  activityHeartRate: false,
-  recordedLaps: false,
-  athleteReport: false,
+  recordedActivityMetrics: true,
+  activityHeartRate: true,
+  recordedLaps: true,
+  athleteReport: true,
   limitationsOrFatigue: false,
   recovery: false,
 }

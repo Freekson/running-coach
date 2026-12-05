@@ -3,6 +3,12 @@ import { config } from 'dotenv'
 import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getPrismaClient } from '@/server/db/client'
+import { saveProviderApiKey } from '@/server/provider/vault'
+import { createIntervalsPublicationService } from '@/server/intervals/publication'
+import {
+  publicationFitFixture,
+  publicationProviderFixture,
+} from '@/server/intervals/publication.fixtures'
 import {
   getOwnerContext,
   InvalidOwnerContextError,
@@ -19,6 +25,8 @@ import {
   validateGeneratedPlan,
 } from './revisions'
 import { PlanConflictError } from './transaction'
+import { skipCalendarWorkout } from './calendar-skip'
+import { previewRevisionPublication, readApprovedPlanWorkout } from './publication'
 import { planContentSchema } from './content'
 import { addCalendarDays } from '@/lib/training-calendar'
 import { constraintsFixture, contentFixture } from './fixtures'
@@ -676,4 +684,208 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
       ).toBe(false)
     },
   )
+  it('retains manual skips through another move and a refresh without changing older revisions', async () => {
+    const content = contentFixture()
+    content.workouts.push({
+      ...content.workouts[0],
+      workoutId: randomUUID(),
+      scheduledDate: '2090-01-06',
+    })
+    const first = await approve(content)
+    const original = await getPlanRevision(owner, first.planId, first.id)
+    const workoutId = content.workouts[0].workoutId
+    const request = { planId: first.planId, expectedRevisionId: first.id, workoutId }
+    await expect(skipCalendarWorkout(other, request, now)).rejects.toBeInstanceOf(
+      OwnedResourceNotFoundError,
+    )
+    const skipped = await skipCalendarWorkout(owner, request, now)
+    expect(skipped.providerCancellationRequired).toBe(false)
+    const skippedRevision = await getPlanRevision(owner, first.planId, skipped.revisionId)
+    expect(skippedRevision.snapshot).toMatchObject({ skippedWorkoutIds: [workoutId] })
+    expect(skippedRevision.workouts.find((w) => w.workoutId === workoutId)?.cancelled).toBe(true)
+    expect(await getPlanRevision(owner, first.planId, first.id)).toEqual(original)
+    const nextId = await rescheduleCalendarWorkout(
+      owner,
+      command({ ...first, id: skipped.revisionId }, content.workouts[1].workoutId, '2090-01-07'),
+      now,
+    )
+    const draft = await createPlanRefreshDraft(owner, {
+      planId: first.planId,
+      baseRevisionId: nextId,
+    })
+    const proposal = {
+      ...content,
+      workouts: [{ ...content.workouts[1], scheduledDate: '2090-01-07' }],
+    }
+    const saved = await saveGeneratedPlan(
+      owner,
+      { draftId: draft.id, expectedVersion: 0 },
+      proposal,
+    )
+    const validated = await validateGeneratedPlan(owner, {
+      draftId: draft.id,
+      expectedVersion: saved.version,
+    })
+    const refreshed = await approvePlanDraft(owner, {
+      draftId: draft.id,
+      expectedVersion: validated.version,
+      expectedRevisionId: nextId,
+      approve: true,
+    })
+    expect((await getPlanRevision(owner, first.planId, refreshed.id)).snapshot).toMatchObject({
+      skippedWorkoutIds: [workoutId],
+    })
+    const data = await read()
+    expect(data.days.flatMap((day) => day.workouts).find((w) => w.id === workoutId)).toMatchObject({
+      status: 'skipped',
+      editable: false,
+    })
+    expect(await getPlanRevision(owner, first.planId, skipped.revisionId)).toEqual(skippedRevision)
+  })
+
+  it('keeps cancellation pending for a published skipped workout until the provider receipt confirms it', async () => {
+    const content = contentFixture()
+    const first = await approve(content)
+    const workoutId = content.workouts[0].workoutId
+    const payload = {
+      localWorkoutId: workoutId,
+      revisionId: first.id,
+      approved: true,
+      cancelled: false,
+      locked: false,
+      workout: content.workouts[0].definition,
+      schedule: { localDate: '2090-01-05', timeZone: 'UTC' },
+    }
+    const receipt = await prisma.workoutPublication.create({
+      data: {
+        userId: owner.userId,
+        localWorkoutId: workoutId,
+        approvedRevisionId: first.id,
+        provider: 'INTERVALS',
+        publishRevision: 1,
+        externalId: `synthetic:${randomUUID()}`,
+        operation: 'CREATE',
+        status: 'PUBLISHED',
+        remoteEventId: 71,
+        payloadHash: 'a'.repeat(64),
+        payload,
+        publishedAt: now,
+      },
+    })
+    const skipped = await skipCalendarWorkout(
+      owner,
+      { planId: first.planId, expectedRevisionId: first.id, workoutId },
+      now,
+    )
+    expect(skipped.providerCancellationRequired).toBe(true)
+    expect(
+      (await prisma.workoutPublication.findUniqueOrThrow({ where: { id: receipt.id } })).status,
+    ).toBe('PUBLISHED')
+    expect(
+      (await read()).days.flatMap((day) => day.workouts).find((w) => w.id === workoutId),
+    ).toMatchObject({ status: 'skipped', providerCancellationRequired: true })
+    const publication = await previewRevisionPublication(owner, {
+      planId: first.planId,
+      expectedRevisionId: skipped.revisionId,
+    })
+    expect(publication.changes.find((change) => change.workoutId === workoutId)?.operation).toBe(
+      'CANCEL',
+    )
+    await prisma.workoutPublication.update({
+      where: { id: receipt.id },
+      data: {
+        status: 'CANCELLED',
+        operation: 'CANCEL',
+        payload: { ...payload, revisionId: skipped.revisionId, cancelled: true },
+      },
+    })
+    expect(
+      (await read()).days.flatMap((day) => day.workouts).find((w) => w.id === workoutId),
+    ).toMatchObject({ status: 'skipped', providerCancellationRequired: false })
+  })
+
+  it('queues and retries a skipped workout cancellation after local midnight without changing history', async () => {
+    const content = contentFixture()
+    const first = await approve(content, { ...constraintsFixture, timezone: 'Asia/Tokyo' })
+    const workoutId = content.workouts[0].workoutId
+    const original = await getPlanRevision(owner, first.planId, first.id)
+    const provider = await publicationProviderFixture()
+    provider.control.fitExport = publicationFitFixture(false, { durationSeconds: 1800 })
+    const key = `synthetic-${randomUUID()}`
+    vi.stubEnv('CREDENTIAL_ENCRYPTION_ACTIVE_VERSION', '1')
+    vi.stubEnv('CREDENTIAL_ENCRYPTION_KEY_V1', Buffer.alloc(32, 84).toString('base64'))
+    try {
+      await saveProviderApiKey(owner, 'INTERVALS', key)
+      const service = createIntervalsPublicationService(readApprovedPlanWorkout, {
+        fetcher: provider.fetcher,
+      })
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2090-01-04T12:00:00Z'))
+      const published = await service.queue(owner, {
+        localWorkoutId: workoutId,
+        expectedRevisionId: first.id,
+        expectedPublishRevision: 0,
+      })
+      expect(
+        await service.dispatch(owner, { publicationId: published.id, publishRevision: 1 }),
+      ).toMatchObject({ status: 'PUBLISHED' })
+      expect(provider.events.get(key)?.size).toBe(1)
+
+      vi.setSystemTime(new Date('2090-01-05T14:59:00Z'))
+      const calls = provider.calls.length
+      const skipped = await skipCalendarWorkout(owner, {
+        planId: first.planId,
+        expectedRevisionId: first.id,
+        workoutId,
+      })
+      const history = await getPlanRevision(owner, first.planId, skipped.revisionId)
+      const input = { planId: first.planId, expectedRevisionId: skipped.revisionId }
+      const review = (await previewRevisionPublication(owner, input)).changes[0]
+      expect(review).toMatchObject({ operation: 'CANCEL' })
+      expect(provider.calls).toHaveLength(calls)
+
+      vi.setSystemTime(new Date('2090-01-05T15:01:00Z'))
+      expect((await previewRevisionPublication(owner, input)).changes[0]).toEqual(review)
+      const cancel = await service.queue(owner, {
+        localWorkoutId: workoutId,
+        expectedRevisionId: skipped.revisionId,
+        expectedPublishRevision: 1,
+      })
+      expect(cancel).toMatchObject({ operation: 'CANCEL', publishRevision: 2 })
+      const command = { publicationId: cancel.id, publishRevision: cancel.publishRevision }
+      await expect(service.dispatch(other, command)).rejects.toBeInstanceOf(
+        OwnedResourceNotFoundError,
+      )
+      expect(provider.calls).toHaveLength(calls)
+      provider.control.rejectNextWrite = true
+      expect(await service.dispatch(owner, command)).toMatchObject({
+        status: 'UNCERTAIN',
+        errorCode: 'RATE_LIMITED',
+      })
+      expect(provider.events.get(key)?.size).toBe(1)
+      expect(
+        (await read('2090-01-05', new Date())).days
+          .flatMap((day) => day.workouts)
+          .find((workout) => workout.id === workoutId),
+      ).toMatchObject({ status: 'skipped', providerCancellationRequired: true })
+
+      vi.setSystemTime(new Date('2090-01-07T15:01:00Z'))
+      expect((await previewRevisionPublication(owner, input)).changes[0]).toMatchObject({
+        operation: 'CANCEL',
+      })
+      expect(await service.dispatch(owner, command)).toMatchObject({ status: 'CANCELLED' })
+      expect(provider.events.get(key)?.size).toBe(0)
+      expect(
+        (await read('2090-01-05', new Date())).days
+          .flatMap((day) => day.workouts)
+          .find((workout) => workout.id === workoutId),
+      ).toMatchObject({ status: 'skipped', providerCancellationRequired: false })
+      expect(await getPlanRevision(owner, first.planId, first.id)).toEqual(original)
+      expect(await getPlanRevision(owner, first.planId, skipped.revisionId)).toEqual(history)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllEnvs()
+      await provider.close()
+    }
+  })
 })

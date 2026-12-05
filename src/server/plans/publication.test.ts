@@ -332,3 +332,96 @@ it.each(['locked', 'completed', 'past'] as const)(
     ).toBe(false)
   },
 )
+
+it('permits explicit cancellation today while keeping ordinary publication and completed workouts protected', async () => {
+  const workout = (await tx.planRevisionWorkout.findMany())[0]
+  const date = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(fixtureNow)
+  const current = { ...workout, scheduledDate: new Date(`${date}T00:00:00Z`), cancelled: true }
+  const receipt = {
+    ...uncertainReceipt(current),
+    status: 'PUBLISHED',
+    pendingWrite: null,
+    leaseToken: null,
+  }
+  tx.planRevisionWorkout.findMany.mockResolvedValue([current])
+  tx.workoutPublication.findMany.mockResolvedValue([receipt])
+  const cancellation = await previewRevisionPublication(owner, input)
+  expect(cancellation.changes[0]).toMatchObject({ operation: 'CANCEL' })
+  tx.planRevisionWorkout.findMany.mockResolvedValue([{ ...current, cancelled: false }])
+  expect((await previewRevisionPublication(owner, input)).changes).toEqual([])
+  tx.planRevisionWorkout.findMany.mockResolvedValue([
+    { ...current, workout: { completedAt: fixtureNow, lockedAt: fixtureNow } },
+  ])
+  expect((await previewRevisionPublication(owner, input)).changes).toEqual([])
+  expect(mocks.dispatch).not.toHaveBeenCalled()
+})
+
+it.each(['PUBLISHED', 'FAILED'])(
+  'keeps a %s cancellation review actionable across local midnight and later retries',
+  async (status) => {
+    const workout = (await tx.planRevisionWorkout.findMany())[0]
+    const current = {
+      ...workout,
+      scheduledDate: new Date('2026-11-15T00:00:00Z'),
+      cancelled: true,
+    }
+    const receipt = {
+      ...uncertainReceipt(current),
+      status,
+      pendingWrite: null,
+      leaseToken: null,
+    }
+    tx.planRevisionWorkout.findMany.mockResolvedValue([current])
+    tx.workoutPublication.findMany.mockResolvedValue([receipt])
+    vi.setSystemTime(new Date('2026-11-15T14:59:00Z'))
+    const before = (await previewRevisionPublication(owner, input)).changes[0]
+    expect(before).toMatchObject({ operation: 'CANCEL' })
+    for (const at of ['2026-11-15T15:01:00Z', '2026-11-22T15:01:00Z']) {
+      vi.setSystemTime(new Date(at))
+      const preview = await previewRevisionPublication(owner, input)
+      expect(preview.changes).toHaveLength(1)
+      expect(preview.changes[0]).toMatchObject({
+        operation: 'CANCEL',
+        reviewToken: before.reviewToken,
+      })
+    }
+    expect(mocks.queue).not.toHaveBeenCalled()
+    expect(mocks.dispatch).not.toHaveBeenCalled()
+    await sendRevisionPublication(owner, {
+      ...input,
+      workoutId: current.workoutId,
+      reviewToken: before.reviewToken,
+      confirm: true,
+    })
+    expect(mocks.queue).toHaveBeenCalledOnce()
+    expect(mocks.dispatch).toHaveBeenCalledOnce()
+  },
+)
+
+it.each(['active', 'completed', 'locked'])(
+  'keeps a past %s workout protected from new publication effects',
+  async (state) => {
+    const workout = (await tx.planRevisionWorkout.findMany())[0]
+    const current = {
+      ...workout,
+      scheduledDate: new Date('2026-11-14T00:00:00Z'),
+      cancelled: state !== 'active',
+      workout: {
+        completedAt: state === 'completed' ? fixtureNow : null,
+        lockedAt: state === 'locked' ? fixtureNow : null,
+      },
+    }
+    tx.planRevisionWorkout.findMany.mockResolvedValue([current])
+    tx.workoutPublication.findMany.mockResolvedValue([
+      { ...uncertainReceipt(current), status: 'PUBLISHED', pendingWrite: null },
+    ])
+    expect((await previewRevisionPublication(owner, input)).changes).toEqual([])
+    expect(mocks.queue).not.toHaveBeenCalled()
+    expect(mocks.dispatch).not.toHaveBeenCalled()
+  },
+)

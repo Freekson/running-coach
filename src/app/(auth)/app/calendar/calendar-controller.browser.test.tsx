@@ -2,15 +2,18 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-const { refresh, move, notify } = vi.hoisted(() => ({
+const { refresh, move, notify, push, ready, skip } = vi.hoisted(() => ({
   refresh: vi.fn(),
+  push: vi.fn(),
+  ready: vi.fn(() => true),
   move: vi.fn(),
+  skip: vi.fn(),
   notify: vi.fn(),
 }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
-vi.mock('./actions', () => ({ rescheduleWorkoutAction: move }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push }) }))
+vi.mock('./actions', () => ({ rescheduleWorkoutAction: move, skipWorkoutAction: skip }))
 vi.mock('../training/use-activity-timezone', () => ({
-  useActivityTimezone: () => ({ ready: true }),
+  useActivityTimezone: () => ({ ready: ready() }),
 }))
 vi.mock('@/components/ui/Toast', () => ({ useToast: () => notify }))
 import { CalendarController } from './calendar-controller'
@@ -29,6 +32,7 @@ HTMLDialogElement.prototype.close = function () {
 afterEach(async () => {
   await act(async () => root.render(null))
   vi.clearAllMocks()
+  ready.mockReturnValue(true)
 })
 
 it.each([true, false])(
@@ -42,6 +46,9 @@ it.each([true, false])(
     await act(async () => root.render(<CalendarController data={calendarFixture()} />))
     expect(move).not.toHaveBeenCalled()
     expect(refresh).not.toHaveBeenCalled()
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="View Easy run details"]')!.click(),
+    )
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="Move Easy run"]')!.click(),
     )
@@ -61,3 +68,45 @@ it.each([true, false])(
     )
   },
 )
+
+it('navigates the displayed period without moving sessions', async () => {
+  await act(async () => root.render(<CalendarController data={calendarFixture()} />))
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="Next week"]')!.click(),
+  )
+  expect(push).toHaveBeenCalledWith('/app/calendar?date=2026-11-19&view=week')
+  expect(move).not.toHaveBeenCalled()
+})
+
+it('uses the month skeleton while resolving the browser timezone and restores the calendar when ready', async () => {
+  ready.mockReturnValue(false)
+  const data = calendarFixture('month')
+  await act(async () => root.render(<CalendarController data={data} />))
+  expect(host.querySelector('[data-calendar-skeleton="month"]')).not.toBeNull()
+  expect(host.querySelectorAll('[data-skeleton-day]')).toHaveLength(42)
+  expect(host.querySelector('article')).toBeNull()
+  expect(move).not.toHaveBeenCalled()
+  expect(push).not.toHaveBeenCalled()
+  ready.mockReturnValue(true)
+  await act(async () => root.render(<CalendarController data={data} />))
+  expect(host.querySelector('[data-calendar-skeleton]')).toBeNull()
+  expect(host.querySelector('article')).not.toBeNull()
+})
+
+it('refreshes after an explicitly confirmed skip without triggering a move', async () => {
+  skip.mockResolvedValue({ success: true, providerCancellationRequired: false })
+  await act(async () => root.render(<CalendarController data={calendarFixture()} />))
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="View Easy run details"]')!.click(),
+  )
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="Skip Easy run"]')!.click(),
+  )
+  expect(skip).not.toHaveBeenCalled()
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('dialog[open] footer button:last-child')!.click(),
+  )
+  expect(skip).toHaveBeenCalledOnce()
+  expect(refresh).toHaveBeenCalledOnce()
+  expect(move).not.toHaveBeenCalled()
+})

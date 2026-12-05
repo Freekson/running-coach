@@ -1,4 +1,5 @@
 import 'server-only'
+import { skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import { z } from 'zod'
 import { planImportCommandSchema } from '@/lib/plan-import'
@@ -36,7 +37,12 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
         })
       : null
     const { content } = buildImportProposal(
-      base?.workouts ?? [],
+      (base?.workouts ?? []).map((row) => ({
+        ...row,
+        ...(base && skippedWorkoutIds(base.snapshot).includes(row.workoutId)
+          ? { skipped: true }
+          : {}),
+      })),
       response,
       constraintsFromDraft(draft),
       new Date(),

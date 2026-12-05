@@ -69,7 +69,7 @@ export function validatePlanContent(
   }
 }
 
-export type HistoricalWorkout = ScheduledPlanWorkout & { timezone: string }
+export type HistoricalWorkout = ScheduledPlanWorkout & { timezone: string; skipped?: boolean }
 export type WorkoutLock = { id: string; completedAt: Date | null; lockedAt: Date | null }
 
 function sameWorkout(a: HistoricalWorkout, b: HistoricalWorkout) {
@@ -113,8 +113,12 @@ export function mergePlanWorkouts(
     const old = prior.get(w.workoutId)
     // Existing identities keep their explicit session timezone through refresh.
     // New sessions inherit the draft timezone; calendar moves change a session zone.
-    const next = { ...w, timezone: old?.timezone ?? constraints.timezone }
-    if (old && (isPast(old) || lockIds.has(w.workoutId))) {
+    const next = {
+      ...w,
+      timezone: old?.timezone ?? constraints.timezone,
+      ...(old?.skipped ? { skipped: true } : {}),
+    }
+    if (old && (old.skipped || isPast(old) || lockIds.has(w.workoutId))) {
       if (!sameWorkout(old, next)) fail()
     } else if (w.scheduledDate <= localToday(next.timezone, now)) fail()
     result.set(w.workoutId, next)

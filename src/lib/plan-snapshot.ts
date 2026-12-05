@@ -1,0 +1,16 @@
+import { z } from 'zod'
+import { planContentSchema, planUuidSchema } from '@/schemas/plan-content.v1'
+import { planConstraintsSchema } from './plan-constraints'
+
+export const planSnapshotSchema = planContentSchema.omit({ workouts: true }).extend({
+  constraints: planConstraintsSchema,
+  goal: z.json(),
+  skippedWorkoutIds: z.array(planUuidSchema).optional(),
+})
+
+export function skippedWorkoutIds(snapshot: unknown): string[] {
+  return (
+    z.object({ skippedWorkoutIds: z.array(planUuidSchema).optional() }).parse(snapshot)
+      .skippedWorkoutIds ?? []
+  )
+}

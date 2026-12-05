@@ -14,6 +14,7 @@ import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorizat
 import { constraintsFixture, contentFixture, definitionFixture } from './fixtures'
 import { CalendarEditError, getTrainingCalendar, rescheduleCalendarWorkout } from './calendar'
 import { PlanConflictError } from './transaction'
+import { skipCalendarWorkout } from './calendar-skip'
 
 const owner = getOwnerContext({ id: 'owner-a', role: 'USER', email: null })
 const other = getOwnerContext({ id: 'owner-b', role: 'ADMIN', email: null })
@@ -29,6 +30,7 @@ const tx = {
   planDraft: { create: vi.fn() },
   planRevisionWorkout: { findMany: vi.fn() },
   activity: { findMany: vi.fn() },
+  workoutPublication: { findMany: vi.fn(), findUnique: vi.fn() },
 }
 const snapshot = {
   schemaVersion: 1,
@@ -81,6 +83,8 @@ beforeEach(() => {
   tx.trainingPlan.findMany.mockResolvedValue([{ id: ids.planId, currentRevision: revision() }])
   tx.activity.findMany.mockResolvedValue([])
   tx.planRevisionWorkout.findMany.mockResolvedValue([])
+  tx.workoutPublication.findMany.mockResolvedValue([])
+  tx.workoutPublication.findUnique.mockResolvedValue(null)
 })
 
 it('accepts athlete-local today across UTC midnight and saves the resolved zone without changing the snapshot', async () => {
@@ -239,4 +243,88 @@ it('uses browser Today on reads, prefers a configured zone and never shifts save
     data.days.flatMap((d) => d.workouts).map((w) => ({ date: w.date, timezone: w.timezone }))
   expect(sessions(browser)).toEqual(sessions(preferred))
   expect(sessions(preferred)).toEqual([{ date: '2026-03-09', timezone: 'America/New_York' }])
+  expect(preferred.days.flatMap((d) => d.workouts)[0].definition).toEqual(definitionFixture)
+})
+
+it('skips one workout through a new immutable revision and exposes a distinct calendar status', async () => {
+  const saved = revision()
+  const before = structuredClone(saved)
+  tx.planRevision.findFirst.mockResolvedValue(saved)
+  const input = { planId: ids.planId, expectedRevisionId: ids.revisionId, workoutId: ids.workoutId }
+  await expect(
+    skipCalendarWorkout(owner, input, new Date('2026-03-08T12:00:00Z')),
+  ).resolves.toMatchObject({ providerCancellationRequired: false })
+  expect(saved).toEqual(before)
+  const next = append.mock.calls[0][2]
+  expect(next.snapshot.skippedWorkoutIds).toEqual([ids.workoutId])
+  expect(next.workouts[0]).toMatchObject({
+    workoutId: ids.workoutId,
+    cancelled: true,
+    scheduledDate: '2026-03-09',
+    timezone: 'America/New_York',
+    definition: definitionFixture,
+  })
+  const current = {
+    ...saved,
+    snapshot: next.snapshot,
+    workouts: [{ ...saved.workouts[0], cancelled: true }],
+  }
+  tx.trainingPlan.findMany.mockResolvedValue([{ id: ids.planId, currentRevision: current }])
+  const calendar = await getTrainingCalendar(
+    owner,
+    { date: '2026-03-09' },
+    new Date('2026-03-08T12:00:00Z'),
+  )
+  expect(calendar.days.flatMap((day) => day.workouts)[0]).toMatchObject({
+    status: 'skipped',
+    editable: false,
+  })
+})
+
+it.each(['completed', 'locked', 'past', 'cancelled'] as const)(
+  'rejects skipping a %s workout',
+  async (state) => {
+    const saved = revision()
+    if (state === 'completed') saved.workouts[0].workout.completedAt = new Date()
+    if (state === 'locked') saved.workouts[0].workout.lockedAt = new Date()
+    if (state === 'past') saved.workouts[0].scheduledDate = new Date('2026-03-07')
+    if (state === 'cancelled') saved.workouts[0].cancelled = true
+    tx.planRevision.findFirst.mockResolvedValue(saved)
+    await expect(
+      skipCalendarWorkout(
+        owner,
+        { planId: ids.planId, expectedRevisionId: ids.revisionId, workoutId: ids.workoutId },
+        new Date('2026-03-08T12:00:00Z'),
+      ),
+    ).rejects.toBeInstanceOf(CalendarEditError)
+    expect(append).not.toHaveBeenCalled()
+  },
+)
+
+it('keeps provider cancellation pending and blocks unresolved publication effects', async () => {
+  const input = { planId: ids.planId, expectedRevisionId: ids.revisionId, workoutId: ids.workoutId }
+  tx.workoutPublication.findUnique.mockResolvedValue({
+    status: 'PUBLISHED',
+    remoteEventId: 41,
+    pendingWrite: null,
+    leaseToken: null,
+  })
+  await expect(
+    skipCalendarWorkout(owner, input, new Date('2026-03-08T12:00:00Z')),
+  ).resolves.toMatchObject({ providerCancellationRequired: true })
+  append.mockClear()
+  tx.workoutPublication.findUnique.mockResolvedValue({
+    status: 'UNCERTAIN',
+    remoteEventId: 41,
+    pendingWrite: {},
+    leaseToken: null,
+  })
+  await expect(skipCalendarWorkout(owner, input, new Date('2026-03-08T12:00:00Z'))).rejects.toThrow(
+    'Resolve the pending',
+  )
+  expect(append).not.toHaveBeenCalled()
+  await expect(skipCalendarWorkout(other, input)).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+  await expect(
+    skipCalendarWorkout(owner, { ...input, expectedRevisionId: ids.workoutId }),
+  ).rejects.toBeInstanceOf(PlanConflictError)
 })

@@ -31,6 +31,14 @@ import {
 } from '@/server/intervals/publication-contract'
 import { planTransaction, PlanConflictError } from './transaction'
 
+function protectedPublicationDate(date: string, timezone: string, cancelled: boolean) {
+  // Approved cancellation tombstones remain actionable after their scheduled day.
+  // Completion and explicit locks are checked separately in both callers.
+  if (cancelled) return false
+  const today = healthLocalDay(new Date().toISOString(), timezone)
+  return date <= today
+}
+
 /** Lock the current-revision pointer for the outbox's supplied transaction. */
 export const readApprovedPlanWorkout: ApprovedWorkoutReader = async (tx, owner, workoutId) => {
   const userId = ownerId(owner)
@@ -62,8 +70,11 @@ export const readApprovedPlanWorkout: ApprovedWorkoutReader = async (tx, owner, 
     locked:
       !!row.workout.completedAt ||
       !!row.workout.lockedAt ||
-      row.scheduledDate.toISOString().slice(0, 10) <=
-        healthLocalDay(new Date().toISOString(), row.timezone),
+      protectedPublicationDate(
+        row.scheduledDate.toISOString().slice(0, 10),
+        row.timezone,
+        row.cancelled,
+      ),
     workout: row.definition,
     schedule: { localDate: row.scheduledDate.toISOString().slice(0, 10), timeZone: row.timezone },
   })
@@ -123,8 +134,11 @@ async function inspect(
     const protectedWorkout = !!(
       row.workout.completedAt ||
       row.workout.lockedAt ||
-      row.scheduledDate.toISOString().slice(0, 10) <=
-        healthLocalDay(new Date().toISOString(), row.timezone)
+      protectedPublicationDate(
+        row.scheduledDate.toISOString().slice(0, 10),
+        row.timezone,
+        row.cancelled,
+      )
     )
     // An earlier uncertain effect still needs reconciliation after the local
     // workout becomes protected. Dispatch rechecks protection before any write.

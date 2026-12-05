@@ -2,5 +2,9 @@ import { renderProtectedPage } from '../protected-page'
 import { CalendarLoading } from './calendar-loading'
 
 export default async function Loading() {
-  return renderProtectedPage(<CalendarLoading />)
+  return renderProtectedPage(
+    <main>
+      <CalendarLoading />
+    </main>,
+  )
 }

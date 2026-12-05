@@ -31,6 +31,8 @@ export const Empty: Story = {}
 export const Selected: Story = {
   args: { value: '2000-01-15' },
 }
+export const BritishDate: Story = { args: { value: '2000-01-15', locale: 'en-GB' } }
+export const UkrainianDate: Story = { args: { value: '2000-01-15', locale: 'uk-UA' } }
 export const Disabled: Story = {
   args: { value: '2000-01-15', disabled: true },
 }

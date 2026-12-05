@@ -2,6 +2,36 @@
 
 `/app/calendar` lives in the authenticated app shell and Training navigation.
 It supports Monday-based weeks, months, previous/next navigation and Today.
+The main calendar, Create Plan Step 3 and saved revision history share
+`src/components/training/TrainingCalendar/`. Week/Month uses the shared
+`SegmentedControl` with Arrow/Home/End keyboard selection. Navigation and the
+visible period form one toolbar; desktop weekday headers align with equal-height
+cells within each row. Narrow screens and 200% zoom reflow into full-width days.
+Only Today receives an accent outline; its date has no separate fill or Today label.
+There is no selected-day highlight. Other-month dates remain muted. Day cells
+use small muted dates in the upper-right corner. Rest/recovery uses a centered
+moon icon with an accessible label instead of repeated text. Empty days remain
+quiet; only days inside a detail window can be marked rest/recovery.
+Session cards show name, sport, estimated duration and status. Opening a card
+reveals canonical steps (including repeat groups) in the shared accessible Dialog.
+Move actions and moved-from history appear only in that dialog. Opening Move
+closes the details dialog before displaying the date form. Displayed dates use
+the browser locale, including the move form; date-only values retain their
+original day and ISO storage independently of the device timezone.
+Calendar summaries show only complete time/distance estimates; unavailable or
+partial totals are omitted instead of displaying technical placeholders or
+presenting a subtotal as a full workout. Canonical steps remain available in the
+details. Timezone identifiers are retained in stored data and snapshot exports,
+but are not repeated in calendar, preview or history descriptions.
+Initial loading, browser timezone resolution and period transitions show the same
+responsive calendar skeleton, including the destination month's padded day count.
+Transitions retain the disabled navigation toolbar and replace stale session cards
+with placeholders. Revision history also uses a calendar loading boundary.
+Loading announcements are available to screen readers without visible status text;
+the skeleton pulse respects reduced-motion preferences.
+The preview and history calendars accept no mutation callbacks; their navigation
+and details stay local and do not approve, move or publish sessions. Saved
+memberships outside a revision's current detail window remain navigable.
 Multiple sessions on one date remain independent stable workout identities.
 The page and every move action verify the current session; ADMIN has the same
 private-data restrictions as USER.
@@ -90,6 +120,37 @@ feedback and a reload action. A move to the same date and zone creates no new
 revision. Validation, missing resources and unavailable accounts have safe
 user-facing messages; database details are never returned.
 
+## Workout status and manual skip
+
+Calendar workout states are Planned, Completed, Missed, Canceled and Skipped.
+Moved and Locked are separate facts. Provider delivery is independent of workout
+status and never implies receipt on a Garmin watch.
+
+Skip workout is available beside Move session in the details dialog for an
+editable session. A separate confirmation appends an immutable approved revision;
+the workout remains in membership with `cancelled: true`, and its ID is added to
+`skippedWorkoutIds` in the existing revision snapshot JSON. No database schema
+change or migration is needed. Older revisions remain unchanged. Refresh and
+other calendar edits retain these IDs, and AI refresh cannot reactivate a skip.
+
+The action derives ownership from the session, rejects foreign/nested resources,
+stale revisions and past/completed/locked/canceled workouts, and blocks unresolved
+provider writes. A published copy remains explicitly pending cancellation after
+local skip. Review cancellation opens the existing owner-scoped publication
+preview; a further explicit confirmation uses its stable outbox and reconciliation
+workflow. Approved cancellations remain actionable on and after the scheduled
+day, including retries after midnight. Ordinary current/past-day publication and
+completed/locked history remain protected. A skipped workout is
+never reported as canceled in Intervals.icu until its receipt says CANCELLED.
+
+The details dialog uses labeled metric chips and numbered step cards. Repeat
+groups are visually distinct without expanding their repetitions into extra
+nodes. Calendar cards use colored left borders and accessible status descriptions;
+status badges appear only in the details dialog. Locked sessions expose no edit
+actions and do not repeat a Locked label. The moved-from date belongs to the
+compact date group. The header close control is the only close button; footer
+actions use full-size labels and a minimum 44px target.
+
 ## Planning timezone persistence (RUN-85)
 
 New manual planning requests carry a runtime-validated browser timezone. Draft
@@ -152,6 +213,13 @@ identical pinned engine. No generator configuration change is committed.
   Native modal focus behavior, readable status words and semantic dark-theme
   tokens are preserved. No authenticated browser end-to-end test was run;
   database services and client interactions were verified separately.
+- RUN-84 adds 30 headless Chrome story checks across 1440, 1100, 768, 375 and
+  320 CSS pixels, plus 200% CSS zoom at 1440px. These cover the main calendar,
+  saved/proposed schedules and five sessions on one day, with equal row heights,
+  no horizontal overflow, working Week/Month selection and dialog focus restored
+  after Escape. Component tests cover Arrow/Home/End selection, Today and
+  week/month navigation across the year boundary, quiet empty days and read-only
+  history outside the detail window.
 
 Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`,
 `pnpm test:db`, `pnpm build` and `pnpm build-storybook`. Database test files run

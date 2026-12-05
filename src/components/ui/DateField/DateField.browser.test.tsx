@@ -14,6 +14,25 @@ afterEach(() => {
   host.replaceChildren()
 })
 
+it('localizes displayed dates and calendar choices while emitting the same ISO date', () => {
+  const onChange = vi.fn()
+  act(() =>
+    root.render(
+      <DateField
+        id="date"
+        label="New date"
+        value="2026-12-05"
+        locale="en-GB"
+        onChange={onChange}
+      />,
+    ),
+  )
+  expect(host.querySelector('#date')?.textContent).toContain('5 Dec 2026')
+  act(() => host.querySelector<HTMLButtonElement>('#date')!.click())
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="6 December 2026"]')!.click())
+  expect(onChange).toHaveBeenCalledWith('2026-12-06')
+})
+
 it('uses the same calendar for optional dates and prevents future selection', () => {
   const onChange = vi.fn()
   act(() =>

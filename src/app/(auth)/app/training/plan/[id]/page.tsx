@@ -1,15 +1,15 @@
-import { z } from 'zod'
 import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { planContentSchema } from '@/schemas/plan-content.v1'
-import { planConstraintsSchema } from '@/lib/plan-constraints'
+import { planSnapshotSchema } from '@/lib/plan-snapshot'
 import { getOwnerContext } from '@/server/authorization/ownership'
 import { getMeasurementSystem } from '@/server/athlete/profile'
 import { getTrainingPlan, getPlanRevision, listPlanRevisions } from '@/server/plans/revisions'
 import { AccountUnavailable } from '../../../account-unavailable'
 import { getAppUser } from '../../../access'
 import { AppShell } from '../../../app-shell'
-import { WorkoutSteps } from '../new/plan-review'
+import { ReadOnlyTrainingCalendar } from '@/components/training/TrainingCalendar/read-only-calendar'
+import { calendarToday } from '@/lib/training-calendar'
 import { RevisionPublicationRoute } from '../revision-publication-route'
 import { RevisionSnapshot } from './revision-snapshot'
 import styles from '../new/plan-wizard.module.scss'
@@ -20,10 +20,7 @@ async function load(owner: ReturnType<typeof getOwnerContext>, id: string, revis
   const selectedId = typeof revisionId === 'string' ? revisionId : plan.currentRevisionId
   if (!selectedId) throw new Error('Approved revision unavailable')
   const revision = await getPlanRevision(owner, id, selectedId)
-  const snapshot = planContentSchema
-    .omit({ workouts: true })
-    .extend({ constraints: planConstraintsSchema, goal: z.json() })
-    .parse(revision.snapshot)
+  const snapshot = planSnapshotSchema.parse(revision.snapshot)
   return { plan, revisions, revision, snapshot }
 }
 
@@ -91,10 +88,7 @@ export default async function PlanHistoryPage({
                 Detail window: {data.snapshot.detailWindow.startDate} –{' '}
                 {data.snapshot.detailWindow.endDate}
               </p>
-              <p>
-                {data.snapshot.constraints.sessionsPerWeek} sessions per week ·{' '}
-                {data.snapshot.constraints.timezone}
-              </p>
+              <p>{data.snapshot.constraints.sessionsPerWeek} sessions per week</p>
               <RevisionSnapshot
                 revisionNumber={data.revision.revisionNumber}
                 json={JSON.stringify(
@@ -117,21 +111,22 @@ export default async function PlanHistoryPage({
             </Card>
             <Card className={styles.stack}>
               <h2>Saved schedule</h2>
-              {data.revision.workouts.map((workout) => {
-                const definition = planContentSchema.shape.workouts.element.shape.definition.parse(
-                  workout.definition,
-                )
-                return (
-                  <details key={workout.workoutId} className={styles.day}>
-                    <summary>
-                      {workout.scheduledDate.toISOString().slice(0, 10)} · {workout.timezone} ·{' '}
-                      {definition.name}
-                      {workout.cancelled ? ' · Canceled' : ''}
-                    </summary>
-                    <WorkoutSteps nodes={definition.steps} />
-                  </details>
-                )
-              })}
+              <ReadOnlyTrainingCalendar
+                key={data.revision.id}
+                workouts={data.revision.workouts.map((workout) => ({
+                  workoutId: workout.workoutId,
+                  scheduledDate: workout.scheduledDate.toISOString().slice(0, 10),
+                  timezone: workout.timezone,
+                  cancelled: workout.cancelled,
+                  skipped: data.snapshot.skippedWorkoutIds?.includes(workout.workoutId) ?? false,
+                  definition: planContentSchema.shape.workouts.element.shape.definition.parse(
+                    workout.definition,
+                  ),
+                }))}
+                detailWindow={data.snapshot.detailWindow}
+                timezone={data.snapshot.constraints.timezone}
+                today={calendarToday(data.snapshot.constraints.timezone)}
+              />
             </Card>
             {data.revision.id === data.plan.currentRevisionId && (
               <RevisionPublicationRoute planId={data.plan.id} revisionId={data.revision.id} />

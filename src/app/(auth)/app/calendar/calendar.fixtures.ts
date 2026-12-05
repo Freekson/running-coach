@@ -12,6 +12,19 @@ export function calendarFixture(view: 'week' | 'month' = 'week'): TrainingCalend
     revisionId: '00000000-0000-4000-8000-000000000003',
     name: 'Easy run',
     sport: 'RUNNING',
+    definition: {
+      schemaVersion: 1,
+      name: 'Easy run',
+      sport: 'RUNNING',
+      steps: [
+        {
+          type: 'step',
+          name: 'Easy effort',
+          termination: { type: 'time', durationSeconds: 1800 },
+          target: { type: 'free' },
+        },
+      ],
+    },
     date: '2026-11-14',
     timezone: 'America/New_York',
     status: 'planned',
@@ -24,6 +37,15 @@ export function calendarFixture(view: 'week' | 'month' = 'week'): TrainingCalend
   }
   const workouts: CalendarWorkout[] = [
     workout,
+    {
+      ...workout,
+      id: '00000000-0000-4000-8000-000000000008',
+      name: 'Skipped session',
+      date: '2026-11-13',
+      status: 'skipped',
+      editable: false,
+      movedFrom: null,
+    },
     {
       ...workout,
       id: '00000000-0000-4000-8000-000000000004',

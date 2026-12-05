@@ -1,41 +1,24 @@
 'use client'
 
-import Link from 'next/link'
 import { useState } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
+import { CalendarDays } from 'lucide-react'
 import { Button, ButtonLink } from '@/components/ui/Button'
-import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { DateField } from '@/components/ui/DateField'
 import { useToast } from '@/components/ui/Toast'
 import { localDateSchema } from '@/lib/goals'
+import { formatLocalDate } from '@/lib/local-date-format'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
 import { Dialog } from '@/components/ui/Dialog'
 import { EmptyState } from '@/components/ui/States'
 import {
-  adjacentCalendarDate,
   type CalendarWorkout,
   type RescheduleResult,
+  type SkipWorkoutResult,
   type TrainingCalendarData,
 } from '@/lib/training-calendar'
+import { ScheduleCalendar, type CalendarNavigation } from '@/components/training/TrainingCalendar'
 import styles from './calendar.module.scss'
-
-const statusLabels = {
-  planned: 'Planned',
-  completed: 'Completed',
-  missed: 'Missed',
-  cancelled: 'Canceled',
-} as const
-function dateLabel(date: string) {
-  return new Intl.DateTimeFormat('en', {
-    timeZone: 'UTC',
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  }).format(new Date(`${date}T00:00:00Z`))
-}
-function href(date: string, view: TrainingCalendarData['view']) {
-  return `/app/calendar?date=${date}&view=${view}`
-}
 
 type MoveInput = {
   planId: string
@@ -47,22 +30,62 @@ type MoveInput = {
 }
 export type TrainingCalendarProps = {
   data: TrainingCalendarData
+  onNavigate: (value: CalendarNavigation) => void
   refreshing?: boolean
   onReschedule?: (input: MoveInput) => Promise<RescheduleResult>
+  onSkip?: (
+    input: Pick<MoveInput, 'planId' | 'expectedRevisionId' | 'workoutId'>,
+  ) => Promise<SkipWorkoutResult>
   onReload?: () => void
 }
 
 export function TrainingCalendar({
   data,
+  onNavigate,
   refreshing = false,
   onReschedule,
+  onSkip,
   onReload,
 }: TrainingCalendarProps) {
   const toast = useToast()
+  const locale = useBrowserLocale()
   const [editing, setEditing] = useState<CalendarWorkout | null>(null)
   const [date, setDate] = useState('')
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState<RescheduleResult | null>(null)
+  const [skipping, setSkipping] = useState<CalendarWorkout | null>(null)
+  const [skipPending, setSkipPending] = useState(false)
+  const [skipResult, setSkipResult] = useState<SkipWorkoutResult | null>(null)
+  async function skip() {
+    if (!skipping || !onSkip || skipPending || refreshing) return
+    setSkipPending(true)
+    setSkipResult(null)
+    try {
+      const next = await onSkip({
+        planId: skipping.planId,
+        expectedRevisionId: skipping.revisionId,
+        workoutId: skipping.id,
+      })
+      if (next.success) {
+        setSkipping(null)
+        toast(
+          next.providerCancellationRequired ? 'warning' : 'success',
+          next.providerCancellationRequired
+            ? 'Workout skipped. Review cancellation of its published copy in Intervals.icu.'
+            : 'Workout skipped.',
+          'calendar-skip',
+        )
+      } else if (['unavailable', 'unauthorized', 'missing'].includes(next.code)) {
+        setSkipping(null)
+        toast('error', next.error, 'calendar-skip')
+      } else setSkipResult(next)
+    } catch {
+      setSkipping(null)
+      toast('error', 'The workout could not be skipped. Please try again.', 'calendar-skip')
+    } finally {
+      setSkipPending(false)
+    }
+  }
   async function save() {
     if (!editing || !onReschedule || pending || refreshing) return
     if (
@@ -74,7 +97,7 @@ export function TrainingCalendar({
       setResult({
         success: false,
         code: 'invalid',
-        error: `Choose today or a later date within ${editing.minDate} – ${editing.maxDate}.`,
+        error: `Choose today or a later date within ${formatLocalDate(editing.minDate, locale)} – ${formatLocalDate(editing.maxDate, locale)}.`,
       })
       return
     }
@@ -115,53 +138,7 @@ export function TrainingCalendar({
           <h1>Training calendar</h1>
           <p>Plan your training, one local day at a time.</p>
         </div>
-        <nav aria-label="Calendar view" className={styles.controls}>
-          <ButtonLink
-            variant="secondary"
-            href={href(data.date, 'week')}
-            aria-current={data.view === 'week' ? 'page' : undefined}
-          >
-            Week
-          </ButtonLink>
-          <ButtonLink
-            variant="secondary"
-            href={href(data.date, 'month')}
-            aria-current={data.view === 'month' ? 'page' : undefined}
-          >
-            Month
-          </ButtonLink>
-        </nav>
       </header>
-      <div className={styles.toolbar}>
-        <nav aria-label="Calendar dates" className={styles.controls}>
-          <ButtonLink
-            variant="secondary"
-            href={href(adjacentCalendarDate(data.date, data.view, -1), data.view)}
-            aria-label={`Previous ${data.view}`}
-          >
-            <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-          </ButtonLink>
-          <ButtonLink variant="secondary" href={href(data.today, data.view)}>
-            Today
-          </ButtonLink>
-          <ButtonLink
-            variant="secondary"
-            href={href(adjacentCalendarDate(data.date, data.view, 1), data.view)}
-            aria-label={`Next ${data.view}`}
-          >
-            <ChevronRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-          </ButtonLink>
-        </nav>
-        <h2>
-          {data.view === 'month'
-            ? new Intl.DateTimeFormat('en', {
-                timeZone: 'UTC',
-                month: 'long',
-                year: 'numeric',
-              }).format(new Date(`${data.date}T00:00:00Z`))
-            : `${dateLabel(data.days[0].date)} – ${dateLabel(data.days[data.days.length - 1].date)}, ${data.date.slice(0, 4)}`}
-        </h2>
-      </div>
       {!data.hasPlan && (
         <Card>
           <EmptyState
@@ -175,90 +152,116 @@ export function TrainingCalendar({
           />
         </Card>
       )}
-      <p role="status" className={styles.caption}>
-        {refreshing ? 'Updating calendar…' : ''}
-      </p>
-      <div
-        className={styles.days}
-        aria-label={`${data.view === 'week' ? 'Weekly' : 'Monthly'} training calendar`}
-      >
-        {data.days.map((day) => (
-          <section
-            key={day.date}
-            className={styles.day}
-            data-today={day.date === data.today || undefined}
-            aria-label={dateLabel(day.date)}
-          >
-            <h3>
-              <time dateTime={day.date}>{dateLabel(day.date)}</time>
-              {day.date === data.today && <span className={styles.caption}>Today</span>}
-            </h3>
-            {day.workouts.map((workout) => (
-              <article
-                className={styles.session}
-                key={workout.id}
-                aria-label={`${workout.name}: ${statusLabels[workout.status]}`}
-              >
-                <Badge
-                  tone={
-                    workout.status === 'completed'
-                      ? 'success'
-                      : workout.status === 'missed'
-                        ? 'warning'
-                        : 'neutral'
-                  }
+      <ScheduleCalendar
+        date={data.date}
+        view={data.view}
+        today={data.today}
+        busy={refreshing}
+        onNavigate={onNavigate}
+        days={data.days.map((day) => ({ ...day, sessions: day.workouts }))}
+        renderSessionActions={(session, closeDetails) => {
+          const workout = data.days.flatMap((day) => day.workouts).find((w) => w.id === session.id)
+          if (!workout) return null
+          const moveAllowed = workout.editable && !!onReschedule
+          const skipAllowed = workout.editable && !!onSkip && !workout.providerRecoveryRequired
+          const reviewNeeded =
+            (workout.status === 'skipped' && workout.providerCancellationRequired) ||
+            workout.providerRecoveryRequired
+          if (!moveAllowed && !skipAllowed && !reviewNeeded) return null
+          return (
+            <>
+              {moveAllowed && (
+                <Button
+                  variant="secondary"
+                  disabled={refreshing || pending || skipPending}
+                  aria-label={`Move ${workout.name}`}
+                  onClick={() => {
+                    closeDetails()
+                    setEditing(workout)
+                    setDate(workout.date)
+                    setResult(null)
+                  }}
                 >
-                  {statusLabels[workout.status]}
-                </Badge>
-                <h4>{workout.name}</h4>
-                <p className={styles.caption}>
-                  {workout.sport.toLowerCase()} · {workout.timezone}
-                </p>
-                {workout.movedFrom && (
-                  <p className={styles.caption}>Moved from {workout.movedFrom}</p>
-                )}
-                {workout.locked && <p className={styles.caption}>Locked</p>}
-                {workout.activity && (
-                  <Link href={`/app/training/${workout.activity.id}`}>
-                    Activity: {workout.activity.title}
-                  </Link>
-                )}
-                {workout.editable && onReschedule && (
-                  <Button
-                    size="compact"
-                    variant="secondary"
-                    disabled={refreshing || pending}
-                    aria-label={`Move ${workout.name}`}
-                    onClick={() => {
-                      setEditing(workout)
-                      setDate(workout.date)
-                      setResult(null)
-                    }}
-                  >
-                    Move session
-                  </Button>
-                )}
-              </article>
-            ))}
-            {day.activities.map((activity) => (
-              <article key={activity.id} className={styles.session}>
-                <Badge tone={activity.linkedWorkoutId ? 'success' : 'info'}>
-                  {activity.linkedWorkoutId ? 'Linked activity' : 'Unlinked activity'}
-                </Badge>
-                <h4>
-                  <Link href={`/app/training/${activity.id}`}>{activity.title}</Link>
-                </h4>
-                <p className={styles.caption}>{activity.timezone}</p>
-              </article>
-            ))}
-            {day.rest ? (
-              <p className={styles.caption}>Rest / recovery day</p>
-            ) : !day.workouts.length && !day.activities.length ? (
-              <p className={styles.caption}>No sessions scheduled</p>
-            ) : null}
-          </section>
-        ))}
-      </div>
+                  Move session
+                </Button>
+              )}
+              {skipAllowed && (
+                <Button
+                  variant="secondary"
+                  disabled={refreshing || pending || skipPending}
+                  aria-label={`Skip ${workout.name}`}
+                  onClick={() => {
+                    closeDetails()
+                    setSkipping(workout)
+                    setSkipResult(null)
+                  }}
+                >
+                  Skip workout
+                </Button>
+              )}
+              {reviewNeeded && (
+                <ButtonLink variant="secondary" href={`/app/training/plan/${workout.planId}`}>
+                  Review cancellation
+                </ButtonLink>
+              )}
+            </>
+          )
+        }}
+      />
+      <Dialog
+        open={!!skipping}
+        title="Skip workout?"
+        description={skipping?.name}
+        pending={skipPending || refreshing}
+        onClose={() => setSkipping(null)}
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="compact"
+              disabled={skipPending || refreshing}
+              onClick={() => setSkipping(null)}
+            >
+              Keep workout
+            </Button>
+            <Button
+              size="compact"
+              loading={skipPending}
+              disabled={
+                refreshing ||
+                (!!skipResult && !skipResult.success && skipResult.code === 'conflict')
+              }
+              onClick={skip}
+            >
+              Skip workout
+            </Button>
+          </>
+        }
+      >
+        <p>The workout stays in your plan history as Skipped.</p>
+        {skipping?.providerCancellationRequired && (
+          <p>
+            Its published copy still needs a separate cancellation in Intervals.icu. After skipping,
+            review and confirm that cancellation. Check Garmin Connect and your watch afterward.
+          </p>
+        )}
+        {skipResult && !skipResult.success && (
+          <div role="alert">
+            <p>{skipResult.error}</p>
+            {skipResult.code === 'conflict' && onReload && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setSkipping(null)
+                  onReload()
+                }}
+              >
+                Reload calendar
+              </Button>
+            )}
+          </div>
+        )}
+      </Dialog>
       <Dialog
         open={!!editing}
         title="Move session"
@@ -294,6 +297,7 @@ export function TrainingCalendar({
             <DateField
               id="session-date"
               label="New date"
+              locale={locale}
               value={date}
               onChange={(value) => {
                 setDate(value)
@@ -306,8 +310,9 @@ export function TrainingCalendar({
               disabled={pending || refreshing}
             />
             <p className={styles.caption}>
-              Choose today or a later date within {editing.minDate} – {editing.maxDate}. To schedule
-              beyond this window, update your training plan.
+              Choose today or a later date within {formatLocalDate(editing.minDate, locale)} –{' '}
+              {formatLocalDate(editing.maxDate, locale)}. To schedule beyond this window, update
+              your training plan.
             </p>
             {result &&
               !result.success &&

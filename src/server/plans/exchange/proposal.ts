@@ -28,6 +28,7 @@ export function buildImportProposal(
       cancelled: row.cancelled,
     }),
     timezone: row.timezone,
+    ...(row.skipped ? { skipped: true } : {}),
   }))
   const schedule = new Map(previous.map((w) => [w.workoutId, w]))
   if (response.mode === 'initial') {
@@ -43,7 +44,9 @@ export function buildImportProposal(
       const old = schedule.get(entry.workoutId)
       if (
         old &&
-        (protectedIds.has(old.workoutId) || old.scheduledDate <= localToday(old.timezone, now))
+        (old.skipped ||
+          protectedIds.has(old.workoutId) ||
+          old.scheduledDate <= localToday(old.timezone, now))
       )
         throw new PlanValidationError('Past, completed or locked workouts cannot be changed')
       if (entry.operation === 'cancel') {

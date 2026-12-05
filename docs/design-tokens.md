@@ -24,6 +24,8 @@ The app uses a dark theme from first paint. `src/app/globals.css` is the source 
 
 Use the role that matches the element, rather than copying a hex value. Add a new semantic token to the root palette when a genuinely new role is needed.
 
+`--color-workout-skipped` marks manually skipped workouts. Calendar cards use semantic left borders for status: info for planned/proposed, success for completed, warning for missed, muted text for canceled, and the skipped token for skipped. Visible status badges belong in workout details; card status remains available through accessible descriptions and hover titles.
+
 Floating surfaces use `--shadow-overlay`: a short, low-opacity shadow shared by select menus, date popovers, tooltips, dialogs and toasts. Keep their existing border for separation instead of adding a wide, opaque halo.
 
 ## Icons
@@ -73,6 +75,10 @@ Use `CopyableField` with `id`, `label`, and the complete `value`. Its read-only 
 Shared primitives live in `src/components/ui/<Component>/`: `Button`/`ButtonLink`, `Input`/`FormField`, `Select`, `DateField`, `Card`, `SectionHeading`, `Badge`, `EmptyState`/`LoadingState`, `Dialog`/`ConfirmDialog`, `ToastProvider`/`ToastViewport`, and `CopyableField`. Each React component exports from `index.tsx`; its stylesheet, `*.stories.tsx`, and tests live beside it where needed. Import through `@/components/ui/<Component>` and keep feature-only compositions with the feature. Storybook's `src/**/*.stories.@(ts|tsx)` glob finds both shared and feature stories. Run `pnpm storybook` for the local workbench at port 6006 and `pnpm build-storybook` for a static verification build. Storybook imports `src/app/globals.css` and local Manrope/Inter font files, so it needs no database, session, or secrets. The static output is ignored by Git.
 
 Use `SectionHeading` for card and section titles in the app: the icon sits on a raised surface, the title uses primary text, and the optional subtitle uses muted text. Choose the correct heading level with `level`; page titles remain `h1`.
+
+Use `SegmentedControl` for mutually exclusive views such as Week/Month. It follows the existing inset segmented input colors and spacing, with one keyboard tab stop, Arrow navigation and Home/End selection. Supply a visible-purpose accessible label and a controlled value; disabled controls retain their selected state.
+
+Training schedule presentation lives in `src/components/training/TrainingCalendar/`. `ScheduleCalendar` renders concise day/session summaries and a shared details dialog. `ReadOnlyTrainingCalendar` provides local Week/Month navigation for proposed and saved schedules without mutation callbacks. Keep move actions in the main calendar feature; date arithmetic and timezone resolution stay in the existing calendar helpers.
 
 Before adding UI, search this catalog and feature components. Compose existing primitives and tokens. Extend the shared library only for a missing pattern with clear reuse, keep variants narrow and typed, and update its stories when behavior changes. Feature-specific compositions can remain local. Check focus, labels, error text, contrast, 320–375px widths, and 200% zoom.
 

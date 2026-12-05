@@ -314,7 +314,7 @@ it('guides a user with no goals through goal creation, constraints, manual excha
   await click(button('Validate and preview'))
   expect(host.textContent).toContain('Step 3: Preview / Approve')
   expect(host.textContent).toContain('Gradual base')
-  expect(host.textContent).toContain('Rest day')
+  expect(host.querySelector('[aria-label="Rest / recovery day"]')).not.toBeNull()
   expect(host.textContent).toContain('Synthetic easy run')
   const approve = button('Approve locally')
   expect(approve.disabled).toBe(true)

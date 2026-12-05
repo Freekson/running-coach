@@ -26,9 +26,11 @@ import {
 import styles from './plan-export.module.scss'
 import { normalizeExportFormState, type ExportFormState } from './plan-export-state'
 import { WeekdayPicker } from './weekday-picker'
+import type { RunningBackground } from '@/lib/goal-feasibility'
 
 type Result<T> = { success: true; value: T } | { success: false; error: string }
 type Props = {
+  blocked?: boolean
   goalId: string
   goalName: string
   initialSetup?: ExportSetup
@@ -46,7 +48,14 @@ type Props = {
     draftId: string
     expectedVersion: number
     constraints: ExportSetup['constraints']
-  }) => Promise<Result<{ version: number; constraints: ExportSetup['constraints'] }>>
+    runningBackground?: RunningBackground
+  }) => Promise<
+    Result<{
+      version: number
+      constraints: ExportSetup['constraints']
+      runningBackground?: RunningBackground
+    }>
+  >
 }
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -65,6 +74,7 @@ export function PlanExportScreen({
   onPendingChange,
   onContinue,
   onInvalidate,
+  blocked = false,
 }: Props) {
   const locale = useBrowserLocale()
   const notify = useToast()
@@ -84,7 +94,7 @@ export function PlanExportScreen({
   )
   const [background, setBackground] = useState<ExportBackground>(
     restored?.background ?? {
-      experience: 'unknown',
+      experience: initialSetup?.runningBackground ?? 'unknown',
       firstWorkoutEver: null,
     },
   )
@@ -219,16 +229,19 @@ export function PlanExportScreen({
     }
     const constraintsChanged =
       !keepConstraints && JSON.stringify(constraints) !== JSON.stringify(setup.constraints)
+    const backgroundChanged =
+      setup.runningBackground !== undefined && background.experience !== setup.runningBackground
     setPending(true)
-    if (stage !== 'constraints' || constraintsChanged) invalidate()
+    if (stage !== 'constraints' || constraintsChanged || backgroundChanged) invalidate()
     try {
       let version = setup.version
       let currentSetup = setup
-      if (constraintsChanged) {
+      if (constraintsChanged || backgroundChanged) {
         const saved = await onSchedule({
           draftId: setup.draftId,
           expectedVersion: version,
           constraints,
+          ...(backgroundChanged ? { runningBackground: background.experience } : {}),
         })
         if (!saved.success) {
           reportError(saved.error)
@@ -236,7 +249,14 @@ export function PlanExportScreen({
           return
         }
         version = saved.value.version
-        currentSetup = { ...setup, version, constraints: saved.value.constraints }
+        currentSetup = {
+          ...setup,
+          version,
+          constraints: saved.value.constraints,
+          ...(saved.value.runningBackground
+            ? { runningBackground: saved.value.runningBackground }
+            : {}),
+        }
         setSetup(currentSetup)
       }
       if (stage === 'constraints') {
@@ -251,6 +271,7 @@ export function PlanExportScreen({
           endDate: addHealthDays(start, Number(length) - 1),
         },
         consent,
+        runningBackground: background.experience,
         ...(consent.athleteReport
           ? {
               background: {
@@ -279,7 +300,7 @@ export function PlanExportScreen({
     }
   }
   async function share(action: 'copy' | 'download' | 'inspect') {
-    if (shareBusy.current || formPending) return
+    if (blocked || shareBusy.current || formPending) return
     shareBusy.current = true
     setSharing(action)
     const prepared = result ? Promise.resolve(result) : preview()
@@ -527,8 +548,8 @@ export function PlanExportScreen({
                   }}
                 />
                 <p className={styles.hint}>
-                  Saved with your draft in this browser and selected for export by default. You can
-                  change what you share in Step 2.
+                  Saved with your training preferences when you continue and selected for export by
+                  default. You can change what you share in Step 2.
                 </p>
               </Card>
             )}
@@ -581,19 +602,19 @@ export function PlanExportScreen({
                   <Button
                     variant="secondary"
                     loading={sharing === 'inspect'}
-                    disabled={pending}
+                    disabled={pending || blocked}
                     onClick={() => void share('inspect')}
                   >
                     Preview exact shared data
                   </Button>
-                  <Button type="submit" disabled={pending}>
+                  <Button type="submit" disabled={pending || blocked}>
                     <Copy size={18} strokeWidth={2} aria-hidden="true" />
                     Copy prompt
                   </Button>
                   <Button
                     variant="secondary"
                     loading={sharing === 'download'}
-                    disabled={pending}
+                    disabled={pending || blocked}
                     onClick={() => void share('download')}
                   >
                     <Download size={18} strokeWidth={2} aria-hidden="true" />

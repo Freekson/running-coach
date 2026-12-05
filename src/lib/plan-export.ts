@@ -2,6 +2,11 @@ import { z } from 'zod'
 import { localDateSchema } from './goals'
 import { planConstraintsSchema, timezoneSchema } from './plan-constraints'
 import { dateWindowSchema, planUuidSchema } from '@/schemas/plan-content.v1'
+import {
+  runningBackgroundSchema,
+  type FeasibilityContext,
+  type RunningBackground,
+} from './goal-feasibility'
 
 export const exportConsentSchema = z.strictObject({
   recordedActivityMetrics: z.boolean(),
@@ -46,6 +51,8 @@ export const exportSelectionSchema = z.strictObject({
   allowedDetailWindow: dateWindowSchema,
   consent: exportConsentSchema,
   background: exportBackgroundSchema.optional(),
+  // Internal self-report metadata is independent of consent to include it in AI JSON.
+  runningBackground: runningBackgroundSchema.optional(),
 })
 export const openExportSchema = z.strictObject({
   goalId: planUuidSchema,
@@ -55,11 +62,14 @@ export const exportScheduleSchema = z.strictObject({
   draftId: planUuidSchema,
   expectedVersion: z.number().int().nonnegative(),
   constraints: planConstraintsSchema,
+  runningBackground: runningBackgroundSchema.optional(),
 })
 export type ExportConsent = z.infer<typeof exportConsentSchema>
 export type ExportBackground = z.infer<typeof exportBackgroundSchema>
 export type ExportSelection = z.infer<typeof exportSelectionSchema>
 export type ExportSetup = {
+  feasibilityContext?: FeasibilityContext
+  runningBackground?: RunningBackground
   mode?: 'initial' | 'refresh'
   goalName: string
   goalDate: string | null

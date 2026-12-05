@@ -10,6 +10,13 @@ import { FormField } from '@/components/ui/FormField'
 import { Select } from '@/components/ui/Select'
 import type { GoalFields, GoalSurface, GoalType } from './goal-view'
 import { goalInput } from './goal-view'
+import {
+  evaluateGoalFeasibility,
+  GoalFeasibilityFeedbackError,
+  type FeasibilityContext,
+  type GoalFeasibility,
+} from '@/lib/goal-feasibility'
+import { GoalFeasibilityFeedback } from './goal-feasibility-feedback'
 import styles from './goals.module.scss'
 
 export const goalTypes = [
@@ -58,23 +65,41 @@ export function GoalForm({
   initial,
   onSave,
   onClose,
+  feasibilityContext,
 }: {
   initial?: GoalFields
   onSave: (fields: GoalFields) => Promise<void>
   onClose: () => void
+  feasibilityContext?: FeasibilityContext
 }) {
   const id = useId()
   const [fields, setFields] = useState<GoalFields>(initial ?? emptyGoal)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [serverAssessment, setServerAssessment] = useState<GoalFeasibility>()
+  let assessment: GoalFeasibility | undefined = serverAssessment
+  try {
+    if (!assessment && feasibilityContext)
+      assessment = evaluateGoalFeasibility(goalInput(fields), {
+        ...feasibilityContext,
+        background: fields.runningBackground ?? feasibilityContext.background,
+      })
+  } catch {
+    /* Partially entered fields retain their normal field validation. */
+  }
   const update = <Key extends keyof GoalFields>(key: Key, value: GoalFields[Key]) => {
     setFields((previous) => ({ ...previous, [key]: value }))
     setError('')
+    setServerAssessment(undefined)
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending) return
+    if (assessment?.status === 'blocked') {
+      setError(assessment.message)
+      return
+    }
     if (initial && !fields.name.trim()) {
       setError('Enter a goal name.')
       return
@@ -90,8 +115,9 @@ export function GoalForm({
     try {
       await onSave({ ...fields, name: fields.name.trim() })
       onClose()
-    } catch {
-      setError('Your goal could not be saved. Please try again.')
+    } catch (error) {
+      if (error instanceof GoalFeasibilityFeedbackError) setServerAssessment(error.assessment)
+      else setError('Your goal could not be saved. Please try again.')
     } finally {
       setPending(false)
     }
@@ -117,7 +143,11 @@ export function GoalForm({
                 name={`${id}-type`}
                 value={value}
                 checked={fields.type === value}
-                onChange={() => update('type', value)}
+                onChange={() => {
+                  update('type', value)
+                  if (value === 'CONSISTENCY' && !fields.sessionsPerWeek)
+                    update('sessionsPerWeek', '3')
+                }}
               />
               <span className={styles.typeTitle}>
                 <Icon size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
@@ -146,7 +176,13 @@ export function GoalForm({
               label="Target runs"
               type="number"
               min={1}
-              max={366}
+              max={
+                fields.measurementWindow === 'WEEK'
+                  ? 7
+                  : fields.measurementWindow === 'MONTH'
+                    ? 31
+                    : 366
+              }
               step={1}
               required
               value={fields.sessionsPerWeek}
@@ -224,6 +260,37 @@ export function GoalForm({
             />
           )}
         </div>
+        {feasibilityContext?.background === 'unknown' && (
+          <Select
+            id={`${id}-background`}
+            label="Current running background"
+            value={fields.runningBackground ?? 'unknown'}
+            options={[
+              { value: 'unknown', label: 'Not specified' },
+              { value: 'new_runner', label: 'New to running' },
+              { value: 'returning_runner', label: 'Returning after a break' },
+              { value: 'currently_training', label: 'Currently training regularly' },
+            ]}
+            onChange={(value) => update('runningBackground', value)}
+            disabled={pending}
+          />
+        )}
+        {assessment && (
+          <GoalFeasibilityFeedback
+            assessment={assessment}
+            disabled={pending}
+            onAlternative={(alternative) => {
+              if (alternative.kind === 'starter') {
+                update('type', 'COMPLETION')
+                update('distanceKm', String((alternative.distanceMeters ?? 5000) / 1000))
+                update('targetTime', '')
+              }
+              if (alternative.targetDate) update('targetDate', alternative.targetDate)
+              if (alternative.targetCount)
+                update('sessionsPerWeek', String(alternative.targetCount))
+            }}
+          />
+        )}
         {error && (
           <p className={styles.error} role="alert">
             {error}
@@ -233,7 +300,7 @@ export function GoalForm({
           <Button variant="secondary" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" loading={pending}>
+          <Button type="submit" loading={pending} disabled={assessment?.status === 'blocked'}>
             {pending ? 'Saving goal…' : 'Save goal'}
           </Button>
         </footer>

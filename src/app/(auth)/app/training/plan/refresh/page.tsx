@@ -4,6 +4,7 @@ import { EmptyState } from '@/components/ui/States'
 import { getMeasurementSystem } from '@/server/athlete/profile'
 import { getOwnerContext } from '@/server/authorization/ownership'
 import { listGoals } from '@/server/goals/goals'
+import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
 import { listApprovedPlans } from '@/server/plans/refresh'
 import { AccountUnavailable } from '../../../account-unavailable'
 import { getAppUser } from '../../../access'
@@ -19,10 +20,11 @@ export default async function RefreshPlanPage({
   const user = await getAppUser()
   if (!user) return <AccountUnavailable />
   const owner = getOwnerContext(user)
-  const [plans, goals, measurement] = await Promise.allSettled([
+  const [plans, goals, measurement, feasibility] = await Promise.allSettled([
     listApprovedPlans(owner),
     listGoals(owner),
     getMeasurementSystem(owner),
+    readGoalFeasibilityContext(owner),
   ])
   const planId = (await searchParams).planId
   const selected =
@@ -37,7 +39,12 @@ export default async function RefreshPlanPage({
       measurementSystem={measurement.status === 'fulfilled' ? measurement.value : 'METRIC'}
     >
       {selected && selectedGoal ? (
-        <PlanWizardRoute ownerId={user.id} goals={[selectedGoal]} refresh={selected} />
+        <PlanWizardRoute
+          ownerId={user.id}
+          goals={[selectedGoal]}
+          refresh={selected}
+          feasibilityContext={feasibility.status === 'fulfilled' ? feasibility.value : undefined}
+        />
       ) : (
         <main className={styles.screen}>
           <h1>Refresh an approved plan</h1>

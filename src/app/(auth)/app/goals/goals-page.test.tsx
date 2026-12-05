@@ -7,6 +7,9 @@ const { getAppUser, listGoals, getGoal, getOwnerContext } = vi.hoisted(() => ({
   getOwnerContext: vi.fn(),
 }))
 vi.mock('server-only', () => ({}))
+vi.mock('@/server/goals/feasibility', () => ({
+  readGoalFeasibilityContext: vi.fn().mockResolvedValue(undefined),
+}))
 vi.mock('../access', () => ({ getAppUser }))
 vi.mock('@/server/goals/goals', async (original) => ({
   ...(await original<typeof import('@/server/goals/goals')>()),

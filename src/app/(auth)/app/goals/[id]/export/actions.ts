@@ -2,6 +2,7 @@
 
 import { z } from 'zod'
 import { exportScheduleSchema } from '@/lib/plan-export'
+import { GoalFeasibilityError } from '@/server/goals/feasibility'
 import { AccountUnavailableError, getCurrentUser } from '@/server/auth/current-user'
 import {
   getOwnerContext,
@@ -23,6 +24,8 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
     if (!user) return { success: false as const, error: 'Sign in to export a plan request.' }
     return { success: true as const, value: await operation(getOwnerContext(user)) }
   } catch (error) {
+    if (error instanceof GoalFeasibilityError)
+      return { success: false as const, error: error.message }
     if (error instanceof AccountUnavailableError)
       return { success: false as const, error: 'This account is unavailable.' }
     if (error instanceof OwnedResourceNotFoundError)
@@ -61,7 +64,12 @@ export async function saveExportScheduleAction(input: unknown) {
       parsed.draftId,
       parsed.constraints,
       parsed.expectedVersion,
+      parsed.runningBackground,
     )
-    return { version: draft.version, constraints: draft.constraints }
+    return {
+      version: draft.version,
+      constraints: draft.constraints,
+      runningBackground: parsed.runningBackground,
+    }
   })
 }

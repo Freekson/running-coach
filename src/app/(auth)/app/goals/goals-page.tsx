@@ -9,6 +9,7 @@ import { getEditableGoal, GoalReadOnlyError, getGoalsSnapshot } from '@/server/g
 import { getAppUser } from '../access'
 import { AccountUnavailable } from '../account-unavailable'
 import { GoalsController } from './goals-controller'
+import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
 import styles from './goals.module.scss'
 
 export async function renderGoalsPage(editor?: 'create' | { id: string }) {
@@ -16,11 +17,14 @@ export async function renderGoalsPage(editor?: 'create' | { id: string }) {
   if (!user) return <AccountUnavailable />
   const owner = getOwnerContext(user)
   if (typeof editor === 'object' && !z.uuid().safeParse(editor.id).success) notFound()
-  let goals, initialEditor
+  let goals, initialEditor, feasibilityContext
   try {
-    ;[goals, initialEditor] = await Promise.all([
+    ;[goals, initialEditor, feasibilityContext] = await Promise.all([
       getGoalsSnapshot(owner),
       typeof editor === 'object' ? getEditableGoal(owner, editor.id) : Promise.resolve(editor),
+      readGoalFeasibilityContext(owner, undefined, {
+        goalId: typeof editor === 'object' ? editor.id : undefined,
+      }),
     ])
   } catch (error) {
     if (error instanceof OwnedResourceNotFoundError) notFound()
@@ -40,7 +44,11 @@ export async function renderGoalsPage(editor?: 'create' | { id: string }) {
   }
   return (
     <main>
-      <GoalsController snapshot={goals} editor={initialEditor} />
+      <GoalsController
+        snapshot={goals}
+        editor={initialEditor}
+        feasibilityContext={feasibilityContext}
+      />
     </main>
   )
 }

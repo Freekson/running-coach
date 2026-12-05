@@ -214,6 +214,7 @@ model AthleteProfile {
   sex                        String?   @db.VarChar(32)
   heightCm                   Decimal?  @map("height_cm") @db.Decimal(5, 2)
   experienceLevel            String    @default("BEGINNER") @map("experience_level")
+  runningBackground          String?   @map("running_background") @db.VarChar(32)
   preferredTimezone          String?   @map("preferred_timezone")
   // Kept for the migration compatibility window; measurementSystem is authoritative.
   distanceUnit               String?   @map("distance_unit") @ignore

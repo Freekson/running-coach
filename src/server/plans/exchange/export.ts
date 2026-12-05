@@ -18,6 +18,7 @@ import {
   type ExchangeRequest,
 } from '@/schemas/plan-exchange.v1'
 import { athleteReportSchema } from '@/schemas/training-context.v1'
+import { assertGoalFeasible, feasibilityGoalFromRecord } from '@/server/goals/feasibility'
 import { macroPlanSchema } from '@/schemas/plan-content.v1'
 import {
   ownedWhere,
@@ -109,7 +110,13 @@ export async function openPlanExport(
         },
       })
     }
+    const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+      timezone: draft.timezone,
+      goalId: goal.id,
+    })
     return {
+      feasibilityContext: feasibility.context,
+      runningBackground: feasibility.context.background,
       mode: base ? 'refresh' : 'initial',
       goalName: goal.name,
       goalDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
@@ -140,6 +147,26 @@ export async function issuePlanExport(
     const constraints = constraintsFromDraft(draft)
     const timezone = constraints.timezone
     const today = healthLocalDay(now.toISOString(), timezone)
+    // A legacy browser draft may contain an explicit novice selection that has
+    // not reached the new profile field. It may tighten safety, never override
+    // a stored novice report with an unverified claim of experience.
+    const reportedNovice =
+      selection.runningBackground === 'new_runner' ||
+      selection.background?.experience === 'new_runner'
+    const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+      now,
+      constraints,
+      timezone,
+      goalId: goal.id,
+      ...(reportedNovice ? { background: 'new_runner' } : {}),
+    })
+    // Retain a known legacy report independently of future AI-sharing choices.
+    if (feasibility.context.background === 'new_runner')
+      await tx.athleteProfile.upsert({
+        where: { userId },
+        create: { userId, runningBackground: 'new_runner' },
+        update: { runningBackground: 'new_runner' },
+      })
     const window = selection.allowedDetailWindow
     if (
       !draft.baseRevisionId &&
@@ -266,6 +293,21 @@ export async function issuePlanExport(
           firstWorkoutInPlan: draft.baseRevisionId === null,
         },
         ...(report ? { athleteReport: report } : {}),
+        goalFeasibility:
+          consent.athleteReport && consent.recordedActivityMetrics
+            ? feasibility.assessment
+            : {
+                ...feasibility.assessment,
+                assessmentRecommendation: 'not_indicated',
+                message:
+                  'Use conservative progression and review the target against your current training.',
+                reasons: [],
+                progression: [
+                  'Progress gradually; do not force a target deadline. Withheld context is not evidence of beginner status.',
+                ],
+                alternatives: [],
+                confidence: 'low',
+              },
         ...(consent.recovery
           ? { recoveryContext: await readStoredRecovery(tx, owner, timezone, now) }
           : {}),

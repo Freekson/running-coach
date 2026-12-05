@@ -26,6 +26,11 @@ import { assertExchangeCurrent } from './package'
 import { importError, invalidImport, schemaImportErrors } from './repair'
 import { validatePlanResponse } from './validation'
 import { buildImportProposal } from './proposal'
+import {
+  assertGoalFeasible,
+  assertFeasibleProgression,
+  GoalFeasibilityError,
+} from '@/server/goals/feasibility'
 import { assertRefreshGoalHorizon } from './refresh-context'
 
 /** One serializable read view. Validation never writes drafts, revisions, outboxes or provider state. */
@@ -77,6 +82,13 @@ export async function previewPlanImport(
         surface: goal.surface,
         elevationGainM: goal.elevationGainM,
         targetDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
+      })
+      const feasibility = await assertGoalFeasible(owner, currentGoal, tx, {
+        constraints: constraintsFromDraft(draft),
+        timezone: draft.timezone,
+        goalId: input.goalId,
+        draftId: draft.id,
+        fallbackBackground: request.trainingContext.athleteReport?.experience,
       })
       const plan = draft.planId
         ? await tx.trainingPlan.findFirst({
@@ -215,11 +227,28 @@ export async function previewPlanImport(
         base ? z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan : undefined,
         currentGoal.targetDate,
       )
+      assertFeasibleProgression(feasibility, proposal.workouts)
       if (response.mode === 'refresh') result.preview.refresh = proposal.refresh
       return result
     }
     return await (transaction ? inspect(transaction) : planTransaction(inspect))
   } catch (error) {
+    if (error instanceof GoalFeasibilityError) {
+      const progression = error.assessment.reasons.includes('beginner_plan_load')
+      return invalidImport(
+        [
+          importError(
+            progression ? 'plan_progression' : 'goal_feasibility',
+            progression ? ['workouts'] : ['goal'],
+            error.message +
+              (progression
+                ? ' Reduce the proposed workload; keep the same goal and issued request.'
+                : ' Edit the goal before creating or updating a plan.'),
+          ),
+        ],
+        progression,
+      )
+    }
     if (error instanceof OwnedResourceNotFoundError)
       return invalidImport(
         [

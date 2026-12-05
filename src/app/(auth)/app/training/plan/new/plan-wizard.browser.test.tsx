@@ -14,6 +14,7 @@ import {
 import { wizardGoalStorageKey, wizardStorageKey } from './wizard-state'
 import { estimateWorkout } from '@/lib/workout-estimate'
 import { refreshChoice, refreshPreview, refreshSaved } from '../refresh/plan-refresh.fixtures'
+import { unknownFeasibilityContext } from '@/lib/goal-feasibility.fixtures'
 
 const notify = vi.hoisted(() => vi.fn())
 vi.mock('@/components/ui/Toast', () => ({ useToast: () => notify }))
@@ -1002,6 +1003,43 @@ it('keeps navigation and import disabled while issuing the request', async () =>
   expect(host.querySelector('[aria-disabled="true"]')?.textContent).toBe('Back to Training')
   await act(async () => finish({ success: true, value: wizardArtifact }))
   expect(button('Back to Goal & Schedule').disabled).toBe(false)
+})
+
+it('blocks the canonical wizard export and continuation for a confirmed novice marathon deadline', async () => {
+  props.goals = [{ ...wizardGoal, type: 'COMPLETION', distanceMeters: 42195 }]
+  props.feasibilityContext = {
+    ...unknownFeasibilityContext,
+    today: wizardSetup.today,
+    background: 'new_runner',
+  }
+  await render()
+  expect(host.querySelector('[aria-label="Goal feasibility"]')?.textContent).toContain(
+    'Adjust this target',
+  )
+  expect(button('Copy prompt').disabled).toBe(true)
+  expect(button('Download JSON').disabled).toBe(true)
+  expect(button('Continue').disabled).toBe(true)
+  expect(host.querySelector(`a[href="/app/goals/${wizardGoal.id}/edit"]`)?.textContent).toBe(
+    'Revise goal',
+  )
+  expect(props.onExport).not.toHaveBeenCalled()
+})
+
+it('keeps safe planning accessible with unknown evidence and only recommends an optional easy assessment', async () => {
+  props.feasibilityContext = { ...unknownFeasibilityContext, today: wizardSetup.today }
+  await render({
+    ...wizardSaved,
+    exportState: {
+      ...wizardSaved.exportState!,
+      background: { experience: 'unknown', firstWorkoutEver: null },
+    },
+  })
+  expect(host.textContent).toContain('Assessment limited')
+  expect(host.textContent).toContain('short, easy assessment')
+  expect(button('Continue').disabled).toBe(false)
+  expect(button('Copy prompt').disabled).toBe(false)
+  expect(props.onExport).not.toHaveBeenCalled()
+  expect(props.onApprove).not.toHaveBeenCalled()
 })
 
 it('presents three numbered steps, visible optional health choices and file-first import without diagnostics', async () => {

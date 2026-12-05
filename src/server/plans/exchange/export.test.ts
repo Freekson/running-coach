@@ -61,7 +61,7 @@ const draft = {
 const tx = {
   planDraft: { findFirst: vi.fn() },
   goal: { findFirst: vi.fn() },
-  athleteProfile: { findUnique: vi.fn() },
+  athleteProfile: { findUnique: vi.fn(), upsert: vi.fn() },
   planRevision: { count: vi.fn(), findFirst: vi.fn() },
   trainingPlan: { findFirst: vi.fn() },
   planRevisionWorkout: { findMany: vi.fn() },
@@ -467,7 +467,8 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
     expect(snapshot.trainingContext.activityHistoryCoverage.status).toBe('sufficient')
     expect(artifact.prompt).toContain(artifact.json)
     expect(artifact.prompt).not.toContain('PRIVATE-')
-    expect(mocks.evidence).not.toHaveBeenCalled()
+    // Safety uses recorded context internally even when it is withheld from export.
+    expect(mocks.evidence).toHaveBeenCalledOnce()
     expect(mocks.recovery).not.toHaveBeenCalled()
     expect(tx.planExchangeRequest.create).toHaveBeenCalledWith({
       data: expect.objectContaining({

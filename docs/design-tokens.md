@@ -66,11 +66,19 @@ Use `Button variant="destructive"` for permanent deletion and other destructive 
 
 Use shared `Dialog` for modal content and `ConfirmDialog` for explicit neutral or destructive decisions. Both use the browser's modal `<dialog>` behavior for focus trapping and focus restoration. Provide a clear title, optional description, and an `onClose` handler that clears sensitive one-time content. Set `pending` during mutations to disable confirmation and prevent Escape, backdrop, or close-button dismissal until the response resolves. Keep primary and cancel actions labeled with concrete verbs.
 
+For long previews, use `scroll="body"` and the `actions` slot. The bounded dialog
+keeps its header and actions visible and scrolls only the body. Avoid nested
+scroll containers inside that body.
+
 ### Notifications and copy fields
 
 Mount `ToastProvider` once in the root layout. Client components call `useToast()(tone, message)` with `tone` set to `success`, `error`, `warning`, or `info`; messages dismiss automatically or through their keyboard-accessible close button. Pass the same optional third `key` to replace an earlier notification for one action, such as copying and then revoking an invite. Server and client redirects can import `toastRedirectPath('/destination', 'missing-invite')` from `src/components/ui/Toast/toast-redirect.ts`. The provider consumes the `notice` query parameter once, removes it from the URL, and displays only allowlisted copy. Never put free-form or private content into a redirect notice code.
 
 Use `CopyableField` with `id`, `label`, and the complete `value`. Its read-only input stays selectable and its embedded button copies the full value. `disabled` also disables the action; `onCopyError` and `onCopySuccess` can trigger a Toast where useful.
+
+Use `Checkbox` for labeled independent choices. It retains native checked/disabled
+and keyboard behavior, associates optional hint text with the input and provides
+a full-label target of at least 44px with semantic focus and contrast tokens.
 
 Shared primitives live in `src/components/ui/<Component>/`: `Button`/`ButtonLink`, `Input`/`FormField`, `Select`, `DateField`, `Card`, `SectionHeading`, `Badge`, `EmptyState`/`LoadingState`, `Dialog`/`ConfirmDialog`, `ToastProvider`/`ToastViewport`, and `CopyableField`. Each React component exports from `index.tsx`; its stylesheet, `*.stories.tsx`, and tests live beside it where needed. Import through `@/components/ui/<Component>` and keep feature-only compositions with the feature. Storybook's `src/**/*.stories.@(ts|tsx)` glob finds both shared and feature stories. Run `pnpm storybook` for the local workbench at port 6006 and `pnpm build-storybook` for a static verification build. Storybook imports `src/app/globals.css` and local Manrope/Inter font files, so it needs no database, session, or secrets. The static output is ignored by Git.
 

@@ -2,6 +2,22 @@ import { z } from 'zod'
 import { exportBackgroundSchema, exportConsentSchema } from '@/lib/plan-export'
 import { exchangeRequestSchema, EXCHANGE_LIMITS } from '@/schemas/plan-exchange.v1'
 
+const exportArtifactSchema = z
+  .object({
+    requestId: z.uuid(),
+    json: z.string().max(EXCHANGE_LIMITS.requestBytes),
+    prompt: z.string().max(EXCHANGE_LIMITS.requestBytes),
+    bytes: z.number().nonnegative(),
+  })
+  .refine((artifact) => {
+    try {
+      const packet = z.object({ request: exchangeRequestSchema }).parse(JSON.parse(artifact.json))
+      return packet.request.requestId === artifact.requestId
+    } catch {
+      return false
+    }
+  })
+
 export const exportFormStateSchema = z.object({
   constraints: z
     .object({
@@ -16,21 +32,9 @@ export const exportFormStateSchema = z.object({
   background: exportBackgroundSchema,
   start: z.string().max(10),
   length: z.enum(['14', '21', '28']),
-  result: z
-    .object({
-      requestId: z.uuid(),
-      json: z.string().max(EXCHANGE_LIMITS.requestBytes),
-      prompt: z.string().max(EXCHANGE_LIMITS.requestBytes),
-      bytes: z.number().nonnegative(),
-    })
-    .refine((artifact) => {
-      try {
-        const packet = z.object({ request: exchangeRequestSchema }).parse(JSON.parse(artifact.json))
-        return packet.request.requestId === artifact.requestId
-      } catch {
-        return false
-      }
-    })
+  result: exportArtifactSchema.optional(),
+  preparedRequest: z
+    .object({ consent: exportConsentSchema, artifact: exportArtifactSchema })
     .optional(),
   race: z.object({
     date: z.string().max(10),
@@ -42,11 +46,27 @@ export const exportFormStateSchema = z.object({
 export type ExportFormState = z.infer<typeof exportFormStateSchema>
 
 export function normalizeExportFormState(state: ExportFormState): ExportFormState {
-  if (state.background.experience !== 'unknown') return state
+  const { experience, firstWorkoutEver, limitationsOrFatigue, ...obsolete } = state.background
+  const changed =
+    Object.values(obsolete).some((value) => value !== undefined) ||
+    Boolean(state.race.date || state.race.distance || state.race.seconds)
   return {
     ...state,
-    background: { ...state.background, experience: 'new_runner' },
-    // A request containing the old experience must be prepared again before sharing.
-    result: state.consent.athleteReport ? undefined : state.result,
+    consent: {
+      ...state.consent,
+      activityHeartRate: state.consent.recordedActivityMetrics && state.consent.activityHeartRate,
+      recordedLaps: state.consent.recordedActivityMetrics && state.consent.recordedLaps,
+      limitationsOrFatigue: state.consent.athleteReport && state.consent.limitationsOrFatigue,
+    },
+    background: {
+      experience,
+      firstWorkoutEver,
+      ...(limitationsOrFatigue ? { limitationsOrFatigue } : {}),
+    },
+    race: { date: '', distance: '', seconds: '', kind: 'race' },
+    // Reissue requests that used the retired manual context form. Existing issued
+    // snapshots stay immutable; schedule, consent and response inputs are retained.
+    result: changed && state.consent.athleteReport ? undefined : state.result,
+    preparedRequest: changed ? undefined : state.preparedRequest,
   }
 }

@@ -161,6 +161,11 @@ the saved running background/preferences by default for fresh export forms. Goal
 and saved schedule constraints remain included. The form discloses categories
 before the user prepares a preview, permits category opt-outs, and preserves saved
 choices (including older exclusions) rather than reapplying defaults on restore.
+RUN-88 removes manual per-category selection and the manual background/result form
+from Step 2. Unknown background stays unknown. Core evidence comes from stored
+running records; only supported explicit profile preferences supplement it. Without
+reliable persisted race/test classification, results remain absent rather than
+being inferred from activity titles or fast runs. The v1 schemas stay compatible.
 Background selected in Step 1 is reused without another first-ever/background
 question. Recovery (sleep, HRV, resting HR) and pain/limitations/fatigue remain off
 unless explicitly selected. No preview or file is issued just by opening the form.

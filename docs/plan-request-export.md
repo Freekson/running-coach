@@ -20,19 +20,48 @@ recorded metrics; limitations require athlete background. Optional experience is
 explicitly unknown until reported; legacy profile `BEGINNER` defaults never imply
 first-ever training. Reports support previous experience/breaks/travel, perceived
 easy effort, non-running workload, preferences and dated race/test/PB evidence.
-The UI offers a skippable result; the typed service accepts up to five results.
+The typed v1 service retains compatibility with explicitly reported legacy
+results; the current UI has no manual context or race-result form.
 Review free text, including the goal title, before sharing it externally.
 
-**Prepare export preview** saves an immutable issued request. The preview shows
-coverage, the last recorded run, 4/8/12-week totals, background and exclusions,
-plus the exact request and full copyable prompt. Editing any selection removes
-the old preview and its copy/download actions. Both outputs use the exact stored
+RUN-88's shared export controls show a compact automatic-context summary and only
+two visible sensitive-health choices under **Optional health data**. Core training data
+requires no manual category selection. Saved exclusions are respected; an explicit
+**Include core running data** action can restore core inclusion without opting into
+sensitive health. **Copy prompt** prepares an immutable issued request and copies
+it in one action, with a **Copied!** toast. **Download JSON** prepares/downloads the
+same package as an alternative. **Preview exact shared data** prepares the request
+without copying or downloading and opens a selectable exact-prompt dialog. The
+dialog keeps its title and Close action visible with a single scrolling body. The
+default UI has no raw request/prompt, UUID, byte count or coverage tables; those
+facts remain in the underlying package. Clipboard denial opens the inspection
+dialog for manual copying. Different consent choices require a filtered request.
+Undoing consent edits restores the last issued request if all choices match and
+no replacement request was attempted or schedule/background input changed.
+The owner/goal-scoped browser draft retains that last request with its matching
+consent while choices differ, so undo also works after leaving or reloading the
+page. It stores only one artifact copy, either active or recoverable. Goal-date
+changes and schedule reloads also discard the recoverable request.
+Unchanged requests are reused, avoiding
+unnecessary invalidation of the ChatGPT response. Both outputs use the exact stored
 snapshot, including PostgreSQL's normalized JSON numeric precision. The JSON
 includes the complete RUN-34 response schema and generation instructions.
 The prompt and package request exactly one UTF-8, pretty-printed `training-plan.json`
 response file with a single schema-compatible object, without prose or Markdown
 fences. If the ChatGPT client cannot attach a file, JSON-only text remains the
 fallback. Both import paths retain validation, repair and explicit approval.
+
+Running evidence is derived from persisted owner/account-scoped activities: twelve
+weeks of frequency, distance, elapsed/moving duration and consistency, plus up to
+20 representative runs and 40 stored laps with paired pace/HR. Older last-run
+recency remains available without inventing recent volume. Saved non-default
+INTERMEDIATE/ADVANCED profile experience is dated reported context; legacy BEGINNER
+defaults do not establish running background or first-ever status. Units and saved
+draft schedule remain authoritative. Subjective effort, travel and unrecorded
+cross-training remain absent. Activities have no reliable persisted race/test
+classification, and the existing result schema is athlete-reported: titles, pace
+and distance are not converted into race/test/PB claims. No raw activity titles,
+profile names, credentials or GPS enter the request.
 
 ## Stored evidence and limits
 

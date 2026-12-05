@@ -41,9 +41,7 @@ export function readWizard(storage: Pick<Storage, 'getItem'>, key: string): Wiza
     const result = wizardStateSchema.safeParse(JSON.parse(text))
     if (!result.success) return { ...emptyWizard }
     const state = result.data
-    const backgroundDefaulted = state.exportState?.background.experience === 'unknown'
     if (state.exportState) state.exportState = normalizeExportFormState(state.exportState)
-    if (backgroundDefaulted) state.step = 1
     // Stored work is recoverable input, never a trusted validation or approval result.
     if (!state.setup) state.step = 1
     else if (!state.exportState?.result && state.step === 3) state.step = 2
@@ -66,7 +64,7 @@ export function reconcileWizardGoal(
     setup: { ...state.setup, goalName: goal.name, goalDate: goal.targetDate },
     exportState:
       dateChanged && state.exportState
-        ? { ...state.exportState, result: undefined }
+        ? { ...state.exportState, result: undefined, preparedRequest: undefined }
         : state.exportState,
   }
 }

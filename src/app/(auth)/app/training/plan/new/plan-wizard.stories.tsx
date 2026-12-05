@@ -45,6 +45,60 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const GuidedFlow: Story = {}
+export const ChatGPTExchange: Story = {
+  args: { ownerId: 'storybook-run88-exchange' },
+  beforeEach: ({ args }) => {
+    localStorage.setItem(
+      wizardStorageKey(args.ownerId),
+      JSON.stringify({
+        ...wizardSaved,
+        step: 2,
+        text: '',
+        exportState: { ...wizardSaved.exportState, result: undefined },
+      }),
+    )
+  },
+}
+export const MobileChatGPTExchange: Story = {
+  ...ChatGPTExchange,
+  globals: { viewport: { value: 'mobile1', isRotated: false } },
+}
+export const SavedDataExclusions: Story = {
+  ...ChatGPTExchange,
+  args: { ownerId: 'storybook-run88-saved-exclusions' },
+  beforeEach: ({ args }) => {
+    localStorage.setItem(
+      wizardStorageKey(args.ownerId),
+      JSON.stringify({
+        ...wizardSaved,
+        step: 2,
+        text: '',
+        exportState: {
+          ...wizardSaved.exportState,
+          result: undefined,
+          consent: {
+            ...wizardSaved.exportState!.consent,
+            recordedActivityMetrics: false,
+            activityHeartRate: false,
+            recordedLaps: false,
+            athleteReport: false,
+          },
+          background: { experience: 'unknown', firstWorkoutEver: null },
+        },
+      }),
+    )
+  },
+}
+export const ExportFailure: Story = {
+  ...ChatGPTExchange,
+  args: {
+    ownerId: 'storybook-run88-export-failure',
+    onExport: async () => ({
+      success: false,
+      error: 'Your request could not be prepared. Please try again.',
+    }),
+  },
+}
 export const GoalAndSchedule: Story = {
   args: { ownerId: 'storybook-run86-step-one' },
   beforeEach: ({ args }) => {

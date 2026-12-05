@@ -1,0 +1,41 @@
+.checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--icon-gap);
+  min-height: 2.75rem;
+  min-width: 0;
+  padding: 0.625rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0.5rem;
+  color: var(--color-text);
+  cursor: pointer;
+
+  input {
+    flex: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: 0.125rem 0 0;
+    accent-color: var(--color-primary);
+  }
+  > span {
+    min-width: 0;
+    display: grid;
+    gap: 0.25rem;
+    overflow-wrap: anywhere;
+  }
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  &:has(input:disabled) {
+    cursor: default;
+    color: var(--color-text-muted);
+  }
+}
+.label {
+  font-weight: var(--type-weight-medium);
+}
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+}

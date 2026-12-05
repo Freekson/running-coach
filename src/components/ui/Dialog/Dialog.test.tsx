@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ConfirmDialog } from '.'
+import { ConfirmDialog, Dialog } from '.'
 
 const host = document.createElement('div')
 document.body.append(host)
@@ -15,6 +15,28 @@ HTMLDialogElement.prototype.close = function () {
 }
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 afterEach(() => act(() => root.render(null)))
+
+it('keeps body content separate from the header and footer in body-scroll mode', () => {
+  act(() =>
+    root.render(
+      <Dialog
+        open
+        title="Long request"
+        scroll="body"
+        onClose={vi.fn()}
+        actions={<button>Close preview</button>}
+      >
+        <pre>Request content</pre>
+      </Dialog>,
+    ),
+  )
+  const dialog = host.querySelector('dialog')!
+  const body = dialog.querySelector('pre')!.parentElement!
+  expect(body.closest('header')).toBeNull()
+  expect(body.closest('footer')).toBeNull()
+  expect(dialog.querySelector('footer')?.textContent).toBe('Close preview')
+  expect(dialog.querySelector('header')?.textContent).toBe('Long request')
+})
 
 function pointer(
   target: Element,

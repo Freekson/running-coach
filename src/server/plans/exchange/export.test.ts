@@ -175,6 +175,70 @@ function mockRefresh() {
 afterEach(() => vi.useRealTimers())
 
 describe('RUN-35 issued owner-bound request snapshots', () => {
+  it.each(['INTERMEDIATE', 'ADVANCED'])(
+    'automatically includes the owner’s saved %s profile preference with dated provenance',
+    async (experienceLevel) => {
+      tx.athleteProfile.findUnique.mockResolvedValue({
+        measurementSystem: 'METRIC',
+        experienceLevel,
+        updatedAt: new Date('2026-10-15T04:00:00Z'),
+      })
+      const context = request(
+        await issuePlanExport(owner, { ...command, consent: defaultExportConsent }),
+      ).trainingContext
+      expect(tx.athleteProfile.findUnique).toHaveBeenCalledWith({
+        where: { userId: owner.userId },
+        select: { measurementSystem: true, experienceLevel: true, updatedAt: true },
+      })
+      expect(context.athleteReport).toMatchObject({
+        experience: 'unknown',
+        firstWorkoutEver: null,
+        previousExperience: {
+          value: expect.stringContaining(experienceLevel.toLowerCase()),
+          provenance: {
+            source: 'ATHLETE',
+            quality: 'reported',
+            observedAt: '2026-10-15T04:00:00.000Z',
+          },
+        },
+      })
+      expect(context.athleteReport?.easyEffort).toBeUndefined()
+      expect(context.athleteReport?.crossTraining).toBeUndefined()
+      expect(context.athleteReport?.raceOrTestResults).toBeUndefined()
+      const excluded = request(
+        await issuePlanExport(owner, {
+          ...command,
+          consent: { ...defaultExportConsent, athleteReport: false },
+        }),
+      )
+      expect(excluded.trainingContext.athleteReport).toBeUndefined()
+    },
+  )
+  it('does not turn legacy BEGINNER defaults, old records or ambiguous performance into a self-report', async () => {
+    tx.athleteProfile.findUnique.mockResolvedValue({
+      measurementSystem: 'METRIC',
+      experienceLevel: 'BEGINNER',
+      updatedAt: new Date('2026-10-15T04:00:00Z'),
+    })
+    mocks.coverage.mockResolvedValue(coverageFixture('unknown'))
+    mocks.evidence.mockImplementation(async (context, options) =>
+      buildTrainingEvidence(
+        context,
+        [runFixture(owner.userId, 1, { startedAt: new Date('2024-01-01T03:00:00Z') })],
+        options,
+      ),
+    )
+    const artifact = await issuePlanExport(owner, { ...command, consent: defaultExportConsent })
+    const context = request(artifact).trainingContext
+    expect(context.athleteReport).toBeUndefined()
+    expect(context.recentRunSamples).toEqual([])
+    expect(context.lastRecordedRunAt).toBe('2024-01-01T03:00:00.000Z')
+    expect(context.daysSinceLastRecordedRun.value).toBeGreaterThan(365)
+    expect(
+      context.recentTrainingSummary.rollingTotals.every((total) => total.distance.value === null),
+    ).toBe(true)
+    expect(artifact.prompt).toContain('race/test results stay unknown')
+  })
   it.each([
     { label: 'after the macro end', startDate: '2027-02-01', endDate: '2027-02-14' },
     { label: 'overlapping the macro end', startDate: '2027-01-25', endDate: '2027-02-07' },

@@ -13,6 +13,8 @@ import {
 } from '@/server/authorization/ownership'
 import { constraintsFromDraft, planUuidSchema } from './content'
 import { planTransaction, requireDraft, requireDraftVersion } from './transaction'
+import { assertGoalFeasible, feasibilityGoalFromRecord } from '@/server/goals/feasibility'
+import { runningBackgroundSchema, type RunningBackground } from '@/lib/goal-feasibility'
 
 export const createPlanDraftSchema = z.strictObject({
   goalId: planUuidSchema,
@@ -40,13 +42,15 @@ export async function createPlanDraft(owner: OwnerContext, input: unknown) {
   const constraints = parsed.constraints ?? (await getPlanConstraintDefaults(owner))
   // The composite FK also enforces goal ownership if the goal changes concurrently.
   return planTransaction(async (tx) => {
-    if (
-      !(await tx.goal.findFirst({
-        where: ownedIdWhere(owner, parsed.goalId),
-        select: { id: true },
-      }))
-    )
-      throw new OwnedResourceNotFoundError()
+    const goal = await tx.goal.findFirst({
+      where: ownedIdWhere(owner, parsed.goalId),
+    })
+    if (!goal) throw new OwnedResourceNotFoundError()
+    await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+      constraints,
+      timezone: constraints.timezone,
+      goalId: goal.id,
+    })
     return tx.planDraft.create({
       data: {
         userId,
@@ -84,13 +88,29 @@ export async function updatePlanDraftConstraints(
   id: string,
   input: unknown,
   expectedVersion: number,
+  background?: RunningBackground,
 ) {
   const where = ownedIdWhere(owner, planUuidSchema.parse(id))
   const constraints = planConstraintsSchema.parse(input)
   z.number().int().nonnegative().parse(expectedVersion)
+  const reportedBackground = runningBackgroundSchema.optional().parse(background)
   return planTransaction(async (tx) => {
     const draft = await requireDraft(tx, owner, id)
     requireDraftVersion(draft, expectedVersion)
+    const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
+    if (!goal) throw new OwnedResourceNotFoundError()
+    await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+      constraints,
+      timezone: constraints.timezone,
+      background: reportedBackground,
+      goalId: goal.id,
+    })
+    if (reportedBackground !== undefined)
+      await tx.athleteProfile.upsert({
+        where: { userId: ownerId(owner) },
+        create: { userId: ownerId(owner), runningBackground: reportedBackground },
+        update: { runningBackground: reportedBackground },
+      })
     return serializeDraft(
       await tx.planDraft.update({
         where: { id: where.id, userId: where.userId, version: draft.version },

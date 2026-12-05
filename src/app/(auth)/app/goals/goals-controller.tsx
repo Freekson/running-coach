@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { GoalFeasibilityFeedbackError, type FeasibilityContext } from '@/lib/goal-feasibility'
 import type { GoalRecord } from '@/lib/goals'
 import type { GoalSnapshot } from '@/lib/goal-snapshot'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
@@ -22,9 +23,11 @@ import {
 export function GoalsController({
   snapshot,
   editor,
+  feasibilityContext,
 }: {
   snapshot: GoalSnapshot
   editor?: GoalRecord | 'create'
+  feasibilityContext?: FeasibilityContext
 }) {
   const locale = useBrowserLocale()
   const [state, setState] = useState(() => createGoalState(snapshot))
@@ -33,15 +36,21 @@ export function GoalsController({
   }
   async function mutate<T>(action: () => Promise<GoalActionResult<T>>) {
     const result = await action()
-    if (!result.success) throw new Error(result.error)
+    if (!result.success) {
+      if (result.feasibility) throw new GoalFeasibilityFeedbackError(result.feasibility)
+      throw new Error(result.error)
+    }
     return result
   }
   async function save(fields: GoalFields, id?: string) {
-    const result = await mutate(() => saveGoalAction(goalInput(fields), id, locale))
+    const result = await mutate(() =>
+      saveGoalAction(goalInput(fields), id, locale, fields.runningBackground),
+    )
     setState((previous) => acceptGoalMutation(previous, result.value.id, result))
   }
   return (
     <GoalsScreen
+      feasibilityContext={feasibilityContext}
       key={state.base.ownerId}
       goals={goalStateRecords(state).map(goalView)}
       onSave={save}

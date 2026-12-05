@@ -1,4 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Prisma } from '@prisma/client'
+vi.mock('@/server/goals/feasibility', async (original) => {
+  const actual = await original<typeof import('@/server/goals/feasibility')>()
+  const { unknownFeasibilityContext: context } = await import('@/lib/goal-feasibility.fixtures')
+  const { evaluateGoalFeasibility } = await import('@/lib/goal-feasibility')
+  return {
+    ...actual,
+    assertGoalFeasible: vi.fn<typeof actual.assertGoalFeasible>(async (_owner, goal) => ({
+      context,
+      assessment: evaluateGoalFeasibility(goal, context),
+    })),
+  }
+})
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
 const { transact } = vi.hoisted(() => ({ transact: vi.fn() }))
@@ -23,7 +36,17 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-12-31T15:00:00Z'))
   transact.mockImplementation((fn) => fn(tx))
   tx.goal.findFirst.mockImplementation(({ where }) =>
-    where.userId === owner.userId ? { name: 'Synthetic goal', targetDate: null } : null,
+    where.userId === owner.userId
+      ? {
+          name: 'Synthetic goal',
+          type: 'COMPLETION',
+          distanceMeters: new Prisma.Decimal(5000),
+          targetTimeSeconds: null,
+          targetCount: null,
+          measurementWindow: null,
+          targetDate: null,
+        }
+      : null,
   )
   tx.athleteProfile.findUnique.mockResolvedValue(null)
   tx.planDraft.findFirst.mockResolvedValue(null)

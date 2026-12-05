@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/Card'
 import { ConfirmDialog } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
 import { GoalForm, goalTypes } from './goal-form'
+import type { FeasibilityContext } from '@/lib/goal-feasibility'
 import type { GoalFields, GoalType, GoalView } from './goal-view'
 import {
   dateLabel,
@@ -19,6 +20,7 @@ import {
 import styles from './goals.module.scss'
 
 type GoalsScreenProps = {
+  feasibilityContext?: FeasibilityContext
   goals: readonly GoalView[]
   onSave: (fields: GoalFields, id?: string) => Promise<void>
   onArchive: (id: string, archived: boolean) => Promise<void>
@@ -42,6 +44,7 @@ export function GoalsScreen({
   onDelete,
   onCreate,
   onEdit,
+  feasibilityContext,
 }: GoalsScreenProps) {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Active')
   const [filter, setFilter] = useState<'ALL' | GoalType>('ALL')
@@ -307,6 +310,7 @@ export function GoalsScreen({
       </div>
       {editor && (
         <GoalForm
+          feasibilityContext={feasibilityContext}
           initial={editor === 'create' ? undefined : editor}
           onClose={() => {
             setEditor(null)

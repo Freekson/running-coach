@@ -118,6 +118,7 @@ it.each([undefined, 'create'] as const)(
       expect.objectContaining({ name: '', distanceMeters: 5000 }),
       undefined,
       navigator.language,
+      undefined,
     )
     expect(host.textContent).toContain(saved.name)
     expect(host.textContent).toContain(goal.name)

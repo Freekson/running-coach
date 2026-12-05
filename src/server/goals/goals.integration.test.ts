@@ -146,11 +146,11 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     })
     getCurrentUser.mockResolvedValue({ id: user.id, role: 'USER', email: null })
     const localized = await saveGoalAction(
-      { ...input, distanceMeters: 17300, name: '' },
+      { ...input, distanceMeters: 17300, targetTimeSeconds: 3000, name: '' },
       undefined,
       'de-DE',
     )
-    expect(localized).toMatchObject({ success: true, value: { name: '17,3 km under 25 min' } })
+    expect(localized).toMatchObject({ success: true, value: { name: '17,3 km under 50 min' } })
     expect((await saveGoalAction({ ...input, name: '', userId: otherUser.id })).success).toBe(false)
   }, 60000)
 

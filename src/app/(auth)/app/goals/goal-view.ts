@@ -1,11 +1,13 @@
 import { goalCreationInputSchema, type GoalInput, type GoalRecord } from '@/lib/goals'
 import type { GoalProgress } from '@/lib/goal-progress'
+import type { RunningBackground } from '@/lib/goal-feasibility'
 
 export type GoalType = GoalInput['type']
 export type GoalSurface = GoalInput['surface']
 
 // String values preserve partially edited form input; the shared schema validates submission.
 export type GoalFields = {
+  runningBackground?: RunningBackground
   name: string
   type: GoalType
   distanceKm: string

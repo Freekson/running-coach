@@ -9,6 +9,8 @@ import { withGoalProgress } from './progress'
 import { readGoalMutationReceipt, readGoalSnapshotMetadata } from './snapshot'
 import type { GoalSnapshot } from '@/lib/goal-snapshot'
 import { goalTransaction } from './transaction'
+import { assertGoalFeasible } from './feasibility'
+import { runningBackgroundSchema, type RunningBackground } from '@/lib/goal-feasibility'
 import {
   ownedIdWhere,
   ownedWhere,
@@ -97,10 +99,12 @@ export async function saveGoalWithReceipt(
   input: unknown,
   id?: string,
   locale = 'en-US',
+  background?: RunningBackground,
 ) {
   const userId = ownerId(owner)
   const goalId = z.uuid().optional().parse(id)
   const parsed = (goalId === undefined ? goalCreationInputSchema : goalInputSchema).parse(input)
+  const reportedBackground = runningBackgroundSchema.optional().parse(background)
   const data = {
     ...parsed,
     targetDate: parsed.targetDate ? new Date(`${parsed.targetDate}T00:00:00Z`) : null,
@@ -127,6 +131,13 @@ export async function saveGoalWithReceipt(
       const [goal] = await withGoalProgress(owner, [serialize(current)], new Date(), tx)
       if (goal.archived || goal.progress.achieved) throw new GoalReadOnlyError()
     }
+    await assertGoalFeasible(owner, parsed, tx, { background: reportedBackground, goalId })
+    if (reportedBackground !== undefined)
+      await tx.athleteProfile.upsert({
+        where: { userId },
+        create: { userId, runningBackground: reportedBackground },
+        update: { runningBackground: reportedBackground },
+      })
     const saved =
       goalId === undefined
         ? await tx.goal.create({ data: { ...data, name, userId } })

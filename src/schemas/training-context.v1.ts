@@ -3,6 +3,7 @@ import { localDateSchema, goalSurfaceSchema } from '@/lib/goals'
 import { timezoneSchema } from '@/lib/plan-constraints'
 import { addHealthDays, healthLocalDay } from '@/lib/health-history'
 import { dateWindowSchema, planUuidSchema } from './plan-content.v1'
+import { goalFeasibilitySchema } from '@/lib/goal-feasibility'
 
 export const EVIDENCE_LIMITS = { weeks: 12, runs: 20, lapsPerRun: 8, totalLaps: 40 } as const
 const nonnegative = z.number().nonnegative()
@@ -164,6 +165,7 @@ export const trainingContextSchema = trainingEvidenceSchema
       firstWorkoutInPlan: z.boolean(),
     }),
     athleteReport: athleteReportSchema.optional(),
+    goalFeasibility: goalFeasibilitySchema.optional(),
     recoveryContext: z
       .strictObject({
         consentSelected: z.literal(true),

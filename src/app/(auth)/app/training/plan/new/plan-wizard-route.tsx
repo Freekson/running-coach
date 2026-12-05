@@ -3,6 +3,7 @@
 import { PlanWizard } from './plan-wizard'
 import type { GoalRecord } from '@/lib/goals'
 import type { ApprovedPlanChoice } from '@/lib/plan-refresh'
+import { GoalFeasibilityFeedbackError, type FeasibilityContext } from '@/lib/goal-feasibility'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import { saveGoalAction } from '../../../goals/actions'
 import { goalInput } from '../../../goals/goal-view'
@@ -23,6 +24,7 @@ export function PlanWizardRoute(props: {
   ownerId: string
   goals: GoalRecord[]
   refresh?: ApprovedPlanChoice
+  feasibilityContext?: FeasibilityContext
 }) {
   const locale = useBrowserLocale()
   return (
@@ -47,8 +49,16 @@ export function PlanWizardRoute(props: {
         onSend: sendRevisionPublicationAction,
       }}
       onCreateGoal={async (fields) => {
-        const result = await saveGoalAction(goalInput(fields), undefined, locale)
-        if (!result.success) throw new Error(result.error)
+        const result = await saveGoalAction(
+          goalInput(fields),
+          undefined,
+          locale,
+          fields.runningBackground,
+        )
+        if (!result.success) {
+          if (result.feasibility) throw new GoalFeasibilityFeedbackError(result.feasibility)
+          throw new Error(result.error)
+        }
         return result.value
       }}
     />

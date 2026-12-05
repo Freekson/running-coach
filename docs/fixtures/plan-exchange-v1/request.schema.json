@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "oneOf": [{ "$ref": "#/$defs/__schema0" }, { "$ref": "#/$defs/__schema49" }],
+  "oneOf": [{ "$ref": "#/$defs/__schema0" }, { "$ref": "#/$defs/__schema50" }],
   "$defs": {
     "__schema0": {
       "type": "object",
@@ -16,7 +16,7 @@
         "allowedDetailWindow": { "$ref": "#/$defs/__schema23" },
         "lockedDates": { "$ref": "#/$defs/__schema24" },
         "trainingContext": { "$ref": "#/$defs/__schema25" },
-        "consent": { "$ref": "#/$defs/__schema48" },
+        "consent": { "$ref": "#/$defs/__schema49" },
         "mode": { "type": "string", "const": "initial" }
       },
       "required": [
@@ -168,7 +168,8 @@
         "schemaVersion": { "$ref": "#/$defs/__schema40" },
         "lifecycle": { "$ref": "#/$defs/__schema41" },
         "athleteReport": { "$ref": "#/$defs/__schema42" },
-        "recoveryContext": { "$ref": "#/$defs/__schema46" }
+        "goalFeasibility": { "$ref": "#/$defs/__schema46" },
+        "recoveryContext": { "$ref": "#/$defs/__schema47" }
       },
       "required": [
         "activityHistoryCoverage",
@@ -793,15 +794,66 @@
     "__schema46": {
       "type": "object",
       "properties": {
+        "rulesVersion": { "type": "string", "const": "goal-feasibility-v1" },
+        "status": {
+          "type": "string",
+          "enum": ["allowed", "caution", "blocked", "insufficient_evidence"]
+        },
+        "message": { "type": "string" },
+        "confidence": { "type": "string", "enum": ["low", "moderate", "high"] },
+        "assessmentRecommendation": {
+          "type": "string",
+          "enum": ["not_indicated", "optional_easy_session", "revise_goal_first"]
+        },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "requiredPaceSecondsPerKm": {
+          "anyOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "null" }]
+        },
+        "progression": { "type": "array", "items": { "type": "string" } },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "kind": { "type": "string", "enum": ["starter", "later_date", "frequency"] },
+              "distanceMeters": { "type": "number", "exclusiveMinimum": 0 },
+              "targetDate": { "type": "string" },
+              "targetCount": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["label", "kind"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "rulesVersion",
+        "status",
+        "message",
+        "confidence",
+        "reasons",
+        "requiredPaceSecondsPerKm",
+        "progression",
+        "alternatives"
+      ],
+      "additionalProperties": false
+    },
+    "__schema47": {
+      "type": "object",
+      "properties": {
         "consentSelected": { "type": "boolean", "const": true },
         "timezone": { "$ref": "#/$defs/__schema5" },
         "coverage": { "$ref": "#/$defs/__schema26" },
-        "days": { "maxItems": 28, "type": "array", "items": { "$ref": "#/$defs/__schema47" } }
+        "days": { "maxItems": 28, "type": "array", "items": { "$ref": "#/$defs/__schema48" } }
       },
       "required": ["consentSelected", "timezone", "coverage", "days"],
       "additionalProperties": false
     },
-    "__schema47": {
+    "__schema48": {
       "type": "object",
       "properties": {
         "date": { "$ref": "#/$defs/__schema4" },
@@ -839,7 +891,7 @@
       "required": ["date", "restingHr", "hrv", "sleepDuration"],
       "additionalProperties": false
     },
-    "__schema48": {
+    "__schema49": {
       "type": "object",
       "properties": {
         "recordedActivityMetrics": { "type": "boolean" },
@@ -859,7 +911,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema49": {
+    "__schema50": {
       "type": "object",
       "properties": {
         "schemaVersion": { "$ref": "#/$defs/__schema1" },
@@ -873,7 +925,7 @@
         "allowedDetailWindow": { "$ref": "#/$defs/__schema23" },
         "lockedDates": { "$ref": "#/$defs/__schema24" },
         "trainingContext": { "$ref": "#/$defs/__schema25" },
-        "consent": { "$ref": "#/$defs/__schema48" },
+        "consent": { "$ref": "#/$defs/__schema49" },
         "mode": { "type": "string", "const": "refresh" },
         "currentApprovedRevision": {
           "type": "object",
@@ -895,7 +947,7 @@
                   "minItems": 1,
                   "maxItems": 200,
                   "type": "array",
-                  "items": { "$ref": "#/$defs/__schema50" }
+                  "items": { "$ref": "#/$defs/__schema51" }
                 }
               },
               "required": ["startDate", "endDate", "strategy", "phases"],
@@ -905,7 +957,7 @@
             "workouts": {
               "maxItems": 200,
               "type": "array",
-              "items": { "$ref": "#/$defs/__schema51" }
+              "items": { "$ref": "#/$defs/__schema52" }
             },
             "commitmentsCoverage": { "type": "string", "enum": ["complete", "partial"] },
             "omittedHistoricalCommitments": {
@@ -956,7 +1008,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema50": {
+    "__schema51": {
       "type": "object",
       "properties": {
         "startDate": { "$ref": "#/$defs/__schema4" },
@@ -967,7 +1019,7 @@
       "required": ["startDate", "endDate", "label", "notes"],
       "additionalProperties": false
     },
-    "__schema51": {
+    "__schema52": {
       "type": "object",
       "properties": {
         "workoutId": { "$ref": "#/$defs/__schema2" },
@@ -985,7 +1037,7 @@
               "minItems": 1,
               "maxItems": 100,
               "type": "array",
-              "items": { "$ref": "#/$defs/__schema52" }
+              "items": { "$ref": "#/$defs/__schema53" }
             }
           },
           "required": ["schemaVersion", "name", "sport", "steps"],
@@ -1029,9 +1081,9 @@
       ],
       "additionalProperties": false
     },
-    "__schema52": {
+    "__schema53": {
       "oneOf": [
-        { "$ref": "#/$defs/__schema53" },
+        { "$ref": "#/$defs/__schema54" },
         {
           "type": "object",
           "properties": {
@@ -1041,7 +1093,7 @@
               "minItems": 1,
               "maxItems": 100,
               "type": "array",
-              "items": { "$ref": "#/$defs/__schema60" }
+              "items": { "$ref": "#/$defs/__schema61" }
             }
           },
           "required": ["type", "count", "steps"],
@@ -1049,7 +1101,7 @@
         }
       ]
     },
-    "__schema53": {
+    "__schema54": {
       "type": "object",
       "properties": {
         "type": { "type": "string", "const": "step" },
@@ -1093,9 +1145,9 @@
             {
               "type": "object",
               "properties": {
-                "type": { "$ref": "#/$defs/__schema54" },
-                "minSecondsPerKm": { "$ref": "#/$defs/__schema55" },
-                "maxSecondsPerKm": { "$ref": "#/$defs/__schema56" }
+                "type": { "$ref": "#/$defs/__schema55" },
+                "minSecondsPerKm": { "$ref": "#/$defs/__schema56" },
+                "maxSecondsPerKm": { "$ref": "#/$defs/__schema57" }
               },
               "required": ["type", "minSecondsPerKm", "maxSecondsPerKm"],
               "additionalProperties": false
@@ -1103,9 +1155,9 @@
             {
               "type": "object",
               "properties": {
-                "type": { "$ref": "#/$defs/__schema57" },
-                "minBpm": { "$ref": "#/$defs/__schema58" },
-                "maxBpm": { "$ref": "#/$defs/__schema59" }
+                "type": { "$ref": "#/$defs/__schema58" },
+                "minBpm": { "$ref": "#/$defs/__schema59" },
+                "maxBpm": { "$ref": "#/$defs/__schema60" }
               },
               "required": ["type", "minBpm", "maxBpm"],
               "additionalProperties": false
@@ -1116,15 +1168,15 @@
       "required": ["type", "termination", "target"],
       "additionalProperties": false
     },
-    "__schema54": { "type": "string", "const": "pace" },
-    "__schema55": { "type": "number", "exclusiveMinimum": 0, "maximum": 36000 },
+    "__schema55": { "type": "string", "const": "pace" },
     "__schema56": { "type": "number", "exclusiveMinimum": 0, "maximum": 36000 },
-    "__schema57": { "type": "string", "const": "heartRate" },
-    "__schema58": { "type": "integer", "exclusiveMinimum": 0, "maximum": 300 },
+    "__schema57": { "type": "number", "exclusiveMinimum": 0, "maximum": 36000 },
+    "__schema58": { "type": "string", "const": "heartRate" },
     "__schema59": { "type": "integer", "exclusiveMinimum": 0, "maximum": 300 },
-    "__schema60": {
+    "__schema60": { "type": "integer", "exclusiveMinimum": 0, "maximum": 300 },
+    "__schema61": {
       "oneOf": [
-        { "$ref": "#/$defs/__schema53" },
+        { "$ref": "#/$defs/__schema54" },
         {
           "type": "object",
           "properties": {
@@ -1134,7 +1186,7 @@
               "minItems": 1,
               "maxItems": 100,
               "type": "array",
-              "items": { "$ref": "#/$defs/__schema61" }
+              "items": { "$ref": "#/$defs/__schema62" }
             }
           },
           "required": ["type", "count", "steps"],
@@ -1142,9 +1194,9 @@
         }
       ]
     },
-    "__schema61": {
+    "__schema62": {
       "oneOf": [
-        { "$ref": "#/$defs/__schema53" },
+        { "$ref": "#/$defs/__schema54" },
         {
           "type": "object",
           "properties": {
@@ -1154,7 +1206,7 @@
               "minItems": 1,
               "maxItems": 100,
               "type": "array",
-              "items": { "$ref": "#/$defs/__schema53" }
+              "items": { "$ref": "#/$defs/__schema54" }
             }
           },
           "required": ["type", "count", "steps"],

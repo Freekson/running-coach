@@ -23,6 +23,11 @@ import {
 } from './content'
 import { appendApprovedRevision } from './snapshots'
 import {
+  assertGoalFeasible,
+  assertFeasibleProgression,
+  feasibilityGoalFromRecord,
+} from '@/server/goals/feasibility'
+import {
   planTransaction,
   requireDraft,
   requireDraftVersion,
@@ -53,6 +58,12 @@ async function prepareApproval(
   const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
   if (!goal) throw new OwnedResourceNotFoundError()
   const constraints = constraintsFromDraft(draft)
+  const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+    constraints,
+    timezone: constraints.timezone,
+    draftId: draft.id,
+    goalId: goal.id,
+  })
   const content = planContentSchema.parse(draft.content)
   validatePlanContent(content, constraints, goal.targetDate?.toISOString().slice(0, 10) ?? null)
   const plan = draft.planId ? await requirePlan(tx, owner, draft.planId) : null
@@ -84,6 +95,7 @@ async function prepareApproval(
   if (newIds.length && (await tx.plannedWorkout.count({ where: { id: { in: newIds } } })))
     throw new OwnedResourceNotFoundError()
   const workouts = mergePlanWorkouts(previous, content, constraints, locks, new Date())
+  assertFeasibleProgression(feasibility, workouts)
   const goalSnapshot = goalInputSchema.parse({
     name: goal.name,
     type: goal.type,
@@ -105,6 +117,13 @@ export async function saveGeneratedPlan(owner: OwnerContext, command: unknown, i
   return planTransaction(async (tx) => {
     const draft = await requireDraft(tx, owner, parsed.draftId)
     requireDraftVersion(draft, parsed.expectedVersion)
+    const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
+    if (!goal) throw new OwnedResourceNotFoundError()
+    await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+      constraints: constraintsFromDraft(draft),
+      timezone: draft.timezone,
+      goalId: goal.id,
+    })
     return tx.planDraft.update({
       where: { id: draft.id },
       data: {
@@ -189,6 +208,13 @@ export async function createPlanRefreshDraft(owner: OwnerContext, input: unknown
     if (plan.currentRevisionId !== base.id) throw new PlanConflictError()
     const snapshot = z.object({ constraints: z.unknown() }).parse(base.snapshot)
     const constraints = planConstraintsSchema.parse(snapshot.constraints)
+    const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, plan.goalId) })
+    if (!goal) throw new OwnedResourceNotFoundError()
+    await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+      constraints,
+      timezone: constraints.timezone,
+      goalId: goal.id,
+    })
     return tx.planDraft.create({
       data: {
         userId,

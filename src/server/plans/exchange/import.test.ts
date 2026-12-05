@@ -1,6 +1,18 @@
 import { Prisma } from '@prisma/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
+vi.mock('@/server/goals/feasibility', async (original) => {
+  const actual = await original<typeof import('@/server/goals/feasibility')>()
+  const { unknownFeasibilityContext: context } = await import('@/lib/goal-feasibility.fixtures')
+  const { evaluateGoalFeasibility } = await import('@/lib/goal-feasibility')
+  return {
+    ...actual,
+    assertGoalFeasible: vi.fn<typeof actual.assertGoalFeasible>(async (_owner, goal) => ({
+      context,
+      assessment: evaluateGoalFeasibility(goal, context),
+    })),
+  }
+})
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
 const mocks = vi.hoisted(() => ({ client: vi.fn() }))
 vi.mock('@/server/db/client', () => ({ getPrismaClient: mocks.client }))

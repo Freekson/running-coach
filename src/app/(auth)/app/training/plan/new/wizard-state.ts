@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { planConstraintsSchema } from '@/lib/plan-constraints'
 import type { GoalRecord } from '@/lib/goals'
 import { EXCHANGE_LIMITS } from '@/schemas/plan-exchange.v1'
+import { runningBackgroundSchema } from '@/lib/goal-feasibility'
 import {
   exportFormStateSchema,
   normalizeExportFormState,
@@ -14,6 +15,7 @@ export const wizardStateSchema = z.object({
   setup: z
     .object({
       mode: z.enum(['initial', 'refresh']).optional(),
+      runningBackground: runningBackgroundSchema.optional(),
       goalName: z.string().max(160),
       goalDate: z.string().nullable(),
       draftId: z.uuid(),

@@ -11,9 +11,12 @@ import {
   saveGoalWithReceipt,
 } from '@/server/goals/goals'
 import type { GoalMutation } from '@/lib/goal-snapshot'
+import { GoalFeasibilityError } from '@/server/goals/feasibility'
+import type { RunningBackground, GoalFeasibility } from '@/lib/goal-feasibility'
 
 export type GoalActionResult<T> =
-  ({ success: true } & GoalMutation<T>) | { success: false; error: string }
+  | ({ success: true } & GoalMutation<T>)
+  | { success: false; error: string; feasibility?: GoalFeasibility }
 
 async function mutate<T>(
   operation: (owner: ReturnType<typeof getOwnerContext>) => Promise<GoalMutation<T>>,
@@ -24,6 +27,8 @@ async function mutate<T>(
     const result = await operation(getOwnerContext(user))
     return { success: true, ...result }
   } catch (error) {
+    if (error instanceof GoalFeasibilityError)
+      return { success: false, error: error.message, feasibility: error.assessment }
     if (error instanceof AccountUnavailableError)
       return { success: false, error: 'This account is unavailable.' }
     if (error instanceof z.ZodError)
@@ -36,8 +41,13 @@ async function mutate<T>(
   }
 }
 
-export async function saveGoalAction(input: unknown, id?: string, locale?: string) {
-  return mutate((owner) => saveGoalWithReceipt(owner, input, id, locale))
+export async function saveGoalAction(
+  input: unknown,
+  id?: string,
+  locale?: string,
+  background?: RunningBackground,
+) {
+  return mutate((owner) => saveGoalWithReceipt(owner, input, id, locale, background))
 }
 export async function archiveGoalAction(id: string, archived: boolean) {
   return mutate((owner) => archiveGoalWithReceipt(owner, id, archived))

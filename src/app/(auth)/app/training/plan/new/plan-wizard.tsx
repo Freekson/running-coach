@@ -11,6 +11,8 @@ import { SectionHeading } from '@/components/ui/SectionHeading'
 import { ArrowLeft, ArrowRight, Check, CircleCheck, Flag, Plus } from 'lucide-react'
 import { ConfirmDialog } from '@/components/ui/Dialog'
 import type { GoalRecord } from '@/lib/goals'
+import { evaluateGoalFeasibility, type FeasibilityContext } from '@/lib/goal-feasibility'
+import { GoalFeasibilityFeedback } from '../../../goals/goal-feasibility-feedback'
 import type { PlanImportResult } from '@/lib/plan-import'
 import type { ApprovedPlanChoice } from '@/lib/plan-refresh'
 import { resolveAthleteTimezone } from '@/lib/plan-constraints'
@@ -48,6 +50,7 @@ type ReviewedResponse = Pick<ImportCommand, 'goalId' | 'draftId' | 'requestId'> 
   generation: number
 }
 export type PlanWizardProps = {
+  feasibilityContext?: FeasibilityContext
   ownerId: string
   goals: GoalRecord[]
   refresh?: ApprovedPlanChoice
@@ -143,6 +146,7 @@ function Wizard({
   refresh,
   publication,
   initialState,
+  feasibilityContext,
 }: PlanWizardProps & { initialState: WizardState }) {
   const locale = useBrowserLocale()
   const notify = useToast()
@@ -177,6 +181,14 @@ function Wizard({
   }>()
   const heading = useRef<HTMLHeadingElement>(null)
   const goal = goals.find((g) => g.id === state.goalId)
+  const assessment =
+    goal && feasibilityContext
+      ? evaluateGoalFeasibility(goal, {
+          ...feasibilityContext,
+          background: state.exportState?.background.experience ?? feasibilityContext.background,
+          constraints: state.exportState?.constraints ?? state.setup?.constraints,
+        })
+      : undefined
   const goalDistance = goal?.distanceMeters
     ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(
         goal.distanceMeters / (state.setup?.measurementSystem === 'IMPERIAL' ? 1609.344 : 1000),
@@ -633,6 +645,15 @@ function Wizard({
       )}
       {creatingGoal && (
         <GoalForm
+          feasibilityContext={
+            feasibilityContext
+              ? {
+                  ...feasibilityContext,
+                  background:
+                    state.exportState?.background.experience ?? feasibilityContext.background,
+                }
+              : undefined
+          }
           onClose={() => setCreatingGoal(false)}
           onSave={async (fields) => {
             const created = await onCreateGoal(fields)
@@ -654,6 +675,7 @@ function Wizard({
             </Card>
           )}
           <PlanExportScreen
+            blocked={assessment?.status === 'blocked'}
             key={`${state.setup.draftId}:${state.setup.version}:${openCount}`}
             goalId={goal.id}
             goalName={goal.name}
@@ -671,6 +693,21 @@ function Wizard({
             onContinue={(setup) => setState((previous) => ({ ...previous, setup, step: 2 }))}
           />
         </div>
+      )}
+      {assessment && (
+        <>
+          <GoalFeasibilityFeedback assessment={assessment} />
+          {assessment.status === 'blocked' && (
+            <div className={styles.actions}>
+              <ButtonLink href={`/app/goals/${goal!.id}/edit`} variant="secondary">
+                Revise goal
+              </ButtonLink>
+              <Button onClick={() => setCreatingGoal(true)} variant="secondary">
+                Create a starter goal
+              </Button>
+            </div>
+          )}
+        </>
       )}
       {state.step === 2 && (
         <Card className={styles.stack}>
@@ -711,6 +748,11 @@ function Wizard({
       {validation && !validation.valid && (
         <Card className={styles.stack}>
           <h3>Response needs changes</h3>
+          {validation.errors.some((issue) => issue.code === 'goal_feasibility') && (
+            <ButtonLink href={`/app/goals/${state.goalId}/edit`} variant="secondary">
+              Revise goal
+            </ButtonLink>
+          )}
           {validation.errors.some((issue) => issue.code === 'goal_horizon_changed') && (
             <ButtonLink href="/app/training/plan/new" variant="secondary">
               Create a new plan for the updated goal
@@ -757,7 +799,9 @@ function Wizard({
             <p>
               {validation.errors.some((issue) => issue.code === 'goal_horizon_changed')
                 ? 'Create a new plan for the updated goal. Your current response and approved revisions remain preserved.'
-                : 'Return to step 1 and reopen the draft, then export a fresh request. Your current response and approved plans remain preserved.'}
+                : validation.errors.some((issue) => issue.code === 'goal_feasibility')
+                  ? 'Revise the target or choose a staged starter goal, then export a fresh request. Your approved history remains preserved.'
+                  : 'Return to step 1 and reopen the draft, then export a fresh request. Your current response and approved plans remain preserved.'}
             </p>
           )}
         </Card>
@@ -821,6 +865,7 @@ function Wizard({
                 loading={pending}
                 disabled={
                   !confirm ||
+                  assessment?.status === 'blocked' ||
                   !reviewMatches ||
                   validation.preview.response.mode !== (refresh ? 'refresh' : 'initial') ||
                   (refresh && !validation.preview.refresh) ||
@@ -863,7 +908,11 @@ function Wizard({
               type={state.step === 1 ? 'submit' : 'button'}
               form={state.step === 1 ? 'wizard-training-setup' : undefined}
               loading={state.step === 1 ? pending : operationPending}
-              disabled={pending || (state.step === 2 && (!artifact || !state.text.trim()))}
+              disabled={
+                pending ||
+                assessment?.status === 'blocked' ||
+                (state.step === 2 && (!artifact || !state.text.trim()))
+              }
               onClick={state.step === 2 ? () => void inspect() : undefined}
             >
               Continue

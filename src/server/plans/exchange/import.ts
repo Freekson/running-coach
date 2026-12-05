@@ -1,4 +1,5 @@
 import 'server-only'
+import { skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -125,12 +126,17 @@ export async function previewPlanImport(
       const now = new Date()
       const today = healthLocalDay(now.toISOString(), request.timezone)
       if (request.allowedDetailWindow.startDate <= today) throw new PlanConflictError()
-      const rows = base
+      const savedRows = base
         ? await tx.planRevisionWorkout.findMany({
             where: ownedWhere(owner, { revisionId: base.id, planId: base.planId }),
             include: { workout: true },
           })
         : []
+      const skipped = base ? new Set(skippedWorkoutIds(base.snapshot)) : new Set<string>()
+      const rows = savedRows.map((row) => ({
+        ...row,
+        ...(skipped.has(row.workoutId) ? { skipped: true } : {}),
+      }))
       const prior = new Map(rows.map((w) => [w.workoutId, w]))
       // Completion affects retained sessions as well as explicit operations.
       // Reject stale evidence before building workload warnings or accepting

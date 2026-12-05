@@ -2,10 +2,11 @@ import { CalendarDays, Layers, TriangleAlert } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import { SectionHeading } from '@/components/ui/SectionHeading'
-import { addHealthDays } from '@/lib/health-history'
+import { calendarToday } from '@/lib/training-calendar'
+import { ReadOnlyTrainingCalendar } from '@/components/training/TrainingCalendar/read-only-calendar'
+import { WorkoutSteps } from '@/components/training/TrainingCalendar/workout-steps'
 import type { PlanImportResult, RefreshDiff } from '@/lib/plan-import'
-import { formatDuration, formatEstimate } from '@/lib/workout-estimate'
-import type { WorkoutNode } from '@/schemas/workout-definition.v1'
+import { formatDuration } from '@/lib/workout-estimate'
 import styles from './plan-wizard.module.scss'
 
 type Preview = Extract<PlanImportResult, { valid: true }>['preview']
@@ -36,13 +37,6 @@ export function PlanReview({
     response.mode === 'initial'
       ? response.workouts
       : preview.refresh!.schedule.filter((w) => !w.cancelled)
-  const dates: string[] = []
-  for (
-    let date = response.detailWindow.startDate;
-    date <= response.detailWindow.endDate && dates.length < 28;
-    date = addHealthDays(date, 1)
-  )
-    dates.push(date)
   return (
     <>
       <Card className={styles.stack}>
@@ -79,44 +73,16 @@ export function PlanReview({
       <Card className={styles.stack}>
         <SectionHeading icon={CalendarDays} title="Detailed training calendar" />
         <p>
-          {response.detailWindow.startDate} – {response.detailWindow.endDate} · Local dates in{' '}
-          {timezone}. Blank days below are proposed rest days. Estimates include unknown portions
-          where the workout leaves time or distance open.
+          {response.detailWindow.startDate} – {response.detailWindow.endDate}. Days marked as rest
+          are inside the proposed window. Totals are shown only when all steps can be estimated.
         </p>
-        <div className={styles.calendar}>
-          {dates.map((date) => {
-            const workouts = schedule.filter((workout) => workout.scheduledDate === date)
-            return (
-              <section key={date} className={styles.day}>
-                <h3>
-                  <time dateTime={date}>{date}</time>
-                </h3>
-                {!workouts.length && <p>Rest day</p>}
-                {workouts.map((workout) => {
-                  const estimate = preview.sessions.find(
-                    (session) => session.workoutId === workout.workoutId,
-                  )?.estimate
-                  return (
-                    <article key={workout.workoutId}>
-                      <h4>{workout.definition.name}</h4>
-                      {'timezone' in workout && typeof workout.timezone === 'string' && (
-                        <p>{workout.timezone}</p>
-                      )}
-                      <Badge>{workout.definition.sport.toLowerCase()}</Badge>
-                      {estimate && (
-                        <p>
-                          {formatEstimate(estimate.durationSeconds, 'time')} ·{' '}
-                          {formatEstimate(estimate.distanceMeters, 'distance')}
-                        </p>
-                      )}
-                      <WorkoutSteps nodes={workout.definition.steps} />
-                    </article>
-                  )
-                })}
-              </section>
-            )
-          })}
-        </div>
+        <ReadOnlyTrainingCalendar
+          workouts={schedule}
+          detailWindow={response.detailWindow}
+          timezone={timezone}
+          today={calendarToday(timezone)}
+          proposed
+        />
         <div className={styles.tableWrap}>
           <table>
             <caption>Proposed weekly load · {preview.methodVersion}</caption>
@@ -136,12 +102,14 @@ export function PlanReview({
                   </th>
                   <td>{week.sessions}</td>
                   <td>
-                    {formatDuration(week.durationSeconds)}
-                    {week.durationIncomplete ? ' + unknown' : ''}
+                    {week.durationIncomplete
+                      ? 'See sessions'
+                      : formatDuration(week.durationSeconds)}
                   </td>
                   <td>
-                    {(week.distanceMeters / 1000).toFixed(1)} km
-                    {week.distanceIncomplete ? ' + unknown' : ''}
+                    {week.distanceIncomplete
+                      ? 'See sessions'
+                      : `${(week.distanceMeters / 1000).toFixed(1)} km`}
                   </td>
                 </tr>
               ))}
@@ -173,8 +141,8 @@ export function PlanReview({
             <Badge tone="warning">Review required · {warning.confidence} confidence</Badge>
             <p>{warning.message}</p>
             <p>
-              Proposed: {warning.evidence.proposed ?? 'Unknown'} · Observed:{' '}
-              {warning.evidence.observed ?? 'Unknown'} {warning.evidence.unit ?? ''}
+              Proposed: {warning.evidence.proposed ?? 'Not provided'} · Observed:{' '}
+              {warning.evidence.observed ?? 'No recorded value'} {warning.evidence.unit ?? ''}
               {warning.evidence.window
                 ? ` · ${warning.evidence.window.startDate} – ${warning.evidence.window.endDate}`
                 : ''}
@@ -213,7 +181,7 @@ export function RefreshChanges({ changes }: { changes: RefreshDiff[] }) {
               <h3>Before</h3>
               <p>
                 {change.before.definition.name} · {change.before.scheduledDate} ·{' '}
-                {change.before.timezone} · {change.before.cancelled ? 'Canceled' : 'Scheduled'}
+                {change.before.cancelled ? 'Canceled' : 'Scheduled'}
               </p>
               <Badge>{change.before.definition.sport.toLowerCase()}</Badge>
               <WorkoutSteps nodes={change.before.definition.steps} />
@@ -223,7 +191,7 @@ export function RefreshChanges({ changes }: { changes: RefreshDiff[] }) {
             <h3>After</h3>
             <p>
               {change.after.definition.name} · {change.after.scheduledDate} ·{' '}
-              {change.after.timezone} · {change.after.cancelled ? 'Canceled' : 'Scheduled'}
+              {change.after.cancelled ? 'Canceled' : 'Scheduled'}
             </p>
             <Badge>{change.after.definition.sport.toLowerCase()}</Badge>
             <WorkoutSteps nodes={change.after.definition.steps} />
@@ -231,37 +199,5 @@ export function RefreshChanges({ changes }: { changes: RefreshDiff[] }) {
         </details>
       ))}
     </>
-  )
-}
-
-export function WorkoutSteps({ nodes }: { nodes: WorkoutNode[] }) {
-  return (
-    <ol>
-      {nodes.map((node, index) => (
-        <li key={index}>
-          {node.type === 'repeat' ? (
-            <>
-              <strong>Repeat {node.count} times</strong>
-              <WorkoutSteps nodes={node.steps} />
-            </>
-          ) : (
-            <>
-              {node.name && `${node.name}: `}
-              {node.termination.type === 'time'
-                ? formatDuration(node.termination.durationSeconds)
-                : node.termination.type === 'distance'
-                  ? `${node.termination.distanceMeters} m`
-                  : 'Until lap press'}
-              {' · '}
-              {node.target.type === 'free'
-                ? 'Free effort'
-                : node.target.type === 'heartRate'
-                  ? `${node.target.minBpm}–${node.target.maxBpm} bpm`
-                  : `${formatDuration(node.target.minSecondsPerKm)}–${formatDuration(node.target.maxSecondsPerKm)} /km`}
-            </>
-          )}
-        </li>
-      ))}
-    </ol>
   )
 }

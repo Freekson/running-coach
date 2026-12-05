@@ -58,6 +58,9 @@ function chooseDate(id: string, date: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // Keep the dated fixtures inside the chart window regardless of the run date.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 10, 7, 12))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('crypto', { randomUUID: vi.fn(() => requestId) })
   host = document.createElement('div')
@@ -79,6 +82,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 

@@ -17,6 +17,7 @@ export type StoredCommitment = Pick<
   PlanRevisionWorkout,
   'workoutId' | 'scheduledDate' | 'timezone' | 'definition' | 'cancelled'
 > & {
+  skipped?: boolean
   workout: WorkoutCompletion & Pick<PlannedWorkout, 'lockedAt'>
 }
 

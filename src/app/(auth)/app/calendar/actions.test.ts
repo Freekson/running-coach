@@ -2,7 +2,12 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 vi.mock('server-only', () => ({}))
-const { currentUser, move } = vi.hoisted(() => ({ currentUser: vi.fn(), move: vi.fn() }))
+const { currentUser, move, skip } = vi.hoisted(() => ({
+  currentUser: vi.fn(),
+  move: vi.fn(),
+  skip: vi.fn(),
+}))
+vi.mock('@/server/plans/calendar-skip', () => ({ skipCalendarWorkout: skip }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: currentUser,
   isVerifiedCurrentUser: () => true,
@@ -12,7 +17,7 @@ vi.mock('@/server/plans/calendar', () => ({
   rescheduleCalendarWorkout: move,
   CalendarEditError: class extends Error {},
 }))
-import { rescheduleWorkoutAction } from './actions'
+import { rescheduleWorkoutAction, skipWorkoutAction } from './actions'
 import { CalendarEditError } from '@/server/plans/calendar'
 import { PlanConflictError } from '@/server/plans/transaction'
 import { OwnedResourceNotFoundError } from '@/server/authorization/ownership'
@@ -21,6 +26,29 @@ beforeEach(() => {
   vi.clearAllMocks()
   currentUser.mockResolvedValue({ id: 'owner', role: 'USER' })
   move.mockResolvedValue('revision')
+  skip.mockResolvedValue({ revisionId: 'revision', providerCancellationRequired: false })
+})
+it('authenticates skip actions and scopes ADMIN to their own workouts', async () => {
+  const input = { workoutId: 'selected' }
+  currentUser.mockResolvedValue(null)
+  expect(await skipWorkoutAction(input)).toMatchObject({ success: false, code: 'unauthorized' })
+  expect(skip).not.toHaveBeenCalled()
+  currentUser.mockResolvedValue({ id: 'different-admin', role: 'ADMIN' })
+  expect(await skipWorkoutAction(input)).toMatchObject({
+    success: true,
+    providerCancellationRequired: false,
+  })
+  expect(skip).toHaveBeenCalledWith({ userId: 'different-admin' }, input)
+})
+it.each([
+  [new PlanConflictError(), 'conflict'],
+  [new OwnedResourceNotFoundError(), 'missing'],
+  [new CalendarEditError('Locked workout'), 'locked'],
+  [new Error('private skip SQL'), 'unavailable'],
+])('returns safe skip errors for %s', async (error, code) => {
+  skip.mockRejectedValue(error)
+  expect(await skipWorkoutAction({})).toMatchObject({ success: false, code })
+  expect(JSON.stringify(await skipWorkoutAction({}))).not.toContain('private skip SQL')
 })
 it('rejects unauthenticated actions before reading or writing private data', async () => {
   currentUser.mockResolvedValue(null)

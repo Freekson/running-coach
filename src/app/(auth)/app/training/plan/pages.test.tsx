@@ -33,6 +33,7 @@ vi.mock('@/server/goals/goals', () => ({ listGoals: mocks.goals }))
 vi.mock('@/server/athlete/profile', () => ({ getMeasurementSystem: mocks.measurement }))
 import RefreshPage from './refresh/page'
 import HistoryPage from './[id]/page'
+import HistoryLoading from './[id]/loading'
 import { PlanWizardRoute } from './new/plan-wizard-route'
 import { refreshChoice, refreshPreview } from './refresh/plan-refresh.fixtures'
 import { wizardGoal } from './new/plan-wizard.fixtures'
@@ -64,7 +65,26 @@ beforeEach(() => {
         timezone: 'Asia/Tokyo',
       },
     },
-    workouts: [],
+    workouts: [
+      {
+        workoutId: 'historical-session',
+        scheduledDate: new Date('2026-11-16T00:00:00Z'),
+        timezone: 'Pacific/Honolulu',
+        cancelled: false,
+        definition: {
+          schemaVersion: 1,
+          name: 'Historical easy run',
+          sport: 'RUNNING',
+          steps: [
+            {
+              type: 'step',
+              termination: { type: 'time', durationSeconds: 1800 },
+              target: { type: 'free' },
+            },
+          ],
+        },
+      },
+    ],
   }
   mocks.revisions.mockResolvedValue([revision])
   mocks.revision.mockResolvedValue(revision)
@@ -74,6 +94,14 @@ const history = () =>
     params: Promise.resolve({ id: refreshChoice.id }),
     searchParams: Promise.resolve({ revisionId: refreshChoice.revisionId }),
   })
+it('uses a protected calendar skeleton for revision history without reading a revision', async () => {
+  const page = await HistoryLoading()
+  const html = renderToStaticMarkup(page.props.children)
+  expect(html).toContain('data-calendar-skeleton="week"')
+  expect(html).toContain('Saved schedule')
+  expect(mocks.revision).not.toHaveBeenCalled()
+  expect(mocks.plan).not.toHaveBeenCalled()
+})
 it('requires authentication for both refresh selection and revision recovery', async () => {
   mocks.user.mockResolvedValue(null)
   await expect(RefreshPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
@@ -117,6 +145,10 @@ it('reads the exact owned historical revision and offers a recoverable snapshot'
   const html = renderToStaticMarkup(page.props.children)
   expect(html).toContain('Download revision snapshot')
   expect(html).toContain('Original approved snapshot JSON')
+  expect(html).toContain('role="radiogroup"')
+  expect(html).toContain('View Historical easy run details')
+  expect(html).not.toContain('Move session')
+  expect(html).not.toContain('Workout steps')
   mocks.user.mockResolvedValue({ id: 'different-admin', role: 'ADMIN', email: null })
   await history()
   expect(mocks.revision).toHaveBeenLastCalledWith(

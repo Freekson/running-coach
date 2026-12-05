@@ -4,7 +4,7 @@ import type { ExchangeResponse } from '@/schemas/plan-exchange.v1'
 import type { WorkoutEstimate } from './workout-estimate'
 import type { PlanContent, ScheduledPlanWorkout } from '@/schemas/plan-content.v1'
 
-export type RefreshWorkout = ScheduledPlanWorkout & { timezone: string }
+export type RefreshWorkout = ScheduledPlanWorkout & { timezone: string; skipped?: boolean }
 export type RefreshDiff = {
   workoutId: string
   kind: 'created' | 'changed' | 'canceled' | 'unchanged'

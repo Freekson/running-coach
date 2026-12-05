@@ -57,11 +57,6 @@
     font-weight: var(--type-weight-semibold);
   }
 }
-.calendar {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-  gap: 1rem;
-}
 .day {
   border: 1px solid var(--color-border);
   border-radius: 0.75rem;

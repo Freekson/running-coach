@@ -3,10 +3,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarDays, ChevronDown } from 'lucide-react'
 import styles from './DateField.module.scss'
+import { formatLocalDate } from '@/lib/local-date-format'
 
 export type DateFieldProps = {
   id: string
   label: string
+  locale?: string
   value: string
   onChange: (value: string) => void
   max?: string
@@ -46,6 +48,7 @@ function isoDate(year: number, month: number, day: number) {
 export function DateField({
   id,
   label,
+  locale,
   value,
   onChange,
   max,
@@ -64,6 +67,14 @@ export function DateField({
   const [year, setYear] = useState(initial.year)
   const [month, setMonth] = useState(initial.month)
   const selected = dateParts(value)
+  const displayedMonths = locale
+    ? months.map((_, index) => formatLocalDate(isoDate(2000, index, 1), locale, { month: 'long' }))
+    : months
+  const displayedWeekdays = locale
+    ? weekdays.map((_, index) =>
+        formatLocalDate(isoDate(2024, 0, 7 + index), locale, { weekday: 'short' }),
+      )
+    : weekdays
   const maxYear = dateParts(max ?? '')?.year ?? new Date().getFullYear() + 10
   const minYear = dateParts(min ?? '')?.year ?? 1900
   const years = Array.from(
@@ -180,7 +191,9 @@ export function DateField({
       >
         <span className={value ? undefined : styles.placeholder}>
           {selected
-            ? `${months[selected.month].slice(0, 3)} ${selected.day}, ${selected.year}`
+            ? locale
+              ? formatLocalDate(value, locale)
+              : `${months[selected.month].slice(0, 3)} ${selected.day}, ${selected.year}`
             : placeholder}
         </span>
         <CalendarDays size={20} strokeWidth={2} aria-hidden="true" />
@@ -201,7 +214,7 @@ export function DateField({
                 value={month}
                 onChange={(event) => setMonth(Number(event.target.value))}
               >
-                {months.map((name, index) => (
+                {displayedMonths.map((name, index) => (
                   <option key={name} value={index}>
                     {name}
                   </option>
@@ -225,7 +238,7 @@ export function DateField({
             </div>
           </div>
           <div className={styles.calendarGrid}>
-            {weekdays.map((day) => (
+            {displayedWeekdays.map((day) => (
               <span key={day} className={styles.weekday}>
                 {day}
               </span>
@@ -241,7 +254,15 @@ export function DateField({
                   key={day}
                   type="button"
                   className={styles.day}
-                  aria-label={`${months[month]} ${day}, ${year}`}
+                  aria-label={
+                    locale
+                      ? formatLocalDate(date, locale, {
+                          month: 'long',
+                          day: 'numeric',
+                          year: 'numeric',
+                        })
+                      : `${months[month]} ${day}, ${year}`
+                  }
                   aria-pressed={value === date}
                   disabled={(min !== undefined && date < min) || (max !== undefined && date > max)}
                   onClick={() => choose(day)}

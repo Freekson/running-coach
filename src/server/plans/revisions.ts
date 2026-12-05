@@ -1,4 +1,5 @@
 import 'server-only'
+import { skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -72,6 +73,7 @@ async function prepareApproval(
       cancelled: w.cancelled,
     }),
     timezone: w.timezone,
+    ...(base && skippedWorkoutIds(base.snapshot).includes(w.workoutId) ? { skipped: true } : {}),
   }))
   const locks = plan
     ? await tx.plannedWorkout.findMany({ where: ownedWhere(owner, { planId: plan.id }) })
@@ -162,6 +164,9 @@ export async function approvePlanDraft(
         constraints: p.constraints,
         macroPlan: p.content.macroPlan,
         detailWindow: p.content.detailWindow,
+        ...(p.base && skippedWorkoutIds(p.base.snapshot).length
+          ? { skippedWorkoutIds: skippedWorkoutIds(p.base.snapshot) }
+          : {}),
       },
       workouts: p.workouts,
       knownIds: p.knownIds,

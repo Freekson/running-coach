@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { localDateSchema } from './goals'
 import { timezoneSchema } from './plan-constraints'
+import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 
 // Leave room for padded weeks and timestamp-query margins at both ends.
 export const calendarMinDate = '1900-01-01'
@@ -70,15 +71,24 @@ export const rescheduleWorkoutSchema = z.strictObject({
   browserTimezone: timezoneSchema.optional(),
 })
 
+export const skipWorkoutSchema = rescheduleWorkoutSchema.pick({
+  planId: true,
+  expectedRevisionId: true,
+  workoutId: true,
+})
+
 export type CalendarWorkout = {
   id: string
   planId: string
   revisionId: string
   name: string
   sport: string
+  definition: WorkoutDefinition
   date: string
   timezone: string
-  status: 'planned' | 'completed' | 'missed' | 'cancelled'
+  status: 'planned' | 'completed' | 'missed' | 'cancelled' | 'skipped'
+  providerCancellationRequired?: boolean
+  providerRecoveryRequired?: boolean
   locked: boolean
   editable: boolean
   movedFrom: string | null
@@ -117,4 +127,11 @@ export type RescheduleResult =
       success: false
       code: 'unauthorized' | 'invalid' | 'missing' | 'conflict' | 'locked' | 'unavailable'
       error: string
+    }
+
+export type SkipWorkoutResult =
+  | Exclude<RescheduleResult, { success: true }>
+  | {
+      success: true
+      providerCancellationRequired: boolean
     }

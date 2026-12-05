@@ -242,3 +242,14 @@ describe('plan persistence content', () => {
     ).toThrow(PlanValidationError)
   })
 })
+
+it('preserves a manually skipped workout and rejects AI reactivation', () => {
+  const content = contentFixture()
+  const old = { ...content.workouts[0], timezone: 'UTC', cancelled: true, skipped: true }
+  const omitted = { ...content, workouts: [] }
+  const now = new Date('2089-12-31T12:00:00Z')
+  expect(mergePlanWorkouts([old], omitted, constraintsFixture, [], now)).toEqual([old])
+  expect(() => mergePlanWorkouts([old], content, constraintsFixture, [], now)).toThrow(
+    PlanValidationError,
+  )
+})

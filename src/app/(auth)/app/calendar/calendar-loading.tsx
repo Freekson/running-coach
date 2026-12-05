@@ -1,11 +1,21 @@
-import { LoadingState } from '@/components/ui/States'
+import { CalendarSkeleton } from '@/components/training/TrainingCalendar/calendar-skeleton'
+import type { CalendarQuery } from '@/lib/training-calendar'
 import styles from './calendar.module.scss'
 
-export function CalendarLoading() {
+export function CalendarLoading({
+  view = 'week',
+  dayCount,
+}: {
+  view?: CalendarQuery['view']
+  dayCount?: number
+}) {
   return (
-    <main>
-      <h1 className={styles.title}>Training calendar</h1>
-      <LoadingState label="Loading your training calendar…" />
-    </main>
+    <div className={styles.calendar}>
+      <header className={styles.header}>
+        <h1>Training calendar</h1>
+        <p>Plan your training, one local day at a time.</p>
+      </header>
+      <CalendarSkeleton view={view} dayCount={dayCount} />
+    </div>
   )
 }

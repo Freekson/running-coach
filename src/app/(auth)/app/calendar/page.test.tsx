@@ -71,5 +71,6 @@ it('keeps authenticated shell and labels loading without reading the calendar', 
   const page = await Loading()
   expect(page.type).toBe(AppShell)
   expect(renderToStaticMarkup(page.props.children)).toContain('Loading your training calendar')
+  expect(renderToStaticMarkup(page.props.children)).toContain('data-calendar-skeleton="week"')
   expect(read).not.toHaveBeenCalled()
 })

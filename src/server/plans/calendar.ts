@@ -1,6 +1,8 @@
 import 'server-only'
 
 import { z } from 'zod'
+import type { Prisma } from '@prisma/client'
+import { planSnapshotSchema as scheduleSnapshotSchema } from '@/lib/plan-snapshot'
 import {
   addCalendarDays,
   calendarQuerySchema,
@@ -10,11 +12,7 @@ import {
   type CalendarWorkout,
   type TrainingCalendarData,
 } from '@/lib/training-calendar'
-import {
-  planConstraintsSchema,
-  resolveAthleteTimezone,
-  timezoneSchema,
-} from '@/lib/plan-constraints'
+import { resolveAthleteTimezone, timezoneSchema } from '@/lib/plan-constraints'
 import {
   ownerId,
   ownedIdWhere,
@@ -23,15 +21,11 @@ import {
   type OwnerContext,
 } from '@/server/authorization/ownership'
 import { activityReadScope } from '@/server/activity/visibility'
-import { planContentSchema, scheduledPlanWorkoutSchema } from './content'
+import { planContentSchema, scheduledPlanWorkoutSchema, type HistoricalWorkout } from './content'
 import { appendApprovedRevision } from './snapshots'
 import { planTransaction, PlanConflictError } from './transaction'
 import { workoutCompletionAt } from './completion'
-
-const scheduleSnapshotSchema = planContentSchema.omit({ workouts: true }).extend({
-  constraints: planConstraintsSchema,
-  goal: z.json(),
-})
+import { calendarPublicationState } from './calendar-publication'
 
 export class CalendarEditError extends Error {}
 
@@ -119,6 +113,17 @@ export async function getTrainingCalendar(
       orderBy: { revision: { revisionNumber: 'desc' } },
     })
     const workouts: CalendarWorkout[] = []
+    const publications = await tx.workoutPublication.findMany({
+      where: ownedWhere(owner, {
+        provider: 'INTERVALS' as const,
+        localWorkoutId: {
+          in: plans.flatMap(
+            (plan) => plan.currentRevision?.workouts.map((row) => row.workoutId) ?? [],
+          ),
+        },
+      }),
+    })
+    const publicationByWorkout = new Map(publications.map((row) => [row.localWorkoutId, row]))
     const windows: { startDate: string; endDate: string }[] = []
     for (const plan of plans) {
       const revision = plan.currentRevision
@@ -136,6 +141,7 @@ export async function getTrainingCalendar(
         })
         const localToday = calendarToday(member.timezone, now)
         const completed = !!workoutCompletionAt(member.workout)
+        const provider = calendarPublicationState(publicationByWorkout.get(member.workoutId))
         const previous = history.find(
           (w) =>
             w.workoutId === member.workoutId &&
@@ -152,16 +158,21 @@ export async function getTrainingCalendar(
           revisionId: revision.id,
           name: canonical.definition.name,
           sport: canonical.definition.sport,
+          definition: canonical.definition,
           date,
           timezone: member.timezone,
           status: completed
             ? 'completed'
-            : member.cancelled
-              ? 'cancelled'
-              : date < localToday
-                ? 'missed'
-                : 'planned',
+            : member.cancelled && snapshot.skippedWorkoutIds?.includes(member.workoutId)
+              ? 'skipped'
+              : member.cancelled
+                ? 'cancelled'
+                : date < localToday
+                  ? 'missed'
+                  : 'planned',
           locked: !!member.workout.lockedAt,
+          providerCancellationRequired: provider.cancellationRequired,
+          providerRecoveryRequired: provider.recoveryRequired,
           editable:
             !completed &&
             !member.workout.lockedAt &&
@@ -291,46 +302,62 @@ export async function rescheduleCalendarWorkout(
       }),
       timezone: w.workoutId === command.workoutId ? timezone : w.timezone,
     }))
-    // A calendar move is explicit human approval of one date/zone change. It
-    // preserves the approved strategy and every other membership row exactly.
-    // The source draft records only this edit; retained history belongs in the
-    // full revision membership below, outside the bounded proposal payload.
-    const content = planContentSchema.parse({
-      schemaVersion: 1,
-      macroPlan: snapshot.macroPlan,
-      detailWindow: snapshot.detailWindow,
-      workouts: workouts
-        .filter((w) => w.workoutId === command.workoutId)
-        .map((w) => ({
-          workoutId: w.workoutId,
-          scheduledDate: w.scheduledDate,
-          definition: w.definition,
-          cancelled: w.cancelled,
-        })),
-    })
-    const constraints = snapshot.constraints
-    const draft = await tx.planDraft.create({
-      data: {
-        userId,
-        goalId: plan.goalId,
-        planId: plan.id,
-        baseRevisionId: base.id,
-        ...constraints,
-        startDate: constraints.startDate ? new Date(`${constraints.startDate}T00:00:00Z`) : null,
-        content,
-        state: 'VALIDATED',
-        validatedGoalUpdatedAt: base.sourceDraft.validatedGoalUpdatedAt,
-      },
-    })
-    const next = await appendApprovedRevision(tx, owner, {
-      planId: plan.id,
-      goalId: plan.goalId,
-      draftId: draft.id,
-      parent: base,
-      snapshot,
-      workouts,
-      knownIds: new Set(base.workouts.map((w) => w.workoutId)),
-    })
-    return next.id
+    return appendCalendarEdit(tx, owner, plan, base, workouts, snapshot, command.workoutId)
   })
+}
+
+type CalendarRevision = Prisma.PlanRevisionGetPayload<{
+  include: {
+    sourceDraft: { select: { validatedGoalUpdatedAt: true } }
+    workouts: { include: { workout: true } }
+  }
+}>
+
+/** Persist a human-approved calendar edit without rewriting any prior revision. */
+export async function appendCalendarEdit(
+  tx: Prisma.TransactionClient,
+  owner: OwnerContext,
+  plan: { id: string; goalId: string },
+  base: CalendarRevision,
+  workouts: HistoricalWorkout[],
+  snapshot: z.infer<typeof scheduleSnapshotSchema>,
+  workoutId: string,
+) {
+  const content = planContentSchema.parse({
+    schemaVersion: 1,
+    macroPlan: snapshot.macroPlan,
+    detailWindow: snapshot.detailWindow,
+    workouts: workouts
+      .filter((w) => w.workoutId === workoutId)
+      .map((w) => ({
+        workoutId: w.workoutId,
+        scheduledDate: w.scheduledDate,
+        definition: w.definition,
+        cancelled: w.cancelled,
+      })),
+  })
+  const constraints = snapshot.constraints
+  const draft = await tx.planDraft.create({
+    data: {
+      userId: ownerId(owner),
+      goalId: plan.goalId,
+      planId: plan.id,
+      baseRevisionId: base.id,
+      ...constraints,
+      startDate: constraints.startDate ? new Date(`${constraints.startDate}T00:00:00Z`) : null,
+      content,
+      state: 'VALIDATED',
+      validatedGoalUpdatedAt: base.sourceDraft.validatedGoalUpdatedAt,
+    },
+  })
+  const next = await appendApprovedRevision(tx, owner, {
+    planId: plan.id,
+    goalId: plan.goalId,
+    draftId: draft.id,
+    parent: base,
+    snapshot,
+    workouts,
+    knownIds: new Set(base.workouts.map((w) => w.workoutId)),
+  })
+  return next.id
 }

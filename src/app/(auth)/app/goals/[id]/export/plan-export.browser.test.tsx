@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { ExportSetup } from '@/lib/plan-export'
+import { defaultExportConsent, type ExportSetup } from '@/lib/plan-export'
 import { PlanExportScreen } from './plan-export'
 import requestFixture from '@/../docs/fixtures/plan-exchange-v1/no-garmin-account.request.json'
 
@@ -78,12 +78,17 @@ async function preview() {
   )
 }
 
-it('defaults to novice without inferring first-ever status or opting in to export', async () => {
+it('selects useful running data by default but exports only after explicit preparation', async () => {
   expect(
     [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].filter(
       (el) => el.checked,
     ),
-  ).toHaveLength(0)
+  ).toHaveLength(4)
+  expect(checkbox('pain, fatigue').checked).toBe(false)
+  expect(checkbox('stored sleep').checked).toBe(false)
+  expect(container.textContent).toContain('Uncheck any category below to exclude it')
+  expect(container.textContent).toContain('Nothing is sent to ChatGPT')
+  expect(onPreview).not.toHaveBeenCalled()
   expect(container.querySelector('#experience')?.textContent).toContain('New to running')
   await click(container.querySelector('#experience')!)
   expect(
@@ -98,17 +103,10 @@ it('defaults to novice without inferring first-ever status or opting in to expor
   await preview()
   expect(onPreview).toHaveBeenCalledWith(
     expect.objectContaining({
-      consent: {
-        recordedActivityMetrics: false,
-        activityHeartRate: false,
-        recordedLaps: false,
-        athleteReport: false,
-        limitationsOrFatigue: false,
-        recovery: false,
-      },
+      consent: defaultExportConsent,
+      background: { experience: 'new_runner', firstWorkoutEver: null },
     }),
   )
-  expect(onPreview.mock.calls[0][0].background).toBeUndefined()
   expect(container.textContent).toContain('Missing Garmin records do not prove inactivity')
 })
 
@@ -188,15 +186,17 @@ it('retains an existing strategy start without exposing an Advanced settings sec
 it('invalidates the previous export immediately when consent changes', async () => {
   await preview()
   expect(button('Copy Prompt')).toBeDefined()
-  await click(checkbox('Include my optional training background'))
+  await click(checkbox('Include my saved running background'))
   expect(button('Copy Prompt')).toBeUndefined()
   expect(container.querySelector('#experience')).not.toBeNull()
   await preview()
-  expect(onPreview.mock.calls.at(-1)![0].background.experience).toBe('new_runner')
-  expect(onPreview.mock.calls.at(-1)![0].background.firstWorkoutEver).toBeNull()
-  await click(checkbox('Include my optional training background'))
-  await preview()
   expect(onPreview.mock.calls.at(-1)![0].background).toBeUndefined()
+  await click(checkbox('Include my saved running background'))
+  await preview()
+  expect(onPreview.mock.calls.at(-1)![0].background).toEqual({
+    experience: 'new_runner',
+    firstWorkoutEver: null,
+  })
 })
 
 it('selects independent weekdays, reports the count and blocks an impossible schedule', async () => {
@@ -265,7 +265,6 @@ it('offers schedule recovery only after a server failure and retains running bac
   await click(button('Reload saved schedule'))
   expect(button('Reload saved schedule')).toBeUndefined()
   expect(container.querySelector('#experience')?.textContent).toContain('Returning after a break')
-  await click(checkbox('Include my optional training background'))
   await preview()
   expect(onPreview).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -273,6 +272,65 @@ it('offers schedule recovery only after a server failure and retains running bac
       background: { experience: 'returning_runner', firstWorkoutEver: null },
     }),
   )
+})
+
+it('preserves saved opt-outs instead of reapplying new defaults on restore', async () => {
+  const consent = {
+    recordedActivityMetrics: false,
+    activityHeartRate: false,
+    recordedLaps: false,
+    athleteReport: false,
+    limitationsOrFatigue: false,
+    recovery: false,
+  }
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="saved-opt-outs"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={setup}
+        initialState={{
+          consent,
+          background: { experience: 'returning_runner', firstWorkoutEver: null },
+          start: '2026-11-17',
+          length: '28',
+          race: { date: '', distance: '', seconds: '', kind: 'race' },
+        }}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  expect(
+    [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].some(
+      (input) => input.checked,
+    ),
+  ).toBe(false)
+  expect(onPreview).not.toHaveBeenCalled()
+  await preview()
+  expect(onPreview).toHaveBeenCalledWith(expect.objectContaining({ consent }))
+  expect(onPreview.mock.calls[0][0].background).toBeUndefined()
+})
+
+it('invalidates both share actions when running history is excluded and clears dependent HR/lap choices', async () => {
+  await preview()
+  await click(checkbox('recorded running distance'))
+  expect(button('Copy Prompt')).toBeUndefined()
+  expect(button('Download JSON')).toBeUndefined()
+  expect(checkbox('heart rate paired').checked).toBe(false)
+  expect(checkbox('heart rate paired').disabled).toBe(true)
+  expect(checkbox('stored lap splits').checked).toBe(false)
+  expect(checkbox('stored lap splits').disabled).toBe(true)
+  await preview()
+  expect(onPreview.mock.calls.at(-1)![0].consent).toMatchObject({
+    recordedActivityMetrics: false,
+    activityHeartRate: false,
+    recordedLaps: false,
+    recovery: false,
+    limitationsOrFatigue: false,
+  })
 })
 it('copies the full prompt, downloads exactly the preview JSON and supports clipboard failure', async () => {
   const copy = vi.fn().mockResolvedValue(undefined)

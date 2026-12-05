@@ -35,12 +35,14 @@ import {
   fixtureNow,
   coverageFixture,
   initialFixture,
+  initialResponseFixture,
   refreshFixture,
   refreshResponseFixture,
   runFixture,
 } from './fixtures'
 import { exportArtifact, getIssuedPlanExport, issuePlanExport } from './export'
 import { RefreshWindowError } from '../transaction'
+import { parsePlanResponseJson } from './package'
 
 const owner = getOwnerContext({ id: fixtureId(900), role: 'USER', email: null })
 const other = getOwnerContext({ id: fixtureId(901), role: 'ADMIN', email: null })
@@ -69,7 +71,13 @@ const command = {
   draftId: draft.id,
   expectedVersion: 0,
   allowedDetailWindow: initial.allowedDetailWindow,
-  consent: { ...defaultExportConsent },
+  consent: {
+    ...defaultExportConsent,
+    recordedActivityMetrics: false,
+    activityHeartRate: false,
+    recordedLaps: false,
+    athleteReport: false,
+  },
 }
 
 beforeEach(() => {
@@ -93,7 +101,27 @@ beforeEach(() => {
   tx.planExchangeRequest.create.mockImplementation(async ({ data }) => data)
   mocks.coverage.mockResolvedValue(coverageFixture())
   mocks.evidence.mockImplementation(async (context, options) =>
-    buildTrainingEvidence(context, [runFixture(owner.userId)], options),
+    buildTrainingEvidence(
+      context,
+      [
+        runFixture(owner.userId, 1, {
+          lapCount: 1,
+          laps: [
+            {
+              lapIndex: 0,
+              sourceRecordType: 'FIT_LAP',
+              startedAt: new Date('2026-11-13T23:30:00Z'),
+              distanceMeters: new Prisma.Decimal(1000),
+              elapsedMs: BigInt(360000),
+              movingMs: BigInt(350000),
+              avgSpeedMps: null,
+              avgHrBpm: 138,
+            },
+          ],
+        }),
+      ],
+      options,
+    ),
   )
 })
 
@@ -353,7 +381,7 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
     )
     expect(() => responseSchemaForRequest(snapshot).parse(response)).not.toThrow()
   })
-  it('uses one filtered snapshot for persisted JSON and prompt, with default-off consent', async () => {
+  it('uses one filtered snapshot for persisted JSON and prompt when core categories are excluded', async () => {
     const artifact = await issuePlanExport(owner, {
       ...command,
       background: {
@@ -389,6 +417,122 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
       }),
     })
   })
+  it('RUN-89 includes useful running data and saved background by default without reading recovery', async () => {
+    const artifact = await issuePlanExport(owner, {
+      ...command,
+      consent: { ...defaultExportConsent },
+      background: {
+        experience: 'returning_runner',
+        firstWorkoutEver: null,
+        preferredWorkoutTypes: 'Prefer trails',
+        limitationsOrFatigue: 'PRIVATE-PAIN',
+      },
+    })
+    const snapshot = request(artifact)
+    expect(snapshot.consent).toEqual(defaultExportConsent)
+    expect(snapshot.trainingContext.recentRunSamples[0]).toMatchObject({
+      distance: { value: 5000 },
+      elapsedTime: { value: 1900 },
+      movingTime: { value: 1800 },
+      averagePace: { value: 360 },
+      averageHr: { value: 140 },
+      lapSamples: [{ distance: { value: 1000 }, averageHr: { value: 138 } }],
+    })
+    expect(mocks.evidence).toHaveBeenCalledWith(
+      owner,
+      expect.objectContaining({ includeHeartRate: true, includeLaps: true }),
+      tx,
+    )
+    expect(snapshot.trainingContext.athleteReport).toMatchObject({
+      experience: 'returning_runner',
+      firstWorkoutEver: null,
+      preferredWorkoutTypes: { value: 'Prefer trails' },
+    })
+    expect(snapshot.trainingContext.athleteReport?.limitationsOrFatigue).toBeUndefined()
+    expect(snapshot.trainingContext.recoveryContext).toBeUndefined()
+    expect(mocks.recovery).not.toHaveBeenCalled()
+    expect(artifact.prompt).toContain(artifact.json)
+    expect(artifact.prompt).not.toContain('PRIVATE-PAIN')
+    expect(tx.planExchangeRequest.create.mock.calls[0][0].data.snapshot).toEqual(snapshot)
+  })
+
+  it.each(['activityHeartRate', 'recordedLaps', 'athleteReport'] as const)(
+    'RUN-89 honors the individual %s opt-out in the package and copied prompt',
+    async (field) => {
+      const artifact = await issuePlanExport(owner, {
+        ...command,
+        consent: { ...defaultExportConsent, [field]: false },
+        background: { experience: 'currently_training', firstWorkoutEver: null },
+      })
+      const context = request(artifact).trainingContext
+      const sample = context.recentRunSamples[0]
+      expect(sample.averagePace.value).toBe(360)
+      expect(sample.averageHr.value).toBe(field === 'activityHeartRate' ? null : 140)
+      if (field === 'recordedLaps') expect(sample.lapSamples).toBeNull()
+      else expect(sample.lapSamples).toHaveLength(1)
+      expect(context.athleteReport?.experience).toBe(
+        field === 'athleteReport' ? undefined : 'currently_training',
+      )
+      expect(artifact.prompt).toContain(artifact.json)
+      expect(mocks.recovery).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['absent', 'partial', 'unknown'] as const)(
+    'RUN-89 keeps default-selected %s history unknown rather than zero',
+    async (status) => {
+      mocks.coverage.mockResolvedValue(coverageFixture(status))
+      mocks.evidence.mockImplementation(async (context, options) =>
+        buildTrainingEvidence(context, [], options),
+      )
+      const artifact = await issuePlanExport(owner, { ...command, consent: defaultExportConsent })
+      const context = request(artifact).trainingContext
+      expect(context.activityHistoryCoverage.status).toBe(status)
+      expect(context.recentRunSamples).toEqual([])
+      expect(context.lastRecordedRunAt).toBeNull()
+      expect(
+        context.recentTrainingSummary.weeks.every((week) => week.distance.value === null),
+      ).toBe(true)
+      expect(context.athleteReport).toBeUndefined()
+      expect(context.recoveryContext).toBeUndefined()
+      expect(artifact.prompt).toContain('Null/unavailable weeks are not zero')
+    },
+  )
+
+  it.each(['initial', 'refresh'] as const)(
+    'RUN-89 requests a single formatted JSON file with text fallback for %s without changing the response contract',
+    (mode) => {
+      const snapshot = mode === 'initial' ? initialFixture(owner) : refreshFixture(owner)
+      const artifact = exportArtifact(snapshot)
+      const packet = JSON.parse(artifact.json)
+      for (const text of [
+        'exactly one attached, downloadable file named training-plan.json',
+        'UTF-8',
+        'pretty-print with 2-space indentation',
+        'single JSON object',
+        'introductory prose, Markdown fences, multiple fragments or commentary',
+        'cannot attach a file, return JSON only',
+        'requestId, mode and draftVersion',
+        'recent workload',
+        'explicit human review and approval',
+      ]) {
+        expect(artifact.prompt).toContain(text)
+        expect(packet.instructions).toContain(text)
+      }
+      expect(packet.request).toEqual(snapshot)
+      const response = mode === 'initial' ? initialResponseFixture() : refreshResponseFixture()
+      const file = Buffer.from(JSON.stringify(response, null, 2), 'utf8')
+      expect(parsePlanResponseJson(file.toString('utf8'), snapshot)).toEqual(response)
+      expect(parsePlanResponseJson(JSON.stringify(response), snapshot)).toEqual(response)
+      expect(() => parsePlanResponseJson('```json\n{}\n```', snapshot)).toThrow()
+      expect(() =>
+        parsePlanResponseJson(JSON.stringify({ ...response, requestId: fixtureId(999) }), snapshot),
+      ).toThrow()
+      expect(() =>
+        parsePlanResponseJson(JSON.stringify({ ...response, draftVersion: 999 }), snapshot),
+      ).toThrow()
+    },
+  )
   it('does not let ADMIN reference another owner draft or issued request', async () => {
     await expect(issuePlanExport(other, command)).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
     expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()

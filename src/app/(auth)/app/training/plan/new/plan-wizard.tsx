@@ -647,8 +647,9 @@ function Wizard({
               <h3>Manual ChatGPT exchange</h3>
               <p>
                 1. Choose what to share and prepare the export. 2. Copy the prompt into ChatGPT or
-                attach the downloaded JSON with its instructions. 3. Ask for the JSON response, save
-                it, then upload or paste it below.
+                attach the downloaded JSON with its instructions. 3. Upload the returned
+                training-plan.json below. If ChatGPT cannot attach a file, paste its JSON-only
+                response instead.
               </p>
               <p>
                 No OpenAI API key is required. Automatic generation is not available in MVP; use

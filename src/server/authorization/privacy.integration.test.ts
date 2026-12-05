@@ -239,7 +239,13 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
       draftId: draft.id,
       expectedVersion: draft.version,
       allowedDetailWindow: { startDate, endDate: detailEnd },
-      consent: defaultExportConsent,
+      consent: {
+        ...defaultExportConsent,
+        recordedActivityMetrics: false,
+        activityHeartRate: false,
+        recordedLaps: false,
+        athleteReport: false,
+      },
     }
     const artifact = await issuePlanExport(owner, selection)
     const exported = exchangeRequestSchema.parse(JSON.parse(artifact.json).request)

@@ -19,7 +19,9 @@ Open **Create training plan** from `/app/training`. The authenticated nested rou
    Existing goals, profile defaults and PlanDraft
    records are reused. Opening this creation route never turns an existing
    approved plan into a refresh draft.
-2. **Export / Chat / Import:** choose privacy opt-ins (all start off), inspect the
+2. **Export / Chat / Import:** review default-selected core running data and
+   background, change category choices, and opt in separately to recovery or
+   limitations/fatigue. Inspect the
    exact request and stored training evidence, and copy the prompt or download
    the request JSON. Follow the instructions in ChatGPT and upload or paste the
    response JSON. Uploading only fills the response field. **Validate and preview**
@@ -51,8 +53,10 @@ withheld data. Restoring an old Unknown selection returns to step 1 with the
 novice default; an export that included the old background must be prepared again.
 The removed first-ever control adds no inference: new answers retain
 `firstWorkoutEver: null`; explicitly reported values in older drafts remain intact.
-Step 2 still requires the athlete-report consent before including this background
-in the JSON, prompt or training context. Additional optional context stays there.
+Step 2 includes this background when the athlete-report category is selected,
+which is the fresh-form default for RUN-89. Saved opt-outs remain excluded.
+Additional optional context stays there; pain/fatigue and recovery have separate
+opt-in choices.
 
 Unsaved schedule edits, optional background/consent choices, the current export,
 response text and current step are saved in browser localStorage under an

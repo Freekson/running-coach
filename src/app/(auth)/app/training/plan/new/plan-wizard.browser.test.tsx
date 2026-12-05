@@ -310,7 +310,7 @@ it('discards a pending preview when its export inputs are invalidated', async ()
   await render()
   await click(button('Validate and preview'))
   const consent = [...host.querySelectorAll('label')]
-    .find((label) => label.textContent?.includes('Include my optional training background'))!
+    .find((label) => label.textContent?.includes('Include my saved running background'))!
     .querySelector('input')!
   await click(consent)
   await act(async () => checking.resolve({ success: true, value: wizardPreview }))
@@ -549,7 +549,7 @@ it.each(backgrounds)(
     expect(host.querySelector('#first-ever')).toBeNull()
     const stored = JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)
     expect(stored.exportState.background).toEqual({ experience, firstWorkoutEver: null })
-    expect(stored.exportState.consent.athleteReport).toBe(false)
+    expect(stored.exportState.consent.athleteReport).toBe(true)
     await act(async () => root.unmount())
     root = createRoot(host)
     await act(async () => root.render(<PlanWizard {...props} />))
@@ -559,19 +559,29 @@ it.each(backgrounds)(
     expect(host.querySelector('#first-ever')).toBeNull()
     await submit()
     expect(props.onExport).toHaveBeenCalledWith(
-      expect.not.objectContaining({ background: expect.anything() }),
+      expect.objectContaining({
+        background: { experience, firstWorkoutEver: null },
+        consent: expect.objectContaining({
+          recordedActivityMetrics: true,
+          activityHeartRate: true,
+          recordedLaps: true,
+          athleteReport: true,
+          recovery: false,
+          limitationsOrFatigue: false,
+        }),
+      }),
     )
     const consent = [...host.querySelectorAll('label')]
-      .find((item) => item.textContent?.includes('Include my optional training background'))!
+      .find((item) => item.textContent?.includes('Include my saved running background'))!
       .querySelector('input')!
     await click(consent)
     await submit()
     expect(props.onExport).toHaveBeenCalledWith(
       expect.objectContaining({
-        background: { experience, firstWorkoutEver: null },
-        consent: expect.objectContaining({ athleteReport: true }),
+        consent: expect.objectContaining({ athleteReport: false }),
       }),
     )
+    expect(vi.mocked(props.onExport).mock.calls.at(-1)![0].background).toBeUndefined()
     await click(button('Back to step 1'))
     expect(host.querySelector('#experience')?.textContent).toContain(label)
     expect(host.querySelectorAll('#experience')).toHaveLength(1)

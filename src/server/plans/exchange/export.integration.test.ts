@@ -36,7 +36,13 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
     owner = getOwnerContext({ id: a.id, role: 'USER', email: null })
     other = getOwnerContext({ id: b.id, role: 'ADMIN', email: null })
     await prisma.athleteProfile.create({
-      data: { userId: a.id, preferredTimezone: 'Asia/Tokyo', measurementSystem: 'IMPERIAL' },
+      data: {
+        userId: a.id,
+        preferredTimezone: 'Asia/Tokyo',
+        measurementSystem: 'IMPERIAL',
+        experienceLevel: 'ADVANCED',
+        displayName: 'PRIVATE-ATHLETE-NAME',
+      },
     })
     const goal = await prisma.goal.create({
       data: {
@@ -88,6 +94,7 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
           elapsedMs: BigInt(1900000),
           avgHrBpm: 145,
           rawObjectRef: 'PRIVATE-FIT',
+          activityTitle: 'PRIVATE ambiguous race / time trial title',
           gpsAssetRef: 'PRIVATE-GPS',
         },
         {
@@ -181,12 +188,18 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
     })
     expect(request.trainingContext.athleteReport?.experience).toBe('currently_training')
     expect(request.trainingContext.athleteReport?.firstWorkoutEver).toBeNull()
+    expect(request.trainingContext.athleteReport?.previousExperience?.value).toContain('advanced')
+    expect(request.trainingContext.athleteReport?.raceOrTestResults).toBeUndefined()
+    expect(request.trainingContext.athleteReport?.easyEffort).toBeUndefined()
+    expect(request.trainingContext.athleteReport?.crossTraining).toBeUndefined()
     expect(request.trainingContext.athleteReport?.limitationsOrFatigue).toBeUndefined()
     expect(request.trainingContext.recoveryContext).toBeUndefined()
     for (const privateValue of [
       'PRIVATE-PAIN',
       'PRIVATE-FIT',
       'PRIVATE-GPS',
+      'PRIVATE-ATHLETE-NAME',
+      'PRIVATE ambiguous race / time trial title',
       'synthetic-export-current-account',
       'synthetic-replaced-account',
       owner.userId,
@@ -195,6 +208,69 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
       expect(artifact.json).not.toContain(privateValue)
       expect(artifact.prompt).not.toContain(privateValue)
     }
+    await expect(getIssuedPlanExport(other, artifact.requestId)).rejects.toThrow('not found')
+  })
+  it('exports bounded old recorded history without classifying an activity title as a race or current fitness', async () => {
+    const user = await prisma.user.create({ data: { authSubject: `${prefix}-old-only` } })
+    const athlete = getOwnerContext({ id: user.id, role: 'USER', email: null })
+    await prisma.integrationConnection.create({
+      data: {
+        userId: user.id,
+        provider: 'GARMIN',
+        authMethod: 'API_KEY',
+        status: 'REVOKED',
+        externalAccountId: 'synthetic-old-account',
+      },
+    })
+    const old = await prisma.activity.create({
+      data: {
+        userId: user.id,
+        sourceProvider: 'GARMIN',
+        garminAccountId: 'synthetic-old-account',
+        sportType: 'RUNNING',
+        startedAt: new Date(`${addHealthDays(today, -400)}T03:00:00Z`),
+        listStartedAt: new Date(`${addHealthDays(today, -400)}T03:00:00Z`),
+        distanceMeters: 5000,
+        elapsedMs: BigInt(1500000),
+        avgHrBpm: 160,
+        activityTitle: 'PRIVATE old 5 km race',
+      },
+    })
+    const goal = await prisma.goal.create({
+      data: {
+        userId: user.id,
+        name: 'Synthetic old-history goal',
+        type: 'COMPLETION',
+        distanceMeters: 5000,
+        surface: 'ANY',
+      },
+    })
+    const setup = await openPlanExport(
+      athlete,
+      { goalId: goal.id, browserTimezone: 'Asia/Tokyo' },
+      { initialOnly: true },
+    )
+    const artifact = await issuePlanExport(athlete, {
+      draftId: setup.draftId,
+      expectedVersion: setup.version,
+      allowedDetailWindow: {
+        startDate: addHealthDays(today, 1),
+        endDate: addHealthDays(today, 28),
+      },
+      consent: defaultExportConsent,
+      background: { experience: 'unknown', firstWorkoutEver: null },
+    })
+    const context = (await getIssuedPlanExport(athlete, artifact.requestId)).trainingContext
+    expect(context.lastRecordedRunAt).toBe(old.startedAt.toISOString())
+    expect(context.daysSinceLastRecordedRun.value).toBeGreaterThanOrEqual(400)
+    expect(context.recentRunSamples).toEqual([])
+    expect(
+      context.recentTrainingSummary.rollingTotals.every((total) => total.distance.value === null),
+    ).toBe(true)
+    expect(context.athleteReport).toMatchObject({ experience: 'unknown', firstWorkoutEver: null })
+    expect(context.athleteReport?.raceOrTestResults).toBeUndefined()
+    expect(artifact.prompt).not.toContain('PRIVATE old 5 km race')
+    expect(artifact.prompt).not.toContain('synthetic-old-account')
     await expect(getIssuedPlanExport(other, artifact.requestId)).rejects.toThrow('not found')
   })
   it('opens a reusable owner draft and saves consent-filtered dated evidence without credentials', async () => {

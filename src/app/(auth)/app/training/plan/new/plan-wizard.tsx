@@ -259,6 +259,7 @@ function Wizard({
           ? {
               ...previous.exportState,
               result: undefined,
+              preparedRequest: undefined,
               constraints: result.value.constraints,
             }
           : undefined,
@@ -641,20 +642,15 @@ function Wizard({
         />
       )}
       {state.setup && goal && (
-        <div hidden={state.step === 3}>
+        <div className={styles.exchangeLayout} hidden={state.step === 3}>
           {state.step === 2 && (
             <Card className={styles.stack}>
-              <h3>Manual ChatGPT exchange</h3>
-              <p>
-                1. Choose what to share and prepare the export. 2. Copy the prompt into ChatGPT or
-                attach the downloaded JSON with its instructions. 3. Upload the returned
-                training-plan.json below. If ChatGPT cannot attach a file, paste its JSON-only
-                response instead.
-              </p>
-              <p>
-                No OpenAI API key is required. Automatic generation is not available in MVP; use
-                Manual. Export and import use saved data and do not trigger Garmin sync.
-              </p>
+              <h3>Plan with ChatGPT</h3>
+              <ol className={styles.exchangeSteps}>
+                <li>Copy your request with your available running history.</li>
+                <li>Paste it into ChatGPT. You can attach Download JSON instead.</li>
+                <li>Upload the returned training-plan.json to review your plan.</li>
+              </ol>
             </Card>
           )}
           <PlanExportScreen
@@ -680,8 +676,7 @@ function Wizard({
         <Card className={styles.stack}>
           <h3>Import the ChatGPT response</h3>
           <p>
-            Uploading only validates a proposal. You must review and approve it in step 3. Select
-            the response JSON, not the exported request package.
+            Upload training-plan.json from ChatGPT, then continue to validate and review your plan.
           </p>
           <FormField
             id="plan-response-file"
@@ -695,27 +690,22 @@ function Wizard({
             }}
           />
           {readingFile && <p role="status">Reading response file…</p>}
-          <label htmlFor="plan-response">Or paste the JSON response</label>
-          <textarea
-            id="plan-response"
-            className="field"
-            rows={10}
-            maxLength={EXCHANGE_LIMITS.responseBytes}
-            value={state.text}
-            disabled={pending}
-            onChange={(e) => {
-              invalidate()
-              setState((previous) => ({ ...previous, text: e.target.value }))
-            }}
-          />
-          {!artifact && <p>Prepare an export preview above before validating a response.</p>}
-          <Button
-            loading={pending}
-            disabled={!artifact || !state.text.trim()}
-            onClick={() => void inspect()}
-          >
-            Validate and preview
-          </Button>
+          <details className={styles.pasteResponse} open={!!state.text}>
+            <summary>Paste JSON instead</summary>
+            <label htmlFor="plan-response">JSON response</label>
+            <textarea
+              id="plan-response"
+              className="field"
+              rows={6}
+              maxLength={EXCHANGE_LIMITS.responseBytes}
+              value={state.text}
+              disabled={pending}
+              onChange={(e) => {
+                invalidate()
+                setState((previous) => ({ ...previous, text: e.target.value }))
+              }}
+            />
+          </details>
         </Card>
       )}
       {validation && !validation.valid && (
@@ -844,35 +834,57 @@ function Wizard({
           )}
         </>
       )}
-      {state.step === 1 && state.setup && goal && (
+      {state.step < 3 && state.setup && goal && (
         <footer className={styles.setupFooter}>
-          <span>Step 1 of 3</span>
+          <span>Step {state.step} of 3</span>
           <div className={styles.actions}>
-            <ButtonLink
-              href="/app/training"
-              variant="secondary"
-              disabled={pending || !locallySaved}
+            {state.step === 2 && (
+              <Button
+                variant="secondary"
+                disabled={pending}
+                onClick={() => {
+                  setConfirm(false)
+                  setState((previous) => ({ ...previous, step: 1 }))
+                }}
+              >
+                Back to Goal &amp; Schedule
+              </Button>
+            )}
+            {state.step === 1 && (
+              <ButtonLink
+                href="/app/training"
+                variant="secondary"
+                disabled={pending || !locallySaved}
+              >
+                Save &amp; exit
+              </ButtonLink>
+            )}
+            <Button
+              type={state.step === 1 ? 'submit' : 'button'}
+              form={state.step === 1 ? 'wizard-training-setup' : undefined}
+              loading={state.step === 1 ? pending : operationPending}
+              disabled={pending || (state.step === 2 && (!artifact || !state.text.trim()))}
+              onClick={state.step === 2 ? () => void inspect() : undefined}
             >
-              Save &amp; exit
-            </ButtonLink>
-            <Button type="submit" form="wizard-training-setup" loading={pending}>
               Continue
               <ArrowRight size={18} strokeWidth={2} aria-hidden="true" />
             </Button>
           </div>
         </footer>
       )}
-      {state.step > 1 && (
-        <Button
-          variant="secondary"
-          disabled={pending}
-          onClick={() => {
-            setConfirm(false)
-            setState((previous) => ({ ...previous, step: previous.step === 3 ? 2 : 1 }))
-          }}
-        >
-          Back to step {state.step - 1}
-        </Button>
+      {state.step === 3 && (
+        <div className={styles.actions}>
+          <Button
+            variant="secondary"
+            disabled={pending}
+            onClick={() => {
+              setConfirm(false)
+              setState((previous) => ({ ...previous, step: previous.step === 3 ? 2 : 1 }))
+            }}
+          >
+            Back to ChatGPT
+          </Button>
+        </div>
       )}
     </main>
   )

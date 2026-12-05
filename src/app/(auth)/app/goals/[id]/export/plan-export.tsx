@@ -1,10 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CalendarDays, Copy, Download, FileJson, UserRound } from 'lucide-react'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { Checkbox } from '@/components/ui/Checkbox'
 import { DateField } from '@/components/ui/DateField'
+import { Dialog } from '@/components/ui/Dialog'
 import { FormField } from '@/components/ui/FormField'
 import { Select } from '@/components/ui/Select'
 import { useToast } from '@/components/ui/Toast'
@@ -22,7 +24,6 @@ import {
   type ExportSelection,
 } from '@/lib/plan-export'
 import styles from './plan-export.module.scss'
-import { ContextPreview } from './context-preview'
 import { normalizeExportFormState, type ExportFormState } from './plan-export-state'
 import { WeekdayPicker } from './weekday-picker'
 
@@ -46,14 +47,6 @@ type Props = {
     expectedVersion: number
     constraints: ExportSetup['constraints']
   }) => Promise<Result<{ version: number; constraints: ExportSetup['constraints'] }>>
-}
-const consentLabels: Record<keyof ExportConsent, string> = {
-  recordedActivityMetrics: 'Include recorded running distance, duration, pace and continuity',
-  activityHeartRate: 'Include heart rate paired with each run',
-  recordedLaps: 'Include available stored lap splits',
-  athleteReport: 'Include my saved running background and training preferences',
-  limitationsOrFatigue: 'Include my pain, fatigue and recovery limitations',
-  recovery: 'Include stored sleep, resting heart rate and sufficiently covered HRV',
 }
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -87,11 +80,11 @@ export function PlanExportScreen({
       : (initialState?.constraints ?? initialSetup?.constraints),
   )
   const [consent, setConsent] = useState<ExportConsent>(
-    initialState?.consent ?? { ...defaultExportConsent },
+    restored?.consent ?? { ...defaultExportConsent },
   )
   const [background, setBackground] = useState<ExportBackground>(
     restored?.background ?? {
-      experience: 'new_runner',
+      experience: 'unknown',
       firstWorkoutEver: null,
     },
   )
@@ -100,30 +93,72 @@ export function PlanExportScreen({
   )
   const [length, setLength] = useState<'14' | '21' | '28'>(initialState?.length ?? '28')
   const [result, setResult] = useState<ExportArtifact | undefined>(restored?.result)
-  const [pending, setPending] = useState(false)
+  const [preparedRequest, setPreparedRequest] = useState<ExportFormState['preparedRequest']>(
+    restored?.result
+      ? { consent: restored.consent, artifact: restored.result }
+      : restored?.preparedRequest,
+  )
+  const [formPending, setPending] = useState(false)
+  const [sharing, setSharing] = useState<'copy' | 'download' | 'inspect' | null>(null)
+  const shareBusy = useRef(false)
+  const pending = formPending || sharing !== null
+  const [inspecting, setInspecting] = useState(false)
   const [serverError, setServerError] = useState(false)
-  const [notice, setNotice] = useState('')
-  const [race, setRace] = useState(
-    initialState?.race ?? {
-      date: '',
-      distance: '',
-      seconds: '',
-      kind: 'race' as 'race' | 'test' | 'historical_pb',
-    },
+  const [race] = useState(
+    restored?.race ?? { date: '', distance: '', seconds: '', kind: 'race' as const },
   )
   const Container = stage === 'all' ? 'main' : 'section'
+  const coreExcluded =
+    !consent.recordedActivityMetrics ||
+    !consent.activityHeartRate ||
+    !consent.recordedLaps ||
+    !consent.athleteReport
 
   useEffect(() => {
-    onStateChange?.({ constraints, consent, background, start, length, result, race })
-  }, [constraints, consent, background, start, length, result, race, onStateChange])
+    onStateChange?.({
+      constraints,
+      consent,
+      background,
+      start,
+      length,
+      result,
+      race,
+      // Keep only one copy of the bounded artifact in browser storage.
+      preparedRequest: result ? undefined : preparedRequest,
+    })
+  }, [
+    constraints,
+    consent,
+    background,
+    start,
+    length,
+    result,
+    race,
+    preparedRequest,
+    onStateChange,
+  ])
   useEffect(() => {
     onPendingChange?.(pending)
   }, [pending, onPendingChange])
 
   function invalidate() {
+    setPreparedRequest(undefined)
     onInvalidate?.()
     setResult(undefined)
-    setNotice('')
+    setInspecting(false)
+    setServerError(false)
+  }
+  function changeConsent(next: ExportConsent) {
+    onInvalidate?.()
+    setConsent(next)
+    const prepared = preparedRequest
+    const matches =
+      prepared &&
+      (Object.keys(defaultExportConsent) as (keyof ExportConsent)[]).every(
+        (key) => prepared.consent[key] === next[key],
+      )
+    setResult(matches ? prepared.artifact : undefined)
+    setInspecting(false)
     setServerError(false)
   }
   async function open() {
@@ -219,18 +254,10 @@ export function PlanExportScreen({
         ...(consent.athleteReport
           ? {
               background: {
-                ...background,
-                ...(race.date || race.distance || race.seconds
-                  ? {
-                      raceOrTestResults: [
-                        {
-                          date: race.date,
-                          distanceMeters: Number(race.distance),
-                          elapsedSeconds: Number(race.seconds),
-                          kind: race.kind,
-                        },
-                      ],
-                    }
+                experience: background.experience,
+                firstWorkoutEver: background.firstWorkoutEver,
+                ...(consent.limitationsOrFatigue && background.limitationsOrFatigue
+                  ? { limitationsOrFatigue: background.limitationsOrFatigue }
                   : {}),
               },
             }
@@ -241,8 +268,9 @@ export function PlanExportScreen({
         setServerError(true)
         return
       }
+      setPreparedRequest({ consent, artifact: response.value })
       setResult(response.value)
-      setNotice('Request saved. Review the exact data below before sharing it with ChatGPT.')
+      return response.value
     } catch {
       reportError('The preview could not be prepared. Check the date window and try again.')
       setServerError(true)
@@ -250,24 +278,66 @@ export function PlanExportScreen({
       setPending(false)
     }
   }
-  async function copy() {
-    if (!result) return
+  async function share(action: 'copy' | 'download' | 'inspect') {
+    if (shareBusy.current || formPending) return
+    shareBusy.current = true
+    setSharing(action)
+    const prepared = result ? Promise.resolve(result) : preview()
     try {
-      await navigator.clipboard.writeText(result.prompt)
-      setNotice('Prompt copied.')
+      if (action === 'copy') {
+        // Start clipboard access in the click event. Promise-backed ClipboardItem
+        // keeps user activation in browsers that require it while the request saves.
+        if (
+          typeof ClipboardItem === 'function' &&
+          typeof navigator.clipboard?.write === 'function'
+        ) {
+          const text = prepared.then((artifact) => {
+            if (!artifact) throw new Error('Request unavailable')
+            return new Blob([artifact.prompt], { type: 'text/plain' })
+          })
+          // Permission can be denied before the request resolves. Keep a later
+          // preparation failure handled even if the clipboard never reads it.
+          void text.catch(() => {})
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/plain': text,
+            }),
+          ])
+          if (!(await prepared)) return
+        } else {
+          const artifact = await prepared
+          if (!artifact) return
+          await navigator.clipboard.writeText(artifact.prompt)
+        }
+        notify('success', 'Copied!', 'plan-request-copy')
+      } else {
+        const artifact = await prepared
+        if (!artifact) return
+        if (action === 'inspect') setInspecting(true)
+        else {
+          const url = URL.createObjectURL(new Blob([artifact.json], { type: 'application/json' }))
+          const anchor = document.createElement('a')
+          anchor.href = url
+          anchor.download = `plan-request-${artifact.requestId}.json`
+          anchor.click()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+          notify('success', 'JSON request downloaded.', 'plan-request-download')
+        }
+      }
     } catch {
-      reportError('Clipboard access is unavailable. Select and copy the prompt below.')
+      const artifact = await prepared
+      if (artifact) {
+        setInspecting(true)
+        reportError(
+          action === 'copy'
+            ? 'Clipboard access is unavailable. Select and copy the text in Shared data.'
+            : 'The download could not start. Your request is available in Shared data.',
+        )
+      }
+    } finally {
+      shareBusy.current = false
+      setSharing(null)
     }
-  }
-  function download() {
-    if (!result) return
-    const url = URL.createObjectURL(new Blob([result.json], { type: 'application/json' }))
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `plan-request-${result.requestId}.json`
-    anchor.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    setNotice('JSON download started.')
   }
 
   return (
@@ -302,9 +372,6 @@ export function PlanExportScreen({
           </div>
         </div>
       )}
-      <p role="status" className={!notice ? styles.visuallyHidden : undefined}>
-        {notice}
-      </p>
       {!setup || !constraints ? (
         <Card className={styles.paddedCard}>
           <p>
@@ -319,11 +386,18 @@ export function PlanExportScreen({
         <>
           <form
             id={formId}
+            aria-busy={pending || undefined}
             onSubmit={(event) => {
               event.preventDefault()
-              void preview()
+              if (stage === 'constraints') void preview()
+              else void share('copy')
             }}
-            onChange={invalidate}
+            onInvalidCapture={(event) => {
+              if (event.target instanceof HTMLElement) {
+                const panel = event.target.closest('details')
+                if (panel) panel.open = true
+              }
+            }}
           >
             {stage !== 'exchange' && (
               <Card className={`${styles.paddedCard} ${styles.scheduleCard}`}>
@@ -442,6 +516,7 @@ export function PlanExportScreen({
                   value={background.experience}
                   disabled={pending}
                   options={[
+                    { value: 'unknown', label: 'Not specified' },
                     { value: 'new_runner', label: 'New to running' },
                     { value: 'returning_runner', label: 'Returning after a break' },
                     { value: 'currently_training', label: 'Currently training regularly' },
@@ -458,209 +533,101 @@ export function PlanExportScreen({
               </Card>
             )}
             {stage !== 'constraints' && (
-              <>
-                <fieldset disabled={pending} className={styles.group}>
-                  <legend>Privacy choices</legend>
-                  <p>
-                    Your goal and saved schedule are included. Available running history, distance,
-                    duration, pace, consistency, per-run heart rate, stored FIT lap splits and
-                    running background are selected by default. Uncheck any category below to
-                    exclude it. Sleep, HRV, resting heart rate and pain/fatigue notes stay off
-                    unless you select them. These choices apply to both the copied prompt and
-                    downloaded request.
-                  </p>
-                  <p>
-                    Preparing a preview uses only your saved data. Nothing is sent to ChatGPT and no
-                    Garmin sync starts. Private account/provider IDs, credentials, precise GPS and
-                    raw FIT files are excluded. Review your goal title and any text before sharing.
-                  </p>
-                  {Object.entries(consentLabels).map(([key, label]) => {
-                    const field = key as keyof ExportConsent
-                    const disabled =
-                      ((field === 'activityHeartRate' || field === 'recordedLaps') &&
-                        !consent.recordedActivityMetrics) ||
-                      (field === 'limitationsOrFatigue' && !consent.athleteReport)
-                    return (
-                      <label key={field} className={styles.choice}>
-                        <input
-                          type="checkbox"
-                          checked={consent[field]}
-                          disabled={disabled}
-                          onChange={(e) => {
-                            invalidate()
-                            setConsent({
-                              ...consent,
-                              [field]: e.target.checked,
-                              ...(field === 'recordedActivityMetrics' && !e.target.checked
-                                ? { activityHeartRate: false, recordedLaps: false }
-                                : {}),
-                              ...(field === 'athleteReport' && !e.target.checked
-                                ? { limitationsOrFatigue: false }
-                                : {}),
-                            })
-                          }}
-                        />
-                        {label}
-                      </label>
-                    )
-                  })}
-                </fieldset>
-                {consent.athleteReport && (
-                  <fieldset disabled={pending} className={styles.group}>
-                    <legend>Additional training context (optional)</legend>
-                    <p>Add context that helps adapt your plan. Leave any field blank to skip it.</p>
-                    <div className={styles.grid}>
-                      {(
-                        [
-                          'previousExperience',
-                          'easyEffort',
-                          'crossTraining',
-                          'preferredWorkoutTypes',
-                          ...(consent.limitationsOrFatigue
-                            ? ['limitationsOrFatigue' as const]
-                            : []),
-                        ] as const
-                      ).map((key) => (
-                        <FormField
-                          key={key}
-                          id={key}
-                          label={
-                            {
-                              previousExperience:
-                                'Previous experience, breaks, travel or availability',
-                              easyEffort: 'Perceived easy effort or pace (include units)',
-                              crossTraining: 'Cross-training and other workload',
-                              preferredWorkoutTypes: 'Workout preferences',
-                              limitationsOrFatigue: 'Pain, fatigue or recovery limits',
-                            }[key]
-                          }
-                          optional
-                          maxLength={1000}
-                          value={background[key] ?? ''}
-                          onChange={(e) => {
-                            invalidate()
-                            setBackground({ ...background, [key]: e.target.value })
-                          }}
-                        />
-                      ))}
-                    </div>
-                    <fieldset className={styles.group}>
-                      <legend>Dated race or test result (optional)</legend>
-                      <p>
-                        Leave all fields blank to skip. Historical personal bests are background,
-                        not proof of current form.
-                      </p>
-                      <div className={styles.grid}>
-                        <DateField
-                          id="race-date"
-                          label="Result date"
-                          optional
-                          max={setup.today}
-                          value={race.date}
-                          onChange={(date) => {
-                            invalidate()
-                            setRace({ ...race, date })
-                          }}
-                        />
-                        <FormField
-                          id="race-distance"
-                          label="Result distance (meters)"
-                          type="number"
-                          min={1}
-                          optional
-                          value={race.distance}
-                          onChange={(e) => {
-                            invalidate()
-                            setRace({ ...race, distance: e.target.value })
-                          }}
-                        />
-                        <FormField
-                          id="race-seconds"
-                          label="Result time (seconds)"
-                          type="number"
-                          min={1}
-                          optional
-                          value={race.seconds}
-                          onChange={(e) => {
-                            invalidate()
-                            setRace({ ...race, seconds: e.target.value })
-                          }}
-                        />
-                        <Select
-                          id="result-kind"
-                          label="Result type"
-                          value={race.kind}
-                          options={[
-                            { value: 'race', label: 'Race' },
-                            { value: 'test', label: 'Test' },
-                            { value: 'historical_pb', label: 'Historical personal best' },
-                          ]}
-                          onChange={(kind) => {
-                            invalidate()
-                            setRace({ ...race, kind })
-                          }}
-                        />
-                      </div>
-                    </fieldset>
-                  </fieldset>
+              <Card className={styles.paddedCard}>
+                <SectionHeading icon={FileJson} title="Request for ChatGPT" iconVariant="plain" />
+                <p className={styles.hint} aria-label="Selected data categories">
+                  Uses your goal, training schedule and available running history.
+                </p>
+                {coreExcluded && (
+                  <div className={styles.savedExclusions}>
+                    <p>Your saved data exclusions are still applied.</p>
+                    <Button
+                      variant="secondary"
+                      disabled={pending}
+                      onClick={() => {
+                        changeConsent({
+                          ...consent,
+                          recordedActivityMetrics: true,
+                          activityHeartRate: true,
+                          recordedLaps: true,
+                          athleteReport: true,
+                        })
+                      }}
+                    >
+                      Include core running data
+                    </Button>
+                  </div>
                 )}
-              </>
+                <fieldset disabled={pending} className={styles.optionalHealth}>
+                  <legend>Optional health data</legend>
+                  <p>Excluded unless you opt in. Only available saved information is shared.</p>
+                  <Checkbox
+                    label="Include stored sleep, resting heart rate and sufficiently covered HRV"
+                    checked={consent.recovery}
+                    onChange={(event) => {
+                      changeConsent({ ...consent, recovery: event.target.checked })
+                    }}
+                  />
+                  <Checkbox
+                    label="Include saved pain, fatigue and recovery limitations"
+                    checked={consent.athleteReport && consent.limitationsOrFatigue}
+                    disabled={!consent.athleteReport}
+                    onChange={(event) => {
+                      changeConsent({ ...consent, limitationsOrFatigue: event.target.checked })
+                    }}
+                  />
+                </fieldset>
+                <div className={styles.actions}>
+                  <Button
+                    variant="secondary"
+                    loading={sharing === 'inspect'}
+                    disabled={pending}
+                    onClick={() => void share('inspect')}
+                  >
+                    Preview exact shared data
+                  </Button>
+                  <Button type="submit" disabled={pending}>
+                    <Copy size={18} strokeWidth={2} aria-hidden="true" />
+                    Copy prompt
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    loading={sharing === 'download'}
+                    disabled={pending}
+                    onClick={() => void share('download')}
+                  >
+                    <Download size={18} strokeWidth={2} aria-hidden="true" />
+                    Download JSON
+                  </Button>
+                </div>
+              </Card>
             )}
-            {!(stage === 'constraints' && formId) && (
+            {stage === 'constraints' && !formId && (
               <div className={styles.actions}>
                 <Button type="submit" loading={pending}>
-                  {stage === 'constraints' ? 'Continue' : 'Prepare export preview'}
+                  Continue
                 </Button>
               </div>
             )}
           </form>
-          {result && stage !== 'constraints' && (
-            <Card className={styles.preview}>
-              <SectionHeading icon={FileJson} title="Training context and export preview" />
-              <p>
-                Saved request {result.requestId} · {result.bytes.toLocaleString()} bytes. Null means
-                unknown or excluded, never zero training. Missing Garmin records do not prove
-                inactivity.
-              </p>
-              <p>
-                The exact request below includes coverage windows, last manual sync, excluded
-                duplicates and run/lap truncation counts. Recovery and background appear only when
-                selected. Past session outcomes without reliable completion evidence remain unknown.
-              </p>
-              <p>
-                Change a choice above to discard this preview and prepare a new request. Only the
-                current preview can be copied or downloaded here.
-              </p>
-              <ContextPreview json={result.json} />
-              <div className={styles.actions}>
-                <Button onClick={() => void copy()}>
-                  <Copy size={18} strokeWidth={2} aria-hidden="true" />
-                  Copy Prompt
+          {result && inspecting && stage !== 'constraints' && (
+            <Dialog
+              open
+              title="Shared data"
+              size="wide"
+              scroll="body"
+              onClose={() => setInspecting(false)}
+              description="This is the exact prompt and request you can share with ChatGPT."
+              actions={
+                <Button variant="secondary" onClick={() => setInspecting(false)}>
+                  Close
                 </Button>
-                <Button variant="secondary" onClick={download}>
-                  <Download size={18} strokeWidth={2} aria-hidden="true" />
-                  Download JSON
-                </Button>
-              </div>
-              <details open>
-                <summary>Inspect request and training context</summary>
-                <pre tabIndex={0}>
-                  {JSON.stringify(
-                    (JSON.parse(result.json) as { request: unknown }).request,
-                    null,
-                    2,
-                  )}
-                </pre>
-              </details>
-              <label htmlFor="copy-prompt">Copy-ready prompt</label>
-              <textarea
-                id="copy-prompt"
-                className="field"
-                readOnly
-                value={result.prompt}
-                rows={10}
-              />
-            </Card>
+              }
+            >
+              <pre className={styles.exactData} tabIndex={0} aria-label="Exact prompt and request">
+                {result.prompt}
+              </pre>
+            </Dialog>
           )}
         </>
       )}

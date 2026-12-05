@@ -84,6 +84,29 @@
   justify-content: flex-end;
   gap: 8px;
 }
+.bodyScroll {
+  height: min(90dvh, 760px);
+  overflow: hidden;
+
+  .content {
+    height: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .header,
+  .description,
+  .actions {
+    flex: none;
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
 @media (max-width: 480px) {
   .actions > button {
     flex: 1 1 120px;

@@ -171,18 +171,47 @@ export async function issuePlanExport(
         })
     // Coverage stays inspectable even when observations are withheld. Totals remain null.
     if (!consent.recordedActivityMetrics) evidence.activityHistoryCoverage = coverage
+    const profile = await tx.athleteProfile.findUnique({
+      where: { userId },
+      select: { measurementSystem: true, experienceLevel: true, updatedAt: true },
+    })
+    // BEGINNER is also a legacy database default, not an explicit running report.
+    const savedExperience =
+      consent.athleteReport &&
+      profile &&
+      ['INTERMEDIATE', 'ADVANCED'].includes(profile.experienceLevel) &&
+      profile.updatedAt instanceof Date &&
+      Number.isFinite(profile.updatedAt.getTime()) &&
+      profile.updatedAt <= now
+        ? {
+            value: `Saved training experience level: ${profile.experienceLevel.toLowerCase()}. This profile setting does not establish recent running frequency or first-ever status.`,
+            provenance: {
+              source: 'ATHLETE' as const,
+              quality: 'reported' as const,
+              observedAt: profile.updatedAt.toISOString(),
+              period: {
+                startDate: healthLocalDay(profile.updatedAt.toISOString(), timezone),
+                endDate: healthLocalDay(profile.updatedAt.toISOString(), timezone),
+              },
+            },
+          }
+        : undefined
     const provenance = {
       source: 'ATHLETE' as const,
       quality: 'reported' as const,
       observedAt: now.toISOString(),
       period: { startDate: today, endDate: today },
     }
-    const background = consent.athleteReport ? selection.background : undefined
+    const background = consent.athleteReport
+      ? (selection.background ??
+        (savedExperience ? { experience: 'unknown', firstWorkoutEver: null } : undefined))
+      : undefined
     const report = background
       ? athleteReportSchema.parse({
           experience: background.experience,
           firstWorkoutEver: background.firstWorkoutEver,
           provenance,
+          ...(savedExperience ? { previousExperience: savedExperience } : {}),
           ...Object.fromEntries(
             (
               [
@@ -206,10 +235,6 @@ export async function issuePlanExport(
         })
       : undefined
     if (background?.raceOrTestResults?.some((r) => r.date > today)) throw new PlanStateError()
-    const profile = await tx.athleteProfile.findUnique({
-      where: { userId },
-      select: { measurementSystem: true },
-    })
     const priorPlans = await tx.planRevision.count({ where: ownedWhere(owner, {}) })
     const common = {
       schemaVersion: 1,

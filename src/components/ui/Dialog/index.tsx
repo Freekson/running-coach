@@ -18,6 +18,7 @@ export type DialogProps = {
   icon?: ReactNode
   iconTone?: 'neutral' | 'success' | 'error'
   size?: 'default' | 'wide'
+  scroll?: 'dialog' | 'body'
   className?: string
   children: ReactNode
   actions?: ReactNode
@@ -32,6 +33,7 @@ export function Dialog({
   icon,
   iconTone = 'neutral',
   size = 'default',
+  scroll = 'dialog',
   className,
   children,
   actions,
@@ -64,7 +66,12 @@ export function Dialog({
   return (
     <dialog
       ref={dialog}
-      className={[styles.dialog, size === 'wide' && styles.wide, className]
+      className={[
+        styles.dialog,
+        size === 'wide' && styles.wide,
+        scroll === 'body' && styles.bodyScroll,
+        className,
+      ]
         .filter(Boolean)
         .join(' ')}
       aria-labelledby={titleId}
@@ -121,7 +128,7 @@ export function Dialog({
             {description}
           </p>
         )}
-        {children && <div>{children}</div>}
+        {children && <div className={styles.body}>{children}</div>}
         {actions && <footer className={styles.actions}>{actions}</footer>}
       </div>
     </dialog>

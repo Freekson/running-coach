@@ -19,15 +19,25 @@ Open **Create training plan** from `/app/training`. The authenticated nested rou
    Existing goals, profile defaults and PlanDraft
    records are reused. Opening this creation route never turns an existing
    approved plan into a refresh draft.
-2. **Export / Chat / Import:** review default-selected core running data and
-   background, change category choices, and opt in separately to recovery or
-   limitations/fatigue. Inspect the
-   exact request and stored training evidence, and copy the prompt or download
-   the request JSON. Follow the instructions in ChatGPT and upload or paste the
-   response JSON. Uploading only fills the response field. **Validate and preview**
+2. **Export / Chat / Import:** follow three numbered instructions to copy the
+   request, send it to ChatGPT and import `training-plan.json`. **Copy prompt**
+   prepares the request and copies it in one click; **Download JSON** is an
+   alternative. A compact automatic-context summary and **Preview exact shared
+   data** disclose the request. The preview, copy and download actions share one
+   wrapping row. **Optional health data** shows both sensitive
+   recovery and saved-note opt-ins directly. There is no core-category checklist, manual
+   context form or race/result/date/pace input in Step 2. Exact
+   prompt/request inspection opens a dialog only on demand, including the manual
+   copy fallback if clipboard access fails. Raw JSON, UUID/bytes and diagnostic
+   tables do not occupy the default screen. File upload is first; **Paste JSON
+   instead** opens the text fallback. Uploading only fills the response field.
+   **Continue** in the shared step footer
    performs owner-scoped schema, semantic, freshness and workload validation.
    Blocking errors show their paths and recovery guidance; repairable errors
    provide a selectable, copyable repair prompt.
+   **Back to Goal & Schedule** retains selections, the current request and response.
+   Steps 1 and 2 share the step counter and Continue footer layout. **Save & exit**
+   appears only in step 1.
 3. **Preview / Approve:** review the full-goal macro phases, every local calendar
    date in the detail window, canonical workout steps/targets, weekly estimates,
    imported notes and computed load warnings. Acknowledge every warning, then
@@ -45,18 +55,19 @@ supports [approved-plan refresh](plan-refresh.md) through RUN-38's separate entr
 
 ## Persistence and authorization
 
-Current running background is collected in its own section in step 1: New to
-running (the form default), Returning after a break or Currently training regularly.
-The default is visible for the athlete to review and change; it is not derived
-from Garmin coverage. The backend still accepts unknown in older contracts and
-withheld data. Restoring an old Unknown selection returns to step 1 with the
-novice default; an export that included the old background must be prepared again.
+Current running background is collected once in step 1: Not specified (unknown),
+New to running, Returning after a break or Currently training regularly. Unknown
+stays unknown when no selection exists or a draft is restored; missing Garmin
+history never supplies novice status. Existing selections are retained.
 The removed first-ever control adds no inference: new answers retain
 `firstWorkoutEver: null`; explicitly reported values in older drafts remain intact.
 Step 2 includes this background when the athlete-report category is selected,
 which is the fresh-form default for RUN-89. Saved opt-outs remain excluded.
-Additional optional context stays there; pain/fatigue and recovery have separate
-opt-in choices.
+Pain/fatigue notes and recovery have separate opt-in choices. The retired manual
+context and race fields are not rendered, even in collapsed panels. Restoring
+legacy form state discards those unsupported inputs and invalidates requests that
+used them, keeping the schedule, consent choices, saved sensitive notes and response
+text. New requests use persisted running evidence and supported profile preferences.
 
 Unsaved schedule edits, optional background/consent choices, the current export,
 response text and current step are saved in browser localStorage under an

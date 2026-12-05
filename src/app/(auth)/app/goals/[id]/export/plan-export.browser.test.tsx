@@ -11,6 +11,12 @@ vi.mock('@/components/ui/Toast', () => ({ useToast: () => notify }))
 const notifications = () => notify.mock.calls.map((call) => call[1]).join('\n')
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+HTMLDialogElement.prototype.showModal = function () {
+  this.setAttribute('open', '')
+}
+HTMLDialogElement.prototype.close = function () {
+  this.removeAttribute('open')
+}
 const setup: ExportSetup = {
   goalName: 'Synthetic trail goal',
   goalDate: '2027-01-01',
@@ -39,6 +45,10 @@ const onPreview = vi.fn(),
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.clearAllMocks()
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  })
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -83,31 +93,37 @@ it('selects useful running data by default but exports only after explicit prepa
     [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].filter(
       (el) => el.checked,
     ),
-  ).toHaveLength(4)
+  ).toHaveLength(0)
   expect(checkbox('pain, fatigue').checked).toBe(false)
   expect(checkbox('stored sleep').checked).toBe(false)
-  expect(container.textContent).toContain('Uncheck any category below to exclude it')
-  expect(container.textContent).toContain('Nothing is sent to ChatGPT')
+  expect(checkbox('stored sleep').closest('details')).toBeNull()
+  expect(container.textContent).toContain('Optional health data')
   expect(onPreview).not.toHaveBeenCalled()
-  expect(container.querySelector('#experience')?.textContent).toContain('New to running')
+  expect(container.querySelector('#experience')?.textContent).toContain('Not specified')
   await click(container.querySelector('#experience')!)
   expect(
     [...container.querySelectorAll('[role="option"]')].map((option) => option.textContent),
-  ).toEqual(['New to running', 'Returning after a break', 'Currently training regularly'])
+  ).toEqual([
+    'Not specified',
+    'New to running',
+    'Returning after a break',
+    'Currently training regularly',
+  ])
   await click([...container.querySelectorAll<HTMLElement>('[role="option"]')][0])
   expect(container.querySelector('#plan-start')).toBeNull()
   expect(container.textContent).not.toContain('Advanced strategy dates')
   expect(container.querySelector('#first-ever')).toBeNull()
   expect(container.querySelectorAll('[aria-pressed="true"]')).toHaveLength(3)
-  expect(button('Copy Prompt')).toBeUndefined()
+  expect(button('Copy prompt')).toBeDefined()
   await preview()
   expect(onPreview).toHaveBeenCalledWith(
     expect.objectContaining({
       consent: defaultExportConsent,
-      background: { experience: 'new_runner', firstWorkoutEver: null },
+      background: { experience: 'unknown', firstWorkoutEver: null },
     }),
   )
-  expect(container.textContent).toContain('Missing Garmin records do not prove inactivity')
+  expect(container.textContent).not.toContain('Recorded history coverage')
+  expect(notify).toHaveBeenCalledWith('success', 'Copied!', 'plan-request-copy')
 })
 
 it('passes the browser timezone when opening a request without a saved setup', async () => {
@@ -174,7 +190,9 @@ it('retains an existing strategy start without exposing an Advanced settings sec
     ),
   )
   expect(container.querySelector('#plan-start')).toBeNull()
-  expect(container.querySelector('details')).toBeNull()
+  expect(checkbox('stored sleep').closest('fieldset')?.querySelector('legend')?.textContent).toBe(
+    'Optional health data',
+  )
   await preview()
   expect(onSchedule).not.toHaveBeenCalled()
   expect(onPreview).toHaveBeenCalledWith(
@@ -183,18 +201,16 @@ it('retains an existing strategy start without exposing an Advanced settings sec
     }),
   )
 })
-it('invalidates the previous export immediately when consent changes', async () => {
+it('invalidates the request when optional recovery consent changes', async () => {
   await preview()
-  expect(button('Copy Prompt')).toBeDefined()
-  await click(checkbox('Include my saved running background'))
-  expect(button('Copy Prompt')).toBeUndefined()
-  expect(container.querySelector('#experience')).not.toBeNull()
+  await click(checkbox('stored sleep'))
   await preview()
-  expect(onPreview.mock.calls.at(-1)![0].background).toBeUndefined()
-  await click(checkbox('Include my saved running background'))
+  expect(onPreview.mock.calls.at(-1)![0].consent.recovery).toBe(true)
+  await click(checkbox('stored sleep'))
   await preview()
+  expect(onPreview.mock.calls.at(-1)![0].consent.recovery).toBe(false)
   expect(onPreview.mock.calls.at(-1)![0].background).toEqual({
-    experience: 'new_runner',
+    experience: 'unknown',
     firstWorkoutEver: null,
   })
 })
@@ -314,34 +330,53 @@ it('preserves saved opt-outs instead of reapplying new defaults on restore', asy
   expect(onPreview.mock.calls[0][0].background).toBeUndefined()
 })
 
-it('invalidates both share actions when running history is excluded and clears dependent HR/lap choices', async () => {
+it('keeps legacy core exclusions until the owner explicitly includes core data again', async () => {
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="legacy-core"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={setup}
+        initialState={{
+          consent: {
+            ...defaultExportConsent,
+            recordedActivityMetrics: false,
+            activityHeartRate: false,
+            recordedLaps: false,
+            athleteReport: false,
+          },
+          background: { experience: 'unknown', firstWorkoutEver: null },
+          start: '2026-11-17',
+          length: '28',
+          race: { date: '', distance: '', seconds: '', kind: 'race' },
+        }}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  expect(container.textContent).toContain('saved data exclusions')
   await preview()
-  await click(checkbox('recorded running distance'))
-  expect(button('Copy Prompt')).toBeUndefined()
-  expect(button('Download JSON')).toBeUndefined()
-  expect(checkbox('heart rate paired').checked).toBe(false)
-  expect(checkbox('heart rate paired').disabled).toBe(true)
-  expect(checkbox('stored lap splits').checked).toBe(false)
-  expect(checkbox('stored lap splits').disabled).toBe(true)
+  expect(onPreview.mock.calls.at(-1)![0].consent.recordedActivityMetrics).toBe(false)
+  await click(button('Include core running data'))
+  expect(onPreview).toHaveBeenCalledTimes(1)
   await preview()
-  expect(onPreview.mock.calls.at(-1)![0].consent).toMatchObject({
-    recordedActivityMetrics: false,
-    activityHeartRate: false,
-    recordedLaps: false,
-    recovery: false,
-    limitationsOrFatigue: false,
-  })
+  expect(onPreview).toHaveBeenCalledTimes(2)
+  expect(onPreview.mock.calls.at(-1)![0].consent).toEqual(defaultExportConsent)
 })
 it('copies the full prompt, downloads exactly the preview JSON and supports clipboard failure', async () => {
   const copy = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
   await preview()
-  await click(button('Copy Prompt'))
+  await click(button('Copy prompt'))
   expect(copy).toHaveBeenCalledWith(artifact.prompt)
   copy.mockRejectedValue(new Error('denied'))
-  await click(button('Copy Prompt'))
+  await click(button('Copy prompt'))
   expect(notifications()).toContain('Select and copy')
-  expect(container.querySelector<HTMLTextAreaElement>('#copy-prompt')?.value).toBe(artifact.prompt)
+  expect(container.querySelector('dialog pre')?.textContent).toBe(artifact.prompt)
+  await click(button('Close'))
   const objectUrl = vi.fn().mockReturnValue('blob:synthetic')
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: objectUrl })
   const revoke = vi.fn()
@@ -362,9 +397,153 @@ it('shows safe errors and disables the action during a pending preview', async (
     }),
   )
   await preview()
-  expect(button('Prepare export preview').disabled).toBe(true)
+  expect(button('Copy prompt').disabled).toBe(true)
   await act(async () => resolve({ success: false, error: 'Reload the draft.' }))
   expect(notify).toHaveBeenLastCalledWith('error', 'Reload the draft.', 'plan-creation-error')
   expect(container.querySelector('[role=alert]')).toBeNull()
-  expect(button('Copy Prompt')).toBeUndefined()
+  expect(button('Copy prompt')).toBeDefined()
+})
+
+it('prepares and copies in one click while keeping technical data out of the default screen', async () => {
+  for (const text of [
+    'Included categories',
+    'Additional training context',
+    'Dated race or test result',
+    'Previous experience, breaks',
+    'Perceived easy effort',
+    'Cross-training and other workload',
+    'Workout preferences',
+  ]) {
+    expect(container.textContent).not.toContain(text)
+  }
+  for (const id of [
+    'previousExperience',
+    'easyEffort',
+    'crossTraining',
+    'preferredWorkoutTypes',
+    'race-date',
+    'race-distance',
+    'race-seconds',
+    'result-kind',
+  ]) {
+    expect(container.querySelector(`[id="${id}"]`)).toBeNull()
+  }
+  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(2)
+  expect(onPreview).not.toHaveBeenCalled()
+  expect(container.querySelector('pre')).toBeNull()
+  expect(container.querySelector('textarea')).toBeNull()
+  expect(container.textContent).not.toContain('synthetic-request')
+  expect(container.textContent).not.toContain('bytes')
+  await click(button('Copy prompt'))
+  expect(onPreview).toHaveBeenCalledOnce()
+  expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(artifact.prompt)
+  expect(notify).toHaveBeenCalledWith('success', 'Copied!', 'plan-request-copy')
+  expect(container.querySelector('dialog')).toBeNull()
+  expect(container.querySelector('pre')).toBeNull()
+  await click(button('Copy prompt'))
+  expect(onPreview).toHaveBeenCalledOnce()
+})
+
+it('opens exact inspection only on request without copying or downloading', async () => {
+  expect(onPreview).not.toHaveBeenCalled()
+  expect(button('Preview exact shared data').parentElement).toBe(
+    button('Copy prompt').parentElement,
+  )
+  expect(button('Download JSON').parentElement).toBe(button('Copy prompt').parentElement)
+  await click(button('Preview exact shared data'))
+  expect(onPreview).toHaveBeenCalledOnce()
+  const dialog = container.querySelector('dialog')!
+  expect(dialog.open).toBe(true)
+  expect(dialog.querySelector('pre')?.textContent).toBe(artifact.prompt)
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
+  await click(button('Close'))
+  expect(container.querySelector('dialog')).toBeNull()
+})
+
+it('acquires clipboard permission before asynchronous preparation and blocks duplicate clicks', async () => {
+  let finish!: (value: unknown) => void
+  onPreview.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  let clipboardData: Record<string, Promise<Blob>> | undefined
+  vi.stubGlobal(
+    'ClipboardItem',
+    class {
+      constructor(data: Record<string, Promise<Blob>>) {
+        clipboardData = data
+      }
+    },
+  )
+  const write = vi.fn(async () => {
+    await clipboardData?.['text/plain']
+  })
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } })
+  await click(button('Copy prompt'))
+  expect(write).toHaveBeenCalledOnce()
+  expect(onPreview).toHaveBeenCalledOnce()
+  expect(button('Copy prompt').disabled).toBe(true)
+  await click(button('Copy prompt'))
+  expect(write).toHaveBeenCalledOnce()
+  await act(async () => finish({ success: true, value: artifact }))
+  expect(button('Copy prompt').disabled).toBe(false)
+  expect(notify).toHaveBeenCalledWith('success', 'Copied!', 'plan-request-copy')
+})
+
+it('never copies or reports success when request preparation fails', async () => {
+  onPreview.mockResolvedValue({ success: false, error: 'Request could not be prepared.' })
+  await click(button('Copy prompt'))
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
+  expect(notify).not.toHaveBeenCalledWith('success', 'Copied!', expect.anything())
+  expect(container.querySelector('dialog')).toBeNull()
+})
+
+it('retires old manual inputs and stale artifacts while sharing saved sensitive notes only after opt-in', async () => {
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="retired-manual-context"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={setup}
+        initialState={{
+          consent: { ...defaultExportConsent },
+          background: {
+            experience: 'returning_runner',
+            firstWorkoutEver: null,
+            previousExperience: 'OLD-MANUAL-CONTEXT',
+            easyEffort: 'OLD-MANUAL-PACE',
+            limitationsOrFatigue: 'PRIVATE-SAVED-NOTE',
+          },
+          race: { date: '2026-01-01', distance: '5000', seconds: '1500', kind: 'race' },
+          start: '2026-11-17',
+          length: '28',
+          result: { ...artifact, prompt: 'OLD-MANUAL-ARTIFACT' },
+        }}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  expect(container.querySelector('#race-date')).toBeNull()
+  expect(container.querySelector('#easyEffort')).toBeNull()
+  await click(button('Copy prompt'))
+  expect(onPreview).toHaveBeenCalledOnce()
+  expect(onPreview.mock.calls.at(-1)![0].background).toEqual({
+    experience: 'returning_runner',
+    firstWorkoutEver: null,
+  })
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalledWith('OLD-MANUAL-ARTIFACT')
+  await click(checkbox('saved pain'))
+  await click(button('Copy prompt'))
+  expect(onPreview.mock.calls.at(-1)![0].background).toEqual({
+    experience: 'returning_runner',
+    firstWorkoutEver: null,
+    limitationsOrFatigue: 'PRIVATE-SAVED-NOTE',
+  })
+  await click(checkbox('saved pain'))
+  await click(button('Copy prompt'))
+  expect(onPreview.mock.calls.at(-1)![0].background.limitationsOrFatigue).toBeUndefined()
 })

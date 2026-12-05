@@ -118,16 +118,6 @@
   align-items: end;
   gap: 1rem;
 }
-.choice {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--icon-gap);
-  min-height: 2.75rem;
-}
-.choice input {
-  accent-color: var(--color-primary);
-  margin-top: 0.25rem;
-}
 .weekdays {
   border: 0;
   padding: 0;
@@ -167,32 +157,36 @@
 .error {
   color: var(--color-error) !important;
 }
-.preview {
+.optionalHealth {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
+  gap: var(--card-gap);
+  padding: 0;
   min-width: 0;
+  margin: 0;
+  border: 0;
+
+  legend {
+    margin-bottom: var(--card-gap);
+    font-weight: var(--type-weight-semibold);
+  }
+}
+.savedExclusions {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+}
+.screen .exactData {
+  max-width: 100%;
+  max-height: none;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  font-size: var(--type-size-caption);
+  font-family: var(--font-mono);
 }
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem;
-}
-.tableWrap {
-  overflow-x: auto;
-  table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-  th,
-  td {
-    padding: 0.75rem;
-    text-align: left;
-    border-bottom: 1px solid var(--color-border);
-    font-variant-numeric: tabular-nums;
-  }
-  caption {
-    text-align: left;
-    color: var(--color-text-muted);
-  }
 }

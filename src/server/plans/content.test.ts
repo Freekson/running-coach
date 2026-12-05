@@ -12,6 +12,29 @@ import { contentFixture, constraintsFixture, definitionFixture } from './fixture
 vi.mock('server-only', () => ({}))
 
 describe('plan persistence content', () => {
+  it('allows new same-day sessions only when explicitly creating an initial plan', () => {
+    const content = contentFixture()
+    content.workouts[0].scheduledDate = '2090-01-01'
+    const constraints = { ...constraintsFixture, timezone: 'Asia/Tokyo' }
+    const now = new Date('2089-12-31T15:01:00Z')
+    expect(() => mergePlanWorkouts([], content, constraints, [], now)).toThrow(PlanValidationError)
+    expect(
+      mergePlanWorkouts([], content, constraints, [], now, { allowNewToday: true })[0]
+        .scheduledDate,
+    ).toBe('2090-01-01')
+    content.workouts[0].scheduledDate = '2089-12-31'
+    expect(() =>
+      mergePlanWorkouts([], content, constraints, [], now, { allowNewToday: true }),
+    ).toThrow(PlanValidationError)
+    const previous = { ...content.workouts[0], scheduledDate: '2090-01-01', timezone: 'Asia/Tokyo' }
+    content.workouts[0] = {
+      ...previous,
+      definition: { ...previous.definition, name: 'Changed existing session' },
+    }
+    expect(() =>
+      mergePlanWorkouts([previous], content, constraints, [], now, { allowNewToday: true }),
+    ).toThrow(PlanValidationError)
+  })
   it('normalizes UUIDs before duplicate validation', () => {
     const c = contentFixture()
     const id = c.workouts[0].workoutId

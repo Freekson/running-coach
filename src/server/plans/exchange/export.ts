@@ -38,6 +38,7 @@ import {
 import { buildTrainingEvidence, readTrainingEvidence } from './evidence'
 import { createPlanExchangePackage, PLAN_EXCHANGE_OUTPUT_INSTRUCTIONS } from './package'
 import { readStoredActivityCoverage, readStoredRecovery } from './stored-context'
+import { PlanExportValidationError } from './export-errors'
 import {
   assertRefreshGoalHorizon,
   projectCommitment,
@@ -147,6 +148,12 @@ export async function issuePlanExport(
     const constraints = constraintsFromDraft(draft)
     const timezone = constraints.timezone
     const today = healthLocalDay(now.toISOString(), timezone)
+    const window = selection.allowedDetailWindow
+    const windowDays = (Date.parse(window.endDate) - Date.parse(window.startDate)) / 86400000 + 1
+    if (window.startDate < today) throw new PlanExportValidationError('start_date')
+    if (draft.baseRevisionId && window.startDate === today)
+      throw new PlanExportValidationError('refresh_start_date')
+    if (windowDays < 14 || windowDays > 28) throw new PlanExportValidationError('window_length')
     // A legacy browser draft may contain an explicit novice selection that has
     // not reached the new profile field. It may tighten safety, never override
     // a stored novice report with an unverified claim of experience.
@@ -167,13 +174,12 @@ export async function issuePlanExport(
         create: { userId, runningBackground: 'new_runner' },
         update: { runningBackground: 'new_runner' },
       })
-    const window = selection.allowedDetailWindow
-    if (
-      !draft.baseRevisionId &&
-      ((constraints.startDate && window.startDate < constraints.startDate) ||
-        (goal.targetDate && window.endDate > goal.targetDate.toISOString().slice(0, 10)))
-    )
-      throw new PlanStateError()
+    if (!draft.baseRevisionId) {
+      if (constraints.startDate && window.startDate < constraints.startDate)
+        throw new PlanExportValidationError('strategy_start')
+      if (goal.targetDate && window.endDate > goal.targetDate.toISOString().slice(0, 10))
+        throw new PlanExportValidationError('goal_date')
+    }
     const consent = {
       ...selection.consent,
       activityHeartRate:
@@ -261,7 +267,8 @@ export async function issuePlanExport(
             : {}),
         })
       : undefined
-    if (background?.raceOrTestResults?.some((r) => r.date > today)) throw new PlanStateError()
+    if (background?.raceOrTestResults?.some((r) => r.date > today))
+      throw new PlanExportValidationError('future_result')
     const priorPlans = await tx.planRevision.count({ where: ownedWhere(owner, {}) })
     const common = {
       schemaVersion: 1,

@@ -38,11 +38,23 @@ Open **Create training plan** from `/app/training`. The authenticated nested rou
    **Back to Goal & Schedule** retains selections, the current request and response.
    Steps 1 and 2 share the step counter and Continue footer layout. **Save & exit**
    appears only in step 1.
-3. **Preview / Approve:** review the full-goal macro phases, every local calendar
-   date in the detail window, canonical workout steps/targets, weekly estimates,
-   imported notes and computed load warnings. Acknowledge every warning, then
-   explicitly confirm the plan and click **Approve locally**. Approval saves an
-   immutable local revision. The confirmation is cleared when review inputs change.
+   New plans may start today in the plan timezone. Updates remain future-only.
+   A 14-day initial window from 6 December through 19 December is valid; it does
+   not require moving the goal date. Export reports date, size, optional-field
+   and stored-data validation failures separately, without exposing private values.
+3. **Review & save (RUN-90):** a compact overview shows the goal, full-plan dates,
+   saved weekly schedule and planned time in the first seven days. Structured
+   phases keep their longer notes/strategy behind disclosure. The shared read-only
+   calendar opens canonical steps on click. Significant load concerns are grouped
+   in plain language; informational training notes and ChatGPT prose stay collapsed.
+   One **Save training plan** click explicitly saves the immutable local revision
+   and acknowledges only the warning IDs in that current review. If live server
+   checks return new concerns, they are displayed and another deliberate click is
+   required. No per-warning or final confirmation checkbox is used. The saved view
+   links directly to the created/updated plan, with publication kept separate.
+   The RUN-97 optional assessment recommendation is tied to the first actual
+   imported session, without rewriting its steps or treating a recommendation as
+   an observed result. Assessment completion/calibration remains owned by RUN-98.
 
 Manual ChatGPT exchange is the MVP generation stage and needs no OpenAI API key.
 The generation stage composes the existing export feature independently from the
@@ -62,7 +74,9 @@ history never supplies novice status. Existing selections are retained.
 The removed first-ever control adds no inference: new answers retain
 `firstWorkoutEver: null`; explicitly reported values in older drafts remain intact.
 Step 2 includes this background when the athlete-report category is selected,
-which is the fresh-form default for RUN-89. Saved opt-outs remain excluded.
+which is always included in the current UI. Legacy core-category exclusions are
+reset on restoration and their cached exports are discarded for explicit reissue.
+Optional recovery and sensitive-note choices retain their previous effective values.
 Pain/fatigue notes and recovery have separate opt-in choices. The retired manual
 context and race fields are not rendered, even in collapsed panels. Restoring
 legacy form state discards those unsupported inputs and invalidates requests that
@@ -125,8 +139,8 @@ RUN-33/35/36 migrations and runtime grants must already be deployed.
 The implementation includes action authentication tests, browser interaction and
 restoration tests, local storage validation tests, and guarded PostgreSQL approval
 tests alongside `exchange/import.integration.test.ts`. Cases cover a first-time
-athlete with no goal, invalid responses and repair prompts, warning/confirmation
-gates, unsaved constraints and versions, account switching, file-size limits,
+athlete with no goal, invalid responses and repair prompts, deliberate saves and
+changed-warning retries, unsaved constraints and versions, account switching, file-size limits,
 storage failure, same-draft reopening, cross-user/ADMIN access, wrong nested IDs,
 superseded exports, changed constraints, replay, concurrent approval and preserved
 approved history/publication counts.

@@ -63,7 +63,7 @@ export const MobileChatGPTExchange: Story = {
   ...ChatGPTExchange,
   globals: { viewport: { value: 'mobile1', isRotated: false } },
 }
-export const SavedDataExclusions: Story = {
+export const RestoredCoreDefaults: Story = {
   ...ChatGPTExchange,
   args: { ownerId: 'storybook-run88-saved-exclusions' },
   beforeEach: ({ args }) => {
@@ -204,9 +204,8 @@ export const RefreshReview: Story = {
     <PlanReview
       preview={refreshPreview.preview}
       timezone="Asia/Tokyo"
-      acknowledged={[]}
-      onAcknowledge={() => {}}
-      disabled={false}
+      goalName={wizardGoal.name}
+      sessionsPerWeek={3}
     />
   ),
 }
@@ -234,9 +233,8 @@ export const Review: Story = {
     <PlanReview
       preview={wizardPreview.preview}
       timezone="Asia/Tokyo"
-      acknowledged={[]}
-      onAcknowledge={() => {}}
-      disabled={false}
+      goalName={wizardGoal.name}
+      sessionsPerWeek={3}
     />
   ),
 }
@@ -249,6 +247,48 @@ export const NarrowReview: Story = {
       </div>
     ),
   ],
+}
+
+const demandingPreview = structuredClone(wizardPreview.preview)
+demandingPreview.warnings.push({
+  ...demandingPreview.warnings[0],
+  id: 'fedcba987654fedcba987654',
+  code: 'distance_jump',
+  evidence: {
+    proposed: 50000,
+    observed: 20000,
+    unit: 'm',
+    window: demandingPreview.response.detailWindow,
+  },
+})
+export const SignificantLoadConcern: Story = {
+  render: () => (
+    <PlanReview
+      preview={demandingPreview}
+      timezone="Asia/Tokyo"
+      goalName={wizardGoal.name}
+      sessionsPerWeek={3}
+    />
+  ),
+}
+export const InitialAssessmentRecommendation: Story = {
+  render: () => (
+    <PlanReview
+      preview={wizardPreview.preview}
+      timezone="Asia/Tokyo"
+      goalName={wizardGoal.name}
+      sessionsPerWeek={3}
+      assessmentRecommendation="optional_easy_session"
+    />
+  ),
+}
+export const ReviewAndSave: Story = {
+  args: { ownerId: 'storybook-run90-review' },
+  beforeEach: ({ args }) =>
+    localStorage.setItem(
+      wizardStorageKey(args.ownerId),
+      JSON.stringify({ ...wizardSaved, step: 2 }),
+    ),
 }
 
 export const Loading: Story = { render: () => <PlanWizardSkeleton /> }

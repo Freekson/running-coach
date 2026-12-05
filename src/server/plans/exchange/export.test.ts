@@ -42,6 +42,7 @@ import {
 } from './fixtures'
 import { exportArtifact, getIssuedPlanExport, issuePlanExport } from './export'
 import { RefreshWindowError } from '../transaction'
+import { PlanExportValidationError } from './export-errors'
 import { parsePlanResponseJson } from './package'
 
 const owner = getOwnerContext({ id: fixtureId(900), role: 'USER', email: null })
@@ -705,6 +706,27 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
       ),
     ).toBe(true)
     expect(snapshot.trainingContext.athleteReport).toBeUndefined()
+  })
+  it('distinguishes a past local start from a valid same-day initial window', async () => {
+    vi.setSystemTime(new Date('2026-11-15T15:01:00Z'))
+    const todayWindow = { startDate: '2026-11-16', endDate: '2026-11-29' }
+    const artifact = await issuePlanExport(owner, { ...command, allowedDetailWindow: todayWindow })
+    expect(request(artifact).allowedDetailWindow).toEqual(todayWindow)
+    tx.planExchangeRequest.create.mockClear()
+    vi.setSystemTime(new Date('2026-11-16T15:01:00Z'))
+    await expect(
+      issuePlanExport(owner, { ...command, allowedDetailWindow: todayWindow }),
+    ).rejects.toMatchObject({ code: 'start_date' })
+    expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
+  })
+  it('returns a specific window-length error before building a prompt', async () => {
+    await expect(
+      issuePlanExport(owner, {
+        ...command,
+        allowedDetailWindow: { startDate: '2026-11-16', endDate: '2026-11-20' },
+      }),
+    ).rejects.toBeInstanceOf(PlanExportValidationError)
+    expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
   })
   it('rejects stale versions, unknown owner input and invalid goal/date windows before issuing', async () => {
     await expect(issuePlanExport(owner, { ...command, expectedVersion: 10 })).rejects.toThrow(

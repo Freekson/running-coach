@@ -82,8 +82,16 @@ export const exchangeRequestSchema = z
       ctx.addIssue({ code: 'custom', path, message })
     const window = request.allowedDetailWindow
     const length = days(window.endDate) - days(window.startDate) + 1
-    if (length < 14 || length > 28 || window.startDate <= request.athleteLocalDate)
-      issue(['allowedDetailWindow'], 'Detail window must be 14–28 future local days')
+    if (
+      length < 14 ||
+      length > 28 ||
+      window.startDate < request.athleteLocalDate ||
+      (request.mode === 'refresh' && window.startDate === request.athleteLocalDate)
+    )
+      issue(
+        ['allowedDetailWindow'],
+        'Detail window must be 14–28 local days, starting today or later for a new plan, or tomorrow or later for an update',
+      )
     if (
       request.timezone !== request.draft.constraints.timezone ||
       request.timezone !== request.trainingContext.recentTrainingSummary.timezone ||
@@ -296,12 +304,13 @@ export function responseSchemaForRequest(input: unknown) {
         if (
           entry.scheduledDate < request.allowedDetailWindow.startDate ||
           entry.scheduledDate > request.allowedDetailWindow.endDate ||
-          entry.scheduledDate <= request.athleteLocalDate ||
+          entry.scheduledDate < request.athleteLocalDate ||
+          (response.mode === 'refresh' && entry.scheduledDate === request.athleteLocalDate) ||
           request.lockedDates.includes(entry.scheduledDate)
         )
           issue(
             [key, index, 'scheduledDate'],
-            'Workout must be on an editable future date in the allowed window',
+            'Workout must be on an editable date in the allowed window; updates cannot change today',
           )
       }
     })
@@ -350,7 +359,11 @@ export function responseSchemaForRequest(input: unknown) {
       // protected current-week sessions. Activity samples are separate evidence.
       if (prior?.outcome !== 'missed' && monday >= currentWeek) {
         counts.set(monday, (counts.get(monday) ?? 0) + 1)
-        if (workout.scheduledDate > request.athleteLocalDate) futureWeeks.add(monday)
+        if (
+          workout.scheduledDate > request.athleteLocalDate ||
+          (response.mode === 'initial' && workout.scheduledDate === request.athleteLocalDate)
+        )
+          futureWeeks.add(monday)
       }
       // RUN-33 preserves completed/past history outside the macro period, but an
       // unfinished future prescription must fit even when it cannot be edited.

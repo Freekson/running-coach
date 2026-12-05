@@ -127,18 +127,8 @@ it('RUN-38 reuses the wizard with fixed constraints, inspectable diffs and separ
   await click(button('Continue'))
   expect(host.textContent).toContain('1 created · 0 changed · 1 canceled · 1 unchanged')
   expect(host.textContent).toContain('Changes from the approved revision')
-  expect(button('Approve locally').disabled).toBe(true)
-  const labels = [...host.querySelectorAll('label')].filter((label) => !label.closest('[hidden]'))
-  await click(
-    labels
-      .find((label) => label.textContent?.includes('I reviewed this warning'))!
-      .querySelector('input')!,
-  )
-  await click(
-    labels.find((label) => label.textContent?.includes('I have reviewed'))!.querySelector('input')!,
-  )
-  expect(button('Approve locally').disabled).toBe(false)
-  await click(button('Approve locally'))
+  expect(button('Save updated plan').disabled).toBe(false)
+  await click(button('Save updated plan'))
   expect(props.onApprove).toHaveBeenCalledWith(
     expect.objectContaining({ approve: true }),
     refreshSaved.text,
@@ -289,11 +279,7 @@ it('waits for a delayed file read and approves only the response that was previe
   expect(props.onPreview).toHaveBeenCalledWith(expect.any(Object), replacement)
   expect(host.textContent).toContain('Replacement 40-minute workout')
   expect(host.textContent).toContain('40:00')
-  const confirm = [...host.querySelectorAll('label')]
-    .find((label) => label.textContent?.includes('I have reviewed'))!
-    .querySelector('input')!
-  await click(confirm)
-  await click(button('Approve locally'))
+  await click(button('Save training plan'))
   expect(props.onApprove).toHaveBeenCalledWith(
     expect.objectContaining({ approve: true }),
     replacement,
@@ -326,7 +312,7 @@ it('discards a pending preview when its export inputs are invalidated', async ()
   await click(consent)
   await act(async () => checking.resolve({ success: true, value: wizardPreview }))
   expect(host.textContent).toContain('Step 2: Export / Chat / Import')
-  expect(button('Approve locally')).toBeUndefined()
+  expect(button('Save training plan')).toBeUndefined()
   expect(props.onApprove).not.toHaveBeenCalled()
 })
 
@@ -352,7 +338,7 @@ it.each(['Include stored sleep', 'Include saved pain'])(
       expect.objectContaining({ requestId: wizardArtifact.requestId }),
       wizardSaved.text,
     )
-    expect(host.textContent).toContain('Step 3: Preview / Approve')
+    expect(host.textContent).toContain('Step 3: Review & save')
     expect(props.onApprove).not.toHaveBeenCalled()
   },
 )
@@ -401,7 +387,7 @@ it.each(['Include stored sleep', 'Include saved pain'])(
       expect.objectContaining({ requestId: wizardArtifact.requestId }),
       wizardSaved.text,
     )
-    expect(host.textContent).toContain('Step 3: Preview / Approve')
+    expect(host.textContent).toContain('Step 3: Review & save')
   },
 )
 
@@ -498,27 +484,19 @@ it('guides a user with no goals through unnamed goal creation, constraints, manu
   expect(props.onApprove).not.toHaveBeenCalled()
   await enter(host.querySelector('#plan-response')!, wizardSaved.text)
   await click(button('Continue'))
-  expect(host.textContent).toContain('Step 3: Preview / Approve')
+  expect(host.textContent).toContain('Step 3: Review & save')
   expect(host.textContent).toContain('Gradual base')
   expect(host.querySelector('[aria-label="Rest / recovery day"]')).not.toBeNull()
   expect(host.textContent).toContain('Synthetic easy run')
-  const approve = button('Approve locally')
-  expect(approve.disabled).toBe(true)
-  // Review and approval each have a distinct, visible checkbox.
-  const labels = [...host.querySelectorAll('label')].filter((label) => !label.closest('[hidden]'))
-  await click(
-    labels.find((label) => label.textContent?.includes('I have reviewed'))!.querySelector('input')!,
-  )
-  expect(approve.disabled).toBe(true)
-  await click(
-    labels
-      .find((label) => label.textContent?.includes('I reviewed this warning'))!
-      .querySelector('input')!,
-  )
-  // Changing acknowledgements requires a fresh explicit confirmation.
-  await click(
-    labels.find((label) => label.textContent?.includes('I have reviewed'))!.querySelector('input')!,
-  )
+  const approve = button('Save training plan')
+  const footer = host.querySelector('footer')!
+  expect(footer.textContent).toContain('Step 3 of 3')
+  expect(button('Back to ChatGPT').closest('footer')).toBe(footer)
+  expect(approve.closest('footer')).toBe(footer)
+  expect(approve.disabled).toBe(false)
+  expect(
+    [...host.querySelectorAll('input[type="checkbox"]')].filter((el) => !el.closest('[hidden]')),
+  ).toHaveLength(0)
   await click(approve)
   expect(props.onApprove).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -527,7 +505,7 @@ it('guides a user with no goals through unnamed goal creation, constraints, manu
     }),
     wizardSaved.text,
   )
-  expect(host.textContent).toContain('Plan approved locally')
+  expect(host.textContent).toContain('Training plan saved')
   expect(window.localStorage.getItem(wizardStorageKey(wizardOwner))).toBeNull()
   expect(window.localStorage.getItem(wizardGoalStorageKey(wizardOwner, wizardGoal.id))).toBeNull()
 })
@@ -558,13 +536,55 @@ it('restores response text after a failed validation and keeps a repair prompt a
   await act(async () => root.render(<PlanWizard {...props} />))
   expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
 })
-it('restores review input but requires revalidation and fresh acknowledgements', async () => {
+it('restores review input but requires revalidation before an explicit save', async () => {
   await render({ ...wizardSaved, step: 3 })
-  expect(button('Approve locally')).toBeUndefined()
+  expect(button('Save training plan')).toBeUndefined()
   expect(props.onPreview).not.toHaveBeenCalled()
   await click(button('Revalidate saved response'))
-  expect(button('Approve locally').disabled).toBe(true)
+  expect(button('Save training plan').disabled).toBe(false)
   expect(props.onApprove).not.toHaveBeenCalled()
+})
+it('requires another deliberate save if the server returns new load concerns', async () => {
+  const updated = structuredClone(wizardPreview)
+  updated.preview.warnings = [
+    {
+      ...updated.preview.warnings[0],
+      id: 'fedcba987654fedcba987654',
+      code: 'frequency_jump',
+      message: 'New running-frequency concern',
+    },
+  ]
+  updated.preview.review.unacknowledgedWarningIds = [updated.preview.warnings[0].id]
+  props.onApprove = vi
+    .fn()
+    .mockResolvedValueOnce({ success: true, value: { approved: false, validation: updated } })
+    .mockResolvedValueOnce({
+      success: true,
+      value: { approved: true, planId: 'plan', revisionId: 'revision', revisionNumber: 1 },
+    })
+  await render()
+  await click(button('Continue'))
+  expect(props.onApprove).not.toHaveBeenCalled()
+  await click(button('Save training plan'))
+  expect(props.onApprove).toHaveBeenCalledTimes(1)
+  expect(host.textContent).toContain('More running days')
+  expect(host.textContent).not.toContain('Training plan saved')
+  expect(props.onApprove).toHaveBeenLastCalledWith(
+    expect.objectContaining({ acknowledgedWarningIds: [wizardPreview.preview.warnings[0].id] }),
+    wizardSaved.text,
+  )
+  await click(button('Save training plan'))
+  expect(props.onApprove).toHaveBeenCalledTimes(2)
+  expect(props.onApprove).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      approve: true,
+      acknowledgedWarningIds: [updated.preview.warnings[0].id],
+    }),
+    wizardSaved.text,
+  )
+  expect(host.querySelector('a[href="/app/training/plan/plan"]')?.textContent).toBe(
+    'View training plan',
+  )
 })
 it('keeps one account draft out of another account session', async () => {
   await render()
@@ -586,20 +606,7 @@ it('preserves the draft on approval failure and explains storage failures', asyn
     .mockResolvedValue({ success: false, error: 'Draft changed. Reopen and export again.' })
   await render()
   await click(button('Continue'))
-  const visibleLabels = [...host.querySelectorAll('label')].filter(
-    (label) => !label.closest('[hidden]'),
-  )
-  await click(
-    visibleLabels
-      .find((label) => label.textContent?.includes('I reviewed this warning'))!
-      .querySelector('input')!,
-  )
-  await click(
-    visibleLabels
-      .find((label) => label.textContent?.includes('I have reviewed'))!
-      .querySelector('input')!,
-  )
-  await click(button('Approve locally'))
+  await click(button('Save training plan'))
   expect(notifications()).toContain('Draft changed')
   expect(JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!).text).toBe(
     wizardSaved.text,
@@ -654,7 +661,7 @@ it.each([2, 3] as const)(
       }),
       wizardSaved.text,
     )
-    expect(host.textContent).toContain('Step 3: Preview / Approve')
+    expect(host.textContent).toContain('Step 3: Review & save')
     expect(props.onApprove).not.toHaveBeenCalled()
   },
 )

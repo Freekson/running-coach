@@ -125,6 +125,49 @@ it('selects useful running data by default but exports only after explicit prepa
   expect(container.textContent).not.toContain('Recorded history coverage')
   expect(notify).toHaveBeenCalledWith('success', 'Copied!', 'plan-request-copy')
 })
+it.each(['initial', 'refresh'] as const)(
+  'handles a today-starting 6–19 December window correctly for %s mode',
+  async (mode) => {
+    await act(async () =>
+      root.render(
+        <PlanExportScreen
+          key="same-day"
+          goalId="synthetic-goal"
+          goalName={setup.goalName}
+          initialSetup={{
+            ...setup,
+            mode,
+            today: '2026-12-06',
+            goalDate: '2026-12-19',
+            constraints: { ...setup.constraints, startDate: '2026-12-06' },
+          }}
+          initialState={{
+            length: '14',
+            start: '2026-12-06',
+            consent: defaultExportConsent,
+            background: { experience: 'unknown', firstWorkoutEver: null },
+            race: { date: '', distance: '', seconds: '', kind: 'race' },
+          }}
+          onOpen={onOpen}
+          onPreview={onPreview}
+          onSchedule={onSchedule}
+        />,
+      ),
+    )
+    await click(button('Copy prompt'))
+    if (mode === 'initial') {
+      expect(onPreview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allowedDetailWindow: { startDate: '2026-12-06', endDate: '2026-12-19' },
+        }),
+      )
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(artifact.prompt)
+    } else {
+      expect(onPreview).not.toHaveBeenCalled()
+      expect(notifications()).toContain('tomorrow onward for this update')
+    }
+  },
+)
 
 it('passes the browser timezone when opening a request without a saved setup', async () => {
   onOpen.mockResolvedValueOnce({ success: true, value: setup })
@@ -290,7 +333,7 @@ it('offers schedule recovery only after a server failure and retains running bac
   )
 })
 
-it('preserves saved opt-outs instead of reapplying new defaults on restore', async () => {
+it('always includes core data on restore while preserving optional health opt-outs', async () => {
   const consent = {
     recordedActivityMetrics: false,
     activityHeartRate: false,
@@ -326,11 +369,11 @@ it('preserves saved opt-outs instead of reapplying new defaults on restore', asy
   ).toBe(false)
   expect(onPreview).not.toHaveBeenCalled()
   await preview()
-  expect(onPreview).toHaveBeenCalledWith(expect.objectContaining({ consent }))
-  expect(onPreview.mock.calls[0][0].background).toBeUndefined()
+  expect(onPreview).toHaveBeenCalledWith(expect.objectContaining({ consent: defaultExportConsent }))
+  expect(onPreview.mock.calls[0][0].background.experience).toBe('returning_runner')
 })
 
-it('keeps legacy core exclusions until the owner explicitly includes core data again', async () => {
+it('removes the core-data button and restores core data without enabling optional health data', async () => {
   await act(async () =>
     root.render(
       <PlanExportScreen
@@ -357,14 +400,20 @@ it('keeps legacy core exclusions until the owner explicitly includes core data a
       />,
     ),
   )
-  expect(container.textContent).toContain('saved data exclusions')
+  expect(container.textContent).not.toContain('saved data exclusions')
+  expect(button('Include core running data')).toBeUndefined()
+  expect(checkbox('pain, fatigue').disabled).toBe(false)
+  expect(checkbox('pain, fatigue').checked).toBe(false)
   await preview()
-  expect(onPreview.mock.calls.at(-1)![0].consent.recordedActivityMetrics).toBe(false)
-  await click(button('Include core running data'))
+  expect(onPreview.mock.calls.at(-1)![0].consent).toEqual(defaultExportConsent)
+  await click(checkbox('pain, fatigue'))
   expect(onPreview).toHaveBeenCalledTimes(1)
   await preview()
   expect(onPreview).toHaveBeenCalledTimes(2)
-  expect(onPreview.mock.calls.at(-1)![0].consent).toEqual(defaultExportConsent)
+  expect(onPreview.mock.calls.at(-1)![0].consent).toEqual({
+    ...defaultExportConsent,
+    limitationsOrFatigue: true,
+  })
 })
 it('copies the full prompt, downloads exactly the preview JSON and supports clipboard failure', async () => {
   const copy = vi.fn().mockResolvedValue(undefined)

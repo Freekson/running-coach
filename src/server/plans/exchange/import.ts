@@ -137,7 +137,11 @@ export async function previewPlanImport(
         throw new PlanConflictError()
       const now = new Date()
       const today = healthLocalDay(now.toISOString(), request.timezone)
-      if (request.allowedDetailWindow.startDate <= today) throw new PlanConflictError()
+      if (
+        request.allowedDetailWindow.startDate < today ||
+        (request.mode === 'refresh' && request.allowedDetailWindow.startDate === today)
+      )
+        throw new PlanConflictError()
       const savedRows = base
         ? await tx.planRevisionWorkout.findMany({
             where: ownedWhere(owner, { revisionId: base.id, planId: base.planId }),
@@ -195,8 +199,11 @@ export async function previewPlanImport(
           )
         if (
           'scheduledDate' in entry &&
-          (entry.scheduledDate <=
+          (entry.scheduledDate <
             healthLocalDay(now.toISOString(), old?.timezone ?? request.timezone) ||
+            (response.mode === 'refresh' &&
+              entry.scheduledDate ===
+                healthLocalDay(now.toISOString(), old?.timezone ?? request.timezone)) ||
             lockedDates.has(entry.scheduledDate))
         )
           errors.push(
@@ -227,7 +234,9 @@ export async function previewPlanImport(
         base ? z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan : undefined,
         currentGoal.targetDate,
       )
-      assertFeasibleProgression(feasibility, proposal.workouts)
+      assertFeasibleProgression(feasibility, proposal.workouts, {
+        includeToday: response.mode === 'initial',
+      })
       if (response.mode === 'refresh') result.preview.refresh = proposal.refresh
       return result
     }

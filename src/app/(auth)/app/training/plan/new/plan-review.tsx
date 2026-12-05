@@ -1,34 +1,62 @@
-import { CalendarDays, Layers, TriangleAlert } from 'lucide-react'
+'use client'
+
+import { CalendarDays, Layers, TriangleAlert, Flag } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
+import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { calendarToday } from '@/lib/training-calendar'
+import { addHealthDays } from '@/lib/health-history'
+import { formatLocalDate } from '@/lib/local-date-format'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
+import type { MeasurementSystem } from '@/lib/measurement-system'
+import type { GoalFeasibility } from '@/lib/goal-feasibility'
 import { ReadOnlyTrainingCalendar } from '@/components/training/TrainingCalendar/read-only-calendar'
 import { WorkoutSteps } from '@/components/training/TrainingCalendar/workout-steps'
-import type { PlanImportResult, RefreshDiff } from '@/lib/plan-import'
-import { formatDuration } from '@/lib/workout-estimate'
+import type { PlanImportResult, RefreshDiff, TrainingWarning } from '@/lib/plan-import'
+import { estimateWorkout, formatDuration } from '@/lib/workout-estimate'
+import { summarizeTrainingChecks } from './plan-review-summary'
 import styles from './plan-wizard.module.scss'
+import reviewStyles from './plan-review.module.scss'
 
 type Preview = Extract<PlanImportResult, { valid: true }>['preview']
+const trainingNotes: Record<string, string> = {
+  limited_history:
+    'Recent running history is limited. Start conservatively and review how the first sessions feel.',
+  recorded_break: 'Recent records may not reflect your current training. Build back gradually.',
+  limited_intensity_evidence:
+    'Available records do not establish precise effort targets. Keep the starting sessions comfortable.',
+  interval_evidence_limited:
+    'Check that the repeated efforts and recoveries are comfortable for your current ability.',
+  pace_comparability: 'Adjust prescribed pace for terrain, weather and how the session feels.',
+  duration_unknown:
+    'Some session durations cannot be estimated from their steps. Check those sessions against your available time.',
+}
+
 export function PlanReview({
   preview,
   timezone,
-  acknowledged,
-  onAcknowledge,
-  disabled,
+  goalName = 'Training goal',
+  sessionsPerWeek,
+  measurementSystem = 'METRIC',
+  assessmentRecommendation,
+  goalAssessment,
 }: {
   preview: Preview
   timezone: string
-  acknowledged: string[]
-  onAcknowledge: (id: string, checked: boolean) => void
-  disabled: boolean
+  goalName?: string
+  sessionsPerWeek?: number
+  measurementSystem?: MeasurementSystem
+  assessmentRecommendation?: GoalFeasibility['assessmentRecommendation']
+  goalAssessment?: GoalFeasibility
 }) {
+  const locale = useBrowserLocale()
   const response = preview.response
   if (response.mode === 'refresh' && !preview.refresh)
     return (
-      <Card>
+      <Card className={styles.stack}>
         <p role="alert">
-          Reload and validate this refresh against the saved revision to inspect its changes.
+          Reload and validate this update against the saved plan to inspect its changes.
         </p>
       </Card>
     )
@@ -37,129 +65,248 @@ export function PlanReview({
     response.mode === 'initial'
       ? response.workouts
       : preview.refresh!.schedule.filter((w) => !w.cancelled)
+  const ordered = [...schedule].sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))
+  const first = ordered[0]
+  const date = (value: string) => formatLocalDate(value, locale)
+  const sessions = (count: number) => `${count} ${count === 1 ? 'session' : 'sessions'}`
+  const distance = (meters: number) =>
+    new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(
+      meters / (measurementSystem === 'IMPERIAL' ? 1609.344 : 1000),
+    ) + (measurementSystem === 'IMPERIAL' ? ' mi' : ' km')
+  const firstWeek = schedule.filter(
+    (w) =>
+      w.scheduledDate >= response.detailWindow.startDate &&
+      w.scheduledDate <= addHealthDays(response.detailWindow.startDate, 6),
+  )
+  const estimates = firstWeek.map((w) => estimateWorkout(w.definition))
+  const duration = estimates.reduce((sum, e) => sum + e.durationSeconds.min, 0)
+  const durationIncomplete = estimates.some(
+    (e) => e.durationSeconds.incomplete || e.durationSeconds.min !== e.durationSeconds.max,
+  )
+  const durationLabel = durationIncomplete
+    ? duration > 0
+      ? `At least ${formatDuration(duration)}`
+      : 'See session details'
+    : formatDuration(duration)
+  const checks = summarizeTrainingChecks(preview.warnings)
+  function comparison(warning: TrainingWarning) {
+    const format = (value: number) =>
+      warning.evidence.unit === 'm'
+        ? distance(value)
+        : warning.evidence.unit === 's'
+          ? formatDuration(value)
+          : warning.evidence.unit === 's/km'
+            ? formatDuration(value) + '/km'
+            : new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value)
+    const proposed = warning.evidence.proposed,
+      observed = warning.evidence.observed
+    return proposed !== null && observed !== null
+      ? `Planned ${format(proposed)} · recent recorded ${format(observed)}`
+      : null
+  }
   return (
-    <>
-      <Card className={styles.stack}>
-        <SectionHeading icon={Layers} title="Full-goal strategy and macro phases" />
-        <p>
-          {macro.startDate} – {macro.endDate}
-        </p>
-        <p>{macro.strategy}</p>
+    <div className={reviewStyles.review}>
+      <Card as="section" className={styles.stack} aria-labelledby="plan-overview-heading">
+        <div className={reviewStyles.cardHeading}>
+          <SectionHeading
+            icon={Flag}
+            title="Your training plan"
+            id="plan-overview-heading"
+            iconVariant="plain"
+          />
+          <ButtonLink href="#plan-review-calendar" variant="secondary">
+            View workouts
+          </ButtonLink>
+        </div>
+        <h3>{goalName}</h3>
+        {goalAssessment?.status === 'caution' && <p role="status">{goalAssessment.message}</p>}
+        <dl className={reviewStyles.overview}>
+          <div>
+            <dt>Full plan</dt>
+            <dd>
+              {date(macro.startDate)} – {date(macro.endDate)}
+            </dd>
+          </div>
+          <div>
+            <dt>Training schedule</dt>
+            <dd>
+              {sessionsPerWeek ? `${sessions(sessionsPerWeek)}/week` : sessions(schedule.length)}
+            </dd>
+          </div>
+          <div>
+            <dt>Planned first 7 days</dt>
+            <dd>
+              {durationLabel}
+              <small>{sessions(firstWeek.length)}</small>
+            </dd>
+          </div>
+        </dl>
+      </Card>
+      <Card as="section" className={styles.stack} aria-labelledby="plan-phases-heading">
+        <SectionHeading
+          icon={Layers}
+          title="Training phases"
+          id="plan-phases-heading"
+          iconVariant="plain"
+        />
         {preview.refresh && (
-          <p>The approved macro strategy is preserved. Refresh changes near-term workouts only.</p>
+          <p>Your approved strategy stays the same. This update changes upcoming workouts.</p>
         )}
-        <ol>
+        <ol className={reviewStyles.phases}>
           {macro.phases.map((phase, index) => (
             <li key={index}>
-              <h3>{phase.label}</h3>
-              <p>
-                {phase.startDate} – {phase.endDate}
-              </p>
-              <p>{phase.notes}</p>
+              <span className={reviewStyles.phaseNumber} aria-hidden="true">
+                {index + 1}
+              </span>
+              <div>
+                <h3>{phase.label}</h3>
+                <p>
+                  {date(phase.startDate)} – {date(phase.endDate)}
+                </p>
+                {phase.notes && (
+                  <details>
+                    <summary>Phase details</summary>
+                    <p>{phase.notes}</p>
+                  </details>
+                )}
+              </div>
             </li>
           ))}
         </ol>
+        {macro.strategy && (
+          <details className={reviewStyles.prose}>
+            <summary>Read training strategy</summary>
+            <p>{macro.strategy}</p>
+          </details>
+        )}
       </Card>
+      {checks.concerns.length > 0 && (
+        <Card as="section" className={styles.stack} aria-labelledby="plan-concerns-heading">
+          <SectionHeading
+            icon={TriangleAlert}
+            title="Check before saving"
+            id="plan-concerns-heading"
+            iconVariant="plain"
+          />
+          <ul className={reviewStyles.concerns}>
+            {checks.concerns.map((concern) => (
+              <li key={concern.warnings[0].id}>
+                <h3>{concern.title}</h3>
+                <p>{concern.message}</p>
+                <details>
+                  <summary>View affected training</summary>
+                  <ul>
+                    {concern.warnings.map((warning) => {
+                      const values = comparison(warning)
+                      const affected = ordered.filter((w) =>
+                        warning.workoutIds.includes(w.workoutId),
+                      )
+                      return (
+                        <li key={warning.id}>
+                          {warning.evidence.window && (
+                            <p>
+                              {date(warning.evidence.window.startDate)} –{' '}
+                              {date(warning.evidence.window.endDate)}
+                            </p>
+                          )}
+                          {values && <p>{values}</p>}
+                          {affected.length > 0 && (
+                            <ul>
+                              {affected.map((w) => (
+                                <li key={w.workoutId}>
+                                  {date(w.scheduledDate)} · {w.definition.name}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       {preview.refresh && (
         <Card className={styles.stack}>
-          <SectionHeading icon={Layers} title="Changes from the approved revision" />
+          <SectionHeading
+            icon={Layers}
+            title="Changes from the approved revision"
+            iconVariant="plain"
+          />
           <p>
-            {preview.refresh.retainedOutsideWindow} workouts outside this window are retained.
-            Omitted workouts keep their saved definitions and dates.
+            {preview.refresh.retainedOutsideWindow} workouts outside this window stay unchanged.
           </p>
           <RefreshChanges changes={preview.refresh.changes} />
         </Card>
       )}
-      <Card className={styles.stack}>
-        <SectionHeading icon={CalendarDays} title="Detailed training calendar" />
+      <Card
+        as="section"
+        id="plan-review-calendar"
+        tabIndex={-1}
+        className={styles.stack}
+        aria-labelledby="plan-workouts-heading"
+      >
+        <SectionHeading
+          icon={CalendarDays}
+          title={response.mode === 'initial' ? 'Your first workouts' : 'Upcoming workouts'}
+          id="plan-workouts-heading"
+          iconVariant="plain"
+        />
         <p>
-          {response.detailWindow.startDate} – {response.detailWindow.endDate}. Days marked as rest
-          are inside the proposed window. Totals are shown only when all steps can be estimated.
+          {date(response.detailWindow.startDate)} – {date(response.detailWindow.endDate)} ·{' '}
+          {sessions(schedule.length)}. Select a workout to see its steps.
         </p>
+        {response.mode === 'initial' &&
+          first &&
+          assessmentRecommendation === 'optional_easy_session' && (
+            <aside className={reviewStyles.assessment}>
+              <strong>Start with an easy assessment</strong>
+              <p>
+                First session: {first.definition.name}, {date(first.scheduledDate)}. A short,
+                controlled easy run–walk can help gather current evidence. Check that this first
+                workout suits that purpose, or ask ChatGPT for a gentler starting session.
+              </p>
+              <p>
+                After you choose Garmin Sync now, upcoming workouts can be reviewed with the new
+                evidence. One session does not establish precise training zones.
+              </p>
+            </aside>
+          )}
         <ReadOnlyTrainingCalendar
+          key={preview.requestId}
           workouts={schedule}
           detailWindow={response.detailWindow}
           timezone={timezone}
           today={calendarToday(timezone)}
           proposed
         />
-        <div className={styles.tableWrap}>
-          <table>
-            <caption>Proposed weekly load · {preview.methodVersion}</caption>
-            <thead>
-              <tr>
-                <th scope="col">Week</th>
-                <th scope="col">Sessions</th>
-                <th scope="col">Duration</th>
-                <th scope="col">Distance</th>
-              </tr>
-            </thead>
-            <tbody>
-              {preview.weeks.map((week) => (
-                <tr key={week.startDate}>
-                  <th scope="row">
-                    {week.startDate} – {week.endDate}
-                  </th>
-                  <td>{week.sessions}</td>
-                  <td>
-                    {week.durationIncomplete
-                      ? 'See sessions'
-                      : formatDuration(week.durationSeconds)}
-                  </td>
-                  <td>
-                    {week.distanceIncomplete
-                      ? 'See sessions'
-                      : `${(week.distanceMeters / 1000).toFixed(1)} km`}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-      <Card className={styles.stack}>
-        <SectionHeading icon={TriangleAlert} title="Load warnings and review" />
-        <p>
-          These checks describe recorded evidence and uncertainty. They do not establish that a plan
-          is safe for you. Acknowledge every warning before local approval.
-        </p>
-        {!!response.warnings?.length && (
-          <>
-            <h3>Notes from the imported response</h3>
-            <ul>
-              {response.warnings.map((warning, index) => (
-                <li key={index}>{warning}</li>
-              ))}
-            </ul>
-          </>
+        {(checks.information.length > 0 || !!response.warnings?.length) && (
+          <details className={reviewStyles.prose}>
+            <summary>Additional training notes</summary>
+            {checks.information.length > 0 && (
+              <ul>
+                {[...new Set(checks.information.map((w) => w.code))].map((code) => (
+                  <li key={code}>{trainingNotes[code]}</li>
+                ))}
+              </ul>
+            )}
+            {!!response.warnings?.length && (
+              <details>
+                <summary>Notes from ChatGPT</summary>
+                <ul>
+                  {response.warnings.map((note, index) => (
+                    <li key={index}>{note}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </details>
         )}
-        {!preview.warnings.length && (
-          <p>No load warnings were raised. Explicit plan approval is still required.</p>
-        )}
-        {preview.warnings.map((warning) => (
-          <section key={warning.id} className={styles.day}>
-            <Badge tone="warning">Review required · {warning.confidence} confidence</Badge>
-            <p>{warning.message}</p>
-            <p>
-              Proposed: {warning.evidence.proposed ?? 'Not provided'} · Observed:{' '}
-              {warning.evidence.observed ?? 'No recorded value'} {warning.evidence.unit ?? ''}
-              {warning.evidence.window
-                ? ` · ${warning.evidence.window.startDate} – ${warning.evidence.window.endDate}`
-                : ''}
-            </p>
-            <label className={styles.choice}>
-              <input
-                type="checkbox"
-                checked={acknowledged.includes(warning.id)}
-                disabled={disabled}
-                onChange={(event) => onAcknowledge(warning.id, event.target.checked)}
-              />
-              I reviewed this warning: {warning.code.replaceAll('_', ' ')}
-            </label>
-          </section>
-        ))}
       </Card>
-    </>
+    </div>
   )
 }
 

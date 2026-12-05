@@ -1,5 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { RefreshGoalConflictError, RefreshWindowError } from '@/server/plans/transaction'
+import { z } from 'zod'
+import { PlanExportValidationError } from '@/server/plans/exchange/export-errors'
 vi.mock('server-only', () => ({}))
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),
@@ -65,3 +67,32 @@ it('passes only a session-issued owner and never exposes private errors', async 
   mocks.issue.mockRejectedValue(new Error('PRIVATE-DB-SECRET'))
   expect(JSON.stringify(await previewPlanExportAction({}))).not.toContain('PRIVATE')
 })
+it('shows a precise start-date error without incorrectly suggesting an oversized export', async () => {
+  const error = new PlanExportValidationError('start_date')
+  mocks.issue.mockRejectedValueOnce(error)
+  expect(await previewPlanExportAction({})).toEqual({ success: false, error: error.message })
+  expect(error.message).toContain('choose today or a later date')
+  expect(error.message).not.toContain('size')
+})
+it.each([
+  { path: [], message: 'Copy prompt exceeds byte limit', expected: '256 KiB' },
+  {
+    path: ['trainingContext', 'recentRunSamples', 0],
+    message: 'PRIVATE-HEALTH-VALUE',
+    expected: 'Saved training data',
+  },
+  {
+    path: ['background', 'limitationsOrFatigue'],
+    message: 'PRIVATE-HEALTH-VALUE',
+    expected: '1,000 characters',
+  },
+])(
+  'classifies export validation without leaking values: $expected',
+  async ({ path, message, expected }) => {
+    mocks.issue.mockRejectedValueOnce(new z.ZodError([{ code: 'custom', path, message }]))
+    const response = await previewPlanExportAction({})
+    expect(response.success).toBe(false)
+    if (!response.success) expect(response.error).toContain(expected)
+    expect(JSON.stringify(response)).not.toContain('PRIVATE')
+  },
+)

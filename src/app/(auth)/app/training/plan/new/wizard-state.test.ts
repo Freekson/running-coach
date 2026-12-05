@@ -59,8 +59,48 @@ it('does not reactivate a hidden sensitive choice when restoring an excluded bac
       limitationsOrFatigue: true,
     },
   })
-  expect(restored.consent.athleteReport).toBe(false)
+  expect(restored.consent.athleteReport).toBe(true)
   expect(restored.consent.limitationsOrFatigue).toBe(false)
+})
+it('reissues old core-excluded drafts while preserving optional recovery, schedule and response', () => {
+  const saved = structuredClone(wizardSaved)
+  saved.step = 3
+  const exported = saved.exportState!
+  exported.consent = {
+    ...exported.consent,
+    recordedActivityMetrics: false,
+    activityHeartRate: false,
+    recordedLaps: false,
+    athleteReport: false,
+    recovery: true,
+  }
+  exported.preparedRequest = { consent: exported.consent, artifact: exported.result! }
+  const restored = readWizard({ getItem: () => JSON.stringify(saved) }, 'draft')
+  expect(restored.step).toBe(2)
+  expect(restored.exportState?.consent).toEqual({
+    ...wizardSaved.exportState!.consent,
+    recovery: true,
+  })
+  expect(restored.exportState?.result).toBeUndefined()
+  expect(restored.exportState?.preparedRequest).toBeUndefined()
+  expect(restored.text).toBe(saved.text)
+  expect(restored.setup).toEqual(saved.setup)
+  expect(normalizeExportFormState(restored.exportState!)).toEqual(restored.exportState)
+})
+it('does not reuse cached core-excluded JSON even when the control metadata already includes core data', () => {
+  const saved = structuredClone(wizardSaved)
+  saved.step = 3
+  const exported = saved.exportState!
+  const packet = JSON.parse(exported.result!.json)
+  packet.request.consent.athleteReport = false
+  delete packet.request.trainingContext.athleteReport
+  exported.result!.json = JSON.stringify(packet)
+  exported.preparedRequest = { consent: exported.consent, artifact: exported.result! }
+  const restored = readWizard({ getItem: () => JSON.stringify(saved) }, 'draft')
+  expect(restored.exportState?.result).toBeUndefined()
+  expect(restored.exportState?.preparedRequest).toBeUndefined()
+  expect(restored.text).toBe(saved.text)
+  expect(restored.step).toBe(2)
 })
 it('isolates storage keys by account and handles corrupt or unavailable storage', () => {
   expect(wizardStorageKey(wizardOwner)).not.toBe(wizardStorageKey('another-user'))
@@ -153,7 +193,7 @@ it('keeps invalid schedule edits and malformed response text so validation failu
 })
 
 it.each([false, true])(
-  'preserves unknown background and recoverable request without inventing novice status: %s',
+  'preserves unknown background and reissues only the excluded request: %s',
   (shared) => {
     const saved = {
       ...wizardSaved,
@@ -165,12 +205,15 @@ it.each([false, true])(
       },
     }
     const restored = readWizard({ getItem: () => JSON.stringify(saved) }, 'draft')
-    expect(restored.step).toBe(3)
+    expect(restored.step).toBe(shared ? 3 : 2)
     expect(restored.exportState?.background).toEqual({
       experience: 'unknown',
       firstWorkoutEver: null,
     })
-    expect(restored.exportState?.result).toEqual(wizardSaved.exportState!.result)
+    expect(restored.exportState?.result).toEqual(
+      shared ? wizardSaved.exportState!.result : undefined,
+    )
+    expect(restored.exportState?.consent.athleteReport).toBe(true)
     expect(restored.text).toBe(wizardSaved.text)
   },
 )

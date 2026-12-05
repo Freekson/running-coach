@@ -39,6 +39,22 @@ const feasibility = (context: FeasibilityContext) => ({
   assessment: evaluateGoalFeasibility(goal, context),
 })
 describe('RUN-97 proposed-workout safety, independent of LLM prose', () => {
+  it('checks the starter load of newly created workouts on today as well as future dates', () => {
+    const today = novice.today
+    expect(() =>
+      assertFeasibleProgression(feasibility(novice), [session(today, 15000)], {
+        includeToday: true,
+      }),
+    ).toThrow(GoalFeasibilityError)
+    expect(() =>
+      assertFeasibleProgression(feasibility(novice), [session(today, 3000)], {
+        includeToday: true,
+      }),
+    ).not.toThrow()
+    expect(() =>
+      assertFeasibleProgression(feasibility(novice), [session(today, 15000)]),
+    ).not.toThrow()
+  })
   it('rejects clearly excessive first sessions and weekly totals for a confirmed novice', () => {
     expect(() =>
       assertFeasibleProgression(feasibility(novice), [session('2026-12-07', 15000)]),

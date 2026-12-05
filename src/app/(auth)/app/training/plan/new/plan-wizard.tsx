@@ -171,9 +171,6 @@ function Wizard({
   const [storageFailed, setStorageFailed] = useState(false)
   const [validation, setValidation] = useState<PlanImportResult>()
   const [reviewedResponse, setReviewedResponse] = useState<ReviewedResponse>()
-  const [acknowledged, setAcknowledged] = useState<string[]>([])
-  const [rationale, setRationale] = useState('')
-  const [confirm, setConfirm] = useState(false)
   const [approved, setApproved] = useState<{
     planId: string
     revisionId: string
@@ -246,9 +243,6 @@ function Wizard({
     reviewGeneration.current++
     setValidation(undefined)
     setReviewedResponse(undefined)
-    setAcknowledged([])
-    setRationale('')
-    setConfirm(false)
   }, [])
   const saveExportState = useCallback((exportState: ExportFormState) => {
     setState((previous) => ({ ...previous, exportState }))
@@ -340,18 +334,22 @@ function Wizard({
     }
     switchGoal(next)
   }
-  function command(): ImportCommand | null {
+  function command(approve = false): ImportCommand | null {
     if (!state.setup || !artifact) return null
     return {
       goalId: state.goalId,
       draftId: state.setup.draftId,
       requestId: artifact.requestId,
-      acknowledgedWarningIds: acknowledged,
-      ...(rationale.trim() ? { warningRationale: rationale.trim() } : {}),
+      // Saving acknowledges only the warnings in the current visible review.
+      // The server re-evaluates their content-bound IDs before committing.
+      acknowledgedWarningIds:
+        approve && validation?.valid
+          ? validation.preview.warnings.map((warning) => warning.id)
+          : [],
     }
   }
   async function inspect(approve = false) {
-    const input = command()
+    const input = command(approve)
     if (!input || busy.current || exportPending) return
     if (approve && (!reviewMatches || reviewedResponse?.generation !== reviewGeneration.current)) {
       invalidate()
@@ -364,7 +362,6 @@ function Wizard({
     setPending(true)
     if (!approve) {
       setReviewedResponse(undefined)
-      setConfirm(false)
     }
     try {
       if (approve) {
@@ -375,7 +372,6 @@ function Wizard({
         }
         if (!result.value.approved) {
           setValidation(result.value.validation)
-          setConfirm(false)
           reportError(
             'Approval was not saved. Review the current errors or warnings below and try again.',
           )
@@ -407,7 +403,6 @@ function Wizard({
               }
             : undefined,
         )
-        setConfirm(false)
         if (result.value.valid) setState((previous) => ({ ...previous, step: 3 }))
       }
     } catch {
@@ -447,16 +442,13 @@ function Wizard({
   if (approved)
     return (
       <main className={styles.screen}>
-        <Card>
-          <h1>Plan approved locally</h1>
-          <p>
-            Revision {approved.revisionNumber} is saved. Nothing has been sent to Intervals.icu or
-            Garmin.
-          </p>
-          <p>Publication requires a separate explicit Publish to Intervals.icu action.</p>
-          <ButtonLink href="/app/calendar">View training calendar</ButtonLink>
-          <ButtonLink href={`/app/training/plan/${approved.planId}`} variant="secondary">
-            Inspect saved revisions
+        <Card className={styles.stack}>
+          <h1>Training plan saved</h1>
+          <p>Your {refresh ? 'updated ' : ''}plan is ready in Running Coach.</p>
+          <p>Publish to Intervals.icu separately when you want to send workouts.</p>
+          <ButtonLink href={`/app/training/plan/${approved.planId}`}>View training plan</ButtonLink>
+          <ButtonLink href="/app/calendar" variant="secondary">
+            View training calendar
           </ButtonLink>
           <ButtonLink href="/app/training" variant="secondary">
             Back to Training
@@ -504,17 +496,17 @@ function Wizard({
         </p>
       </header>
       <ol className={styles.steps} aria-label="Plan creation steps">
-        {(
-          [refresh ? 'Plan & window' : 'Goal & schedule', 'ChatGPT', 'Review & approve'] as const
-        ).map((label, index) => (
-          <li
-            key={label}
-            aria-current={state.step === index + 1 ? 'step' : undefined}
-            data-complete={index + 1 < state.step || undefined}
-          >
-            {index + 1}. {label}
-          </li>
-        ))}
+        {([refresh ? 'Plan & window' : 'Goal & schedule', 'ChatGPT', 'Review & save'] as const).map(
+          (label, index) => (
+            <li
+              key={label}
+              aria-current={state.step === index + 1 ? 'step' : undefined}
+              data-complete={index + 1 < state.step || undefined}
+            >
+              {index + 1}. {label}
+            </li>
+          ),
+        )}
       </ol>
       <h2
         ref={heading}
@@ -526,7 +518,7 @@ function Wizard({
           [
             refresh ? 'Approved plan & window' : 'Goal & Training Schedule',
             'Export / Chat / Import',
-            'Preview / Approve',
+            'Review & save',
           ][state.step - 1]
         }
       </h2>
@@ -694,7 +686,7 @@ function Wizard({
           />
         </div>
       )}
-      {assessment && (
+      {assessment && (state.step !== 3 || assessment.status === 'blocked') && (
         <>
           <GoalFeasibilityFeedback assessment={assessment} />
           {assessment.status === 'blocked' && (
@@ -812,14 +804,11 @@ function Wizard({
             <PlanReview
               preview={validation.preview}
               timezone={state.setup?.constraints.timezone ?? 'UTC'}
-              acknowledged={acknowledged}
-              onAcknowledge={(id, checked) => {
-                setConfirm(false)
-                setAcknowledged((previous) =>
-                  checked ? [...previous, id] : previous.filter((value) => value !== id),
-                )
-              }}
-              disabled={pending}
+              goalName={goal?.name}
+              sessionsPerWeek={state.setup?.constraints.sessionsPerWeek}
+              measurementSystem={state.setup?.measurementSystem}
+              assessmentRecommendation={assessment?.assessmentRecommendation}
+              goalAssessment={assessment}
             />
           ) : (
             <Card>
@@ -834,47 +823,10 @@ function Wizard({
           )}
           {validation?.valid && (
             <Card className={styles.stack}>
-              <h3>Explicit local approval</h3>
-              <p>
-                Approval saves an immutable revision in Running Coach. A separate explicit Publish
-                to Intervals.icu action is required to send workouts onward.
+              <p id="plan-save-advisory">
+                AI-generated plans may contain mistakes. Check that the workouts suit your current
+                ability before saving.
               </p>
-              <FormField
-                id="warning-rationale"
-                label="Review notes"
-                optional
-                maxLength={1000}
-                value={rationale}
-                disabled={pending}
-                onChange={(e) => {
-                  setRationale(e.target.value)
-                  setConfirm(false)
-                }}
-              />
-              <label className={styles.choice}>
-                <input
-                  type="checkbox"
-                  checked={confirm}
-                  disabled={pending}
-                  onChange={(e) => setConfirm(e.target.checked)}
-                />
-                I have reviewed the phases, calendar and load warnings and want to approve this plan
-                locally.
-              </label>
-              <Button
-                loading={pending}
-                disabled={
-                  !confirm ||
-                  assessment?.status === 'blocked' ||
-                  !reviewMatches ||
-                  validation.preview.response.mode !== (refresh ? 'refresh' : 'initial') ||
-                  (refresh && !validation.preview.refresh) ||
-                  validation.preview.warnings.some((warning) => !acknowledged.includes(warning.id))
-                }
-                onClick={() => void inspect(true)}
-              >
-                Approve locally
-              </Button>
             </Card>
           )}
         </>
@@ -888,7 +840,6 @@ function Wizard({
                 variant="secondary"
                 disabled={pending}
                 onClick={() => {
-                  setConfirm(false)
                   setState((previous) => ({ ...previous, step: 1 }))
                 }}
               >
@@ -922,18 +873,34 @@ function Wizard({
         </footer>
       )}
       {state.step === 3 && (
-        <div className={styles.actions}>
-          <Button
-            variant="secondary"
-            disabled={pending}
-            onClick={() => {
-              setConfirm(false)
-              setState((previous) => ({ ...previous, step: previous.step === 3 ? 2 : 1 }))
-            }}
-          >
-            Back to ChatGPT
-          </Button>
-        </div>
+        <footer className={styles.setupFooter}>
+          <span>Step 3 of 3</span>
+          <div className={styles.actions}>
+            <Button
+              variant="secondary"
+              disabled={pending}
+              onClick={() => setState((previous) => ({ ...previous, step: 2 }))}
+            >
+              Back to ChatGPT
+            </Button>
+            {validation?.valid && (
+              <Button
+                aria-describedby="plan-save-advisory"
+                loading={pending}
+                disabled={
+                  pending ||
+                  assessment?.status === 'blocked' ||
+                  !reviewMatches ||
+                  validation.preview.response.mode !== (refresh ? 'refresh' : 'initial') ||
+                  (refresh && !validation.preview.refresh)
+                }
+                onClick={() => void inspect(true)}
+              >
+                {refresh ? 'Save updated plan' : 'Save training plan'}
+              </Button>
+            )}
+          </div>
+        </footer>
       )}
     </main>
   )

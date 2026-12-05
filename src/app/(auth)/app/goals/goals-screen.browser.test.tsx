@@ -309,3 +309,44 @@ it('preserves entered values and exposes a safe error when save fails', async ()
   expect(host.querySelector<HTMLInputElement>('input[required]')?.value).toBe(goal.name)
   expect(close).not.toHaveBeenCalled()
 })
+
+it.each(['PERFORMANCE', 'COMPLETION', 'VOLUME', 'CONSISTENCY'] as const)(
+  'creates an unnamed %s goal without browser or application name validation',
+  async (type) => {
+    const save = vi.fn(async () => {})
+    const close = vi.fn()
+    await act(async () => root.render(<GoalForm onSave={save} onClose={close} />))
+    const label = [...host.querySelectorAll('label')].find((item) =>
+      item.textContent?.startsWith('Goal name'),
+    )!
+    const name = host.querySelector<HTMLInputElement>(`input[id="${label.htmlFor}"]`)!
+    expect(label.textContent).toBe('Goal name (optional)')
+    expect(name.required).toBe(false)
+    expect(name.checkValidity()).toBe(true)
+    expect(name.placeholder).toBe('Leave blank to generate a name')
+    expect(document.getElementById(name.getAttribute('aria-describedby')!)?.textContent).toContain(
+      'unique name',
+    )
+    await act(async () => host.querySelector<HTMLInputElement>(`input[value="${type}"]`)!.click())
+    const change = async (suffix: string, value: string) => {
+      const input = host.querySelector<HTMLInputElement>(`input[id$="-${suffix}"]`)!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          value,
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    if (type === 'CONSISTENCY') await change('sessions', '4')
+    else await change('distance', type === 'COMPLETION' ? '21.0975' : '5')
+    if (type === 'PERFORMANCE') await change('time', '00:25:00')
+    // Cover empty and whitespace-only inputs through the actual create form.
+    if (type === 'COMPLETION' || type === 'CONSISTENCY') await change('name', '   ')
+    expect(host.querySelector('form')!.checkValidity()).toBe(true)
+    await act(async () => host.querySelector('form')!.requestSubmit())
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ name: '', type }))
+    expect(close).toHaveBeenCalledOnce()
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  },
+)

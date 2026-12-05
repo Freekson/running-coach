@@ -319,20 +319,24 @@ it('discards a pending preview when its export inputs are invalidated', async ()
   expect(props.onApprove).not.toHaveBeenCalled()
 })
 
-it('guides a user with no goals through goal creation, constraints, manual exchange and explicit approval', async () => {
+it('guides a user with no goals through unnamed goal creation, constraints, manual exchange and explicit approval', async () => {
   props.goals = []
+  props.onCreateGoal = vi.fn().mockResolvedValue({ ...wizardGoal, name: 'Run 12.345 km' })
   await act(async () => root.render(<PlanWizard {...props} />))
   expect(host.textContent).toContain('Step 1: Goal & Training Schedule')
   await click(button('Create a new goal'))
   const dialog = host.querySelector('dialog')!
-  await enter(dialog.querySelector('input[placeholder^="e.g."]')!, 'First synthetic goal')
+  expect(dialog.querySelector<HTMLInputElement>('input[id$="-name"]')!.required).toBe(false)
   await enter(dialog.querySelector('input[type="number"]')!, '12.345')
   await act(async () =>
     dialog
       .querySelector('form')!
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
   )
-  expect(props.onCreateGoal).toHaveBeenCalled()
+  expect(props.onCreateGoal).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '', type: 'PERFORMANCE', distanceKm: '12.345' }),
+  )
+  expect(host.textContent).toContain('Run 12.345 km')
   await click(button('Set training schedule'))
   await submit()
   expect(host.textContent).toContain('Step 2: Export / Chat / Import')

@@ -2,7 +2,8 @@ import 'server-only'
 
 import { Prisma, type Goal } from '@prisma/client'
 import { z } from 'zod'
-import { goalInputSchema, type GoalRecord } from '@/lib/goals'
+import { goalCreationInputSchema, goalInputSchema, type GoalRecord } from '@/lib/goals'
+import { generateGoalName, uniqueGoalName } from '@/lib/goal-name'
 import { getPrismaClient } from '@/server/db/client'
 import { withGoalProgress } from './progress'
 import { readGoalMutationReceipt, readGoalSnapshotMetadata } from './snapshot'
@@ -91,16 +92,35 @@ export async function saveGoal(owner: OwnerContext, input: unknown, id?: string)
   return (await saveGoalWithReceipt(owner, input, id)).value
 }
 
-export async function saveGoalWithReceipt(owner: OwnerContext, input: unknown, id?: string) {
+export async function saveGoalWithReceipt(
+  owner: OwnerContext,
+  input: unknown,
+  id?: string,
+  locale = 'en-US',
+) {
   const userId = ownerId(owner)
   const goalId = z.uuid().optional().parse(id)
-  const parsed = goalInputSchema.parse(input)
+  const parsed = (goalId === undefined ? goalCreationInputSchema : goalInputSchema).parse(input)
   const data = {
     ...parsed,
     targetDate: parsed.targetDate ? new Date(`${parsed.targetDate}T00:00:00Z`) : null,
   }
   const prisma = await getPrismaClient()
   return goalTransaction(prisma, async (tx) => {
+    let name = parsed.name
+    if (!name) {
+      const base = generateGoalName(parsed, locale)
+      // Predicate read and insert share a serializable transaction. A concurrent
+      // collision aborts and retries the whole allocation with a fresh snapshot.
+      const existing = await tx.goal.findMany({
+        where: ownedWhere(owner, { name: { startsWith: base } }),
+        select: { name: true },
+      })
+      name = uniqueGoalName(
+        base,
+        existing.map((goal) => goal.name),
+      )
+    }
     if (goalId !== undefined) {
       const current = await tx.goal.findFirst({ where: ownedIdWhere(owner, goalId) })
       if (!current) throw new OwnedResourceNotFoundError()
@@ -109,7 +129,7 @@ export async function saveGoalWithReceipt(owner: OwnerContext, input: unknown, i
     }
     const saved =
       goalId === undefined
-        ? await tx.goal.create({ data: { ...data, userId } })
+        ? await tx.goal.create({ data: { ...data, name, userId } })
         : await tx.goal.update({ where: { userId_id: { userId, id: goalId } }, data })
     const [goal] = await withGoalProgress(owner, [serialize(saved)], new Date(), tx)
     return { value: goal, receipt: await readGoalMutationReceipt(owner, tx) }

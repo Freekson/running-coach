@@ -75,7 +75,7 @@ export function GoalForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending) return
-    if (!fields.name.trim()) {
+    if (initial && !fields.name.trim()) {
       setError('Enter a goal name.')
       return
     }
@@ -130,9 +130,11 @@ export function GoalForm({
         <FormField
           id={`${id}-name`}
           label="Goal name"
-          required
+          required={Boolean(initial)}
+          optional={!initial}
           maxLength={160}
-          placeholder="e.g. Run 3000 m under 10 minutes"
+          placeholder={initial ? undefined : 'Leave blank to generate a name'}
+          hint={initial ? undefined : 'We’ll create a unique name from your goal type and targets.'}
           value={fields.name}
           onChange={(event) => update('name', event.target.value)}
           disabled={pending}

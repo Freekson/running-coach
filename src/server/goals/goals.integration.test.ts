@@ -73,6 +73,87 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     await prisma.$disconnect()
   })
 
+  it.each<[Partial<GoalInput>, string]>([
+    [{ type: 'PERFORMANCE', distanceMeters: 5000, targetTimeSeconds: 1500 }, '5 km under 25 min'],
+    [{ type: 'COMPLETION', distanceMeters: 21097.5 }, 'Complete a half marathon'],
+    [
+      { type: 'VOLUME', distanceMeters: 100000, measurementWindow: 'MONTH' },
+      'Run 100 km per month',
+    ],
+    [
+      { type: 'CONSISTENCY', distanceMeters: null, targetCount: 4, measurementWindow: 'WEEK' },
+      'Run 4 times per week',
+    ],
+  ])(
+    'RUN-87 saves unnamed %o goals with meaningful titles',
+    async (patch, name) => {
+      const user = await prisma.user.create({
+        data: { authSubject: `${prefix}-unnamed-${patch.type}` },
+      })
+      const owner = getOwnerContext({ id: user.id, role: 'USER', email: null })
+      const saved = await saveGoal(owner, { ...goalInput, ...patch, name: ' \t ' })
+      expect(saved.name).toBe(name)
+      expect((await getGoal(owner, saved.id)).name).toBe(name)
+    },
+    30000,
+  )
+
+  it('RUN-87 allocates names concurrently within the owner, including custom and archived collisions', async () => {
+    const user = await prisma.user.create({ data: { authSubject: `${prefix}-names` } })
+    const otherUser = await prisma.user.create({ data: { authSubject: `${prefix}-other-names` } })
+    const owner = getOwnerContext({ id: user.id, role: 'USER', email: null })
+    const other = getOwnerContext({ id: otherUser.id, role: 'ADMIN', email: null })
+    const input = { ...goalInput, distanceMeters: 5000, targetTimeSeconds: 1500 }
+    const base = '5 km under 25 min'
+    const custom = await saveGoal(owner, { ...input, name: `  ${base}  ` })
+    await archiveGoal(owner, custom.id, true)
+    await saveGoal(owner, { ...input, name: `${base} (3)` })
+    const first = await saveGoal(owner, { ...input, name: '' })
+    expect(first.name).toBe(`${base} (2)`)
+
+    // Separate service calls use overlapping real PostgreSQL transactions.
+    const concurrent = await Promise.all(
+      Array.from({ length: 3 }, () => saveGoal(owner, { ...input, name: undefined })),
+    )
+    expect(concurrent.map((goal) => goal.name).sort()).toEqual([
+      `${base} (4)`,
+      `${base} (5)`,
+      `${base} (6)`,
+    ])
+    expect((await saveGoal(other, { ...input, name: '' })).name).toBe(base)
+    expect((await listGoals(other)).map((goal) => goal.name)).toEqual([base])
+    expect((await listGoals(owner)).map((goal) => goal.name).sort()).toEqual(
+      [base, ...Array.from({ length: 5 }, (_, index) => `${base} (${index + 2})`)].sort(),
+    )
+    // Explicit names stay explicit, even if a matching generated title exists.
+    expect((await saveGoal(owner, { ...input, name: first.name })).name).toBe(first.name)
+    expect((await getGoal(owner, custom.id)).name).toBe(base)
+
+    const draft = await createPlanDraft(owner, { goalId: first.id })
+    await saveGoal(owner, { ...input, name: first.name, distanceMeters: 6000 }, first.id)
+    expect((await getGoal(owner, first.id)).name).toBe(first.name)
+    expect((await getPlanDraft(owner, draft.id)).goalId).toBe(first.id)
+    await expect(deleteGoal(owner, first.id)).rejects.toBeInstanceOf(GoalInUseError)
+    await expect(saveGoal(owner, { ...input, name: '' }, first.id)).rejects.toThrow()
+    await expect(saveGoal(other, input, first.id)).rejects.toBeInstanceOf(
+      OwnedResourceNotFoundError,
+    )
+
+    getCurrentUser.mockResolvedValue(null)
+    expect(await saveGoalAction({ ...input, name: '' })).toEqual({
+      success: false,
+      error: 'Sign in to manage your goals.',
+    })
+    getCurrentUser.mockResolvedValue({ id: user.id, role: 'USER', email: null })
+    const localized = await saveGoalAction(
+      { ...input, distanceMeters: 17300, name: '' },
+      undefined,
+      'de-DE',
+    )
+    expect(localized).toMatchObject({ success: true, value: { name: '17,3 km under 25 min' } })
+    expect((await saveGoalAction({ ...input, name: '', userId: otherUser.id })).success).toBe(false)
+  }, 60000)
+
   it('ties snapshots and mutation receipts to actual commits, including a delayed repeatable read', async () => {
     const user = await prisma.user.create({ data: { authSubject: `${prefix}-snapshots` } })
     const otherUser = await prisma.user.create({

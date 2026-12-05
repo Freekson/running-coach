@@ -3,6 +3,8 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { GoalsScreen } from './goals-screen'
 import type { GoalView } from './goal-view'
 import type { GoalProgress } from '@/lib/goal-progress'
+import { generateGoalName, uniqueGoalName } from '@/lib/goal-name'
+import { goalInput } from './goal-view'
 
 const progress: GoalProgress = {
   status: 'ACTIVE',
@@ -145,13 +147,20 @@ function GoalsPreview({
         onSave={async (fields, id) => {
           if (saveState === 'error') throw new Error('Synthetic save failure')
           if (saveState === 'pending') await new Promise<void>(() => {})
-          setGoals((previous) =>
-            id
+          setGoals((previous) => {
+            const name =
+              fields.name.trim() ||
+              uniqueGoalName(
+                generateGoalName(goalInput(fields), navigator.language),
+                previous.map((goal) => goal.name),
+              )
+            const saved = { ...fields, name }
+            return id
               ? previous.map((goal) =>
-                  goal.id === id ? { ...goal, ...fields, progress: undefined } : goal,
+                  goal.id === id ? { ...goal, ...saved, progress: undefined } : goal,
                 )
-              : [...previous, { ...fields, id: crypto.randomUUID(), archived: false }],
-          )
+              : [...previous, { ...saved, id: crypto.randomUUID(), archived: false }]
+          })
         }}
         onArchive={async (id, archived) => {
           setGoals((previous) =>

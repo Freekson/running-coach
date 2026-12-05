@@ -3,6 +3,7 @@
 import { PlanWizard } from './plan-wizard'
 import type { GoalRecord } from '@/lib/goals'
 import type { ApprovedPlanChoice } from '@/lib/plan-refresh'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
 import { saveGoalAction } from '../../../goals/actions'
 import { goalInput } from '../../../goals/goal-view'
 import {
@@ -23,6 +24,7 @@ export function PlanWizardRoute(props: {
   goals: GoalRecord[]
   refresh?: ApprovedPlanChoice
 }) {
+  const locale = useBrowserLocale()
   return (
     <PlanWizard
       {...props}
@@ -45,7 +47,7 @@ export function PlanWizardRoute(props: {
         onSend: sendRevisionPublicationAction,
       }}
       onCreateGoal={async (fields) => {
-        const result = await saveGoalAction(goalInput(fields))
+        const result = await saveGoalAction(goalInput(fields), undefined, locale)
         if (!result.success) throw new Error(result.error)
         return result.value
       }}

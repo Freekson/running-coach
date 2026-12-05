@@ -5,10 +5,18 @@ Open **Create training plan** from `/app/training`. The authenticated nested rou
 
 ## Athlete workflow
 
-1. **Goal & Constraints:** select an existing, unarchived goal or create one with
-   the shared goal form. Open the saved initial draft, review its timezone,
-   training weekdays, session limits and future 14–28 day detail window, then
-   save constraints and continue. Existing goals, profile defaults and PlanDraft
+1. **Goal & Training Schedule:** select an existing, unarchived goal or create one
+   with the shared goal form. Set the training start, weekly sessions, available
+   day chips and optional time limit. Choose the next 2, 3 or 4 weeks of workouts;
+   the overall strategy may extend to the goal date. Existing strategy dates are
+   retained in saved constraints without a separate Advanced settings section.
+   Continue saves constraints.
+   Once a goal is selected, the card hides Create a new goal; it remains available
+   while choosing or changing the goal. Initial navigation and browser-draft
+   hydration show a skeleton matching the goal, schedule and background sections.
+   Schedule validation and request failures use toast notifications. A failed
+   server request retains the Reload saved schedule recovery action.
+   Existing goals, profile defaults and PlanDraft
    records are reused. Opening this creation route never turns an existing
    approved plan into a refresh draft.
 2. **Export / Chat / Import:** choose privacy opt-ins (all start off), inspect the
@@ -35,14 +43,41 @@ supports [approved-plan refresh](plan-refresh.md) through RUN-38's separate entr
 
 ## Persistence and authorization
 
+Current running background is collected in its own section in step 1: New to
+running (the form default), Returning after a break or Currently training regularly.
+The default is visible for the athlete to review and change; it is not derived
+from Garmin coverage. The backend still accepts unknown in older contracts and
+withheld data. Restoring an old Unknown selection returns to step 1 with the
+novice default; an export that included the old background must be prepared again.
+The removed first-ever control adds no inference: new answers retain
+`firstWorkoutEver: null`; explicitly reported values in older drafts remain intact.
+Step 2 still requires the athlete-report consent before including this background
+in the JSON, prompt or training context. Additional optional context stays there.
+
 Unsaved schedule edits, optional background/consent choices, the current export,
 response text and current step are saved in browser localStorage under an
-account-specific versioned key. Server constraints remain in the existing draft.
+account-specific versioned key. Initial drafts also retain a goal-specific browser
+snapshot so changing goals does not discard recoverable work. Selecting a goal
+automatically restores its saved schedule, background, export choices and response
+at step 1. Current work is saved before switching, so normal restoration needs no
+confirmation or separate reopen control. If browser storage cannot preserve the
+current work, a confirmation lets the user cancel or switch without saving.
+If a saved goal draft cannot be read, selection stops and a toast offers a retry;
+the existing snapshots are not replaced. An initial read failure shows Retry
+loading draft and pauses autosave until the saved work can be read.
+Restored initial drafts use the latest goal name and target date from the
+authenticated page. A changed target date returns to step 1 and requires a fresh
+export, while keeping schedule edits, background, consent and response text.
+After a server failure, Reload saved schedule remains
+available to resolve changed versions without discarding background or response.
+Approving removes both browser snapshots for that draft. Server constraints remain
+in the existing draft.
 Local input is runtime-validated on restoration; malformed response text is
 preserved for repair. Restoring a review never restores trusted validation,
 warning acknowledgements or approval. The athlete must explicitly revalidate.
-Storage failure is shown with instructions to keep the tab open or copy the
-response. Browser storage is local to this browser, not a cross-device draft sync.
+Storage failure shows a warning toast with instructions to keep the tab open or
+copy the response, and the save indicator reads Draft not saved. Browser storage
+is local to this browser, not a cross-device draft sync.
 Successful approval removes that local wizard entry.
 
 File reads immediately invalidate the prior review and keep validation, navigation

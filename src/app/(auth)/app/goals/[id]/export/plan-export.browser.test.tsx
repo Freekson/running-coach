@@ -6,6 +6,10 @@ import type { ExportSetup } from '@/lib/plan-export'
 import { PlanExportScreen } from './plan-export'
 import requestFixture from '@/../docs/fixtures/plan-exchange-v1/no-garmin-account.request.json'
 
+const notify = vi.hoisted(() => vi.fn())
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => notify }))
+const notifications = () => notify.mock.calls.map((call) => call[1]).join('\n')
+
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 const setup: ExportSetup = {
   goalName: 'Synthetic trail goal',
@@ -74,13 +78,22 @@ async function preview() {
   )
 }
 
-it('starts with explicit opt-outs and prepares unknown background without mandatory questions', async () => {
+it('defaults to novice without inferring first-ever status or opting in to export', async () => {
   expect(
     [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].filter(
       (el) => el.checked,
     ),
-  ).toHaveLength(3)
-  expect(container.querySelector('#experience')).toBeNull()
+  ).toHaveLength(0)
+  expect(container.querySelector('#experience')?.textContent).toContain('New to running')
+  await click(container.querySelector('#experience')!)
+  expect(
+    [...container.querySelectorAll('[role="option"]')].map((option) => option.textContent),
+  ).toEqual(['New to running', 'Returning after a break', 'Currently training regularly'])
+  await click([...container.querySelectorAll<HTMLElement>('[role="option"]')][0])
+  expect(container.querySelector('#plan-start')).toBeNull()
+  expect(container.textContent).not.toContain('Advanced strategy dates')
+  expect(container.querySelector('#first-ever')).toBeNull()
+  expect(container.querySelectorAll('[aria-pressed="true"]')).toHaveLength(3)
   expect(button('Copy Prompt')).toBeUndefined()
   await preview()
   expect(onPreview).toHaveBeenCalledWith(
@@ -146,6 +159,32 @@ it('preserves approved constraints when the legacy goal export opens a refresh',
     expect.objectContaining({ draftId: setup.draftId, expectedVersion: setup.version }),
   )
 })
+
+it('retains an existing strategy start without exposing an Advanced settings section', async () => {
+  const saved = { ...setup, constraints: { ...setup.constraints, startDate: '2026-12-01' } }
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="stored-strategy"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={saved}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  expect(container.querySelector('#plan-start')).toBeNull()
+  expect(container.querySelector('details')).toBeNull()
+  await preview()
+  expect(onSchedule).not.toHaveBeenCalled()
+  expect(onPreview).toHaveBeenCalledWith(
+    expect.objectContaining({
+      allowedDetailWindow: { startDate: '2026-12-01', endDate: '2026-12-28' },
+    }),
+  )
+})
 it('invalidates the previous export immediately when consent changes', async () => {
   await preview()
   expect(button('Copy Prompt')).toBeDefined()
@@ -153,11 +192,87 @@ it('invalidates the previous export immediately when consent changes', async () 
   expect(button('Copy Prompt')).toBeUndefined()
   expect(container.querySelector('#experience')).not.toBeNull()
   await preview()
-  expect(onPreview.mock.calls.at(-1)![0].background.experience).toBe('unknown')
+  expect(onPreview.mock.calls.at(-1)![0].background.experience).toBe('new_runner')
   expect(onPreview.mock.calls.at(-1)![0].background.firstWorkoutEver).toBeNull()
   await click(checkbox('Include my optional training background'))
   await preview()
   expect(onPreview.mock.calls.at(-1)![0].background).toBeUndefined()
+})
+
+it('selects independent weekdays, reports the count and blocks an impossible schedule', async () => {
+  expect(container.querySelector('[aria-label="Monday"]')?.getAttribute('aria-pressed')).toBe(
+    'true',
+  )
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Monday"]')!)
+  expect(container.querySelector('#weekdays-hint')?.textContent).toContain('2 days available')
+  await preview()
+  expect(notifications()).toContain(
+    'Choose at least as many available training days as sessions per week',
+  )
+  expect(container.querySelector('[role=alert]')).toBeNull()
+  expect(container.querySelector('form')?.textContent).not.toContain('Choose at least as many')
+  expect(onPreview).not.toHaveBeenCalled()
+  expect(onSchedule).not.toHaveBeenCalled()
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
+  expect(container.querySelector('#weekdays-hint')?.textContent).toContain('3 days available')
+  onSchedule.mockResolvedValueOnce({
+    success: true,
+    value: { version: 1, constraints: { ...setup.constraints, availableWeekdays: [2, 3, 6] } },
+  })
+  await preview()
+  expect(onSchedule).toHaveBeenCalledWith(
+    expect.objectContaining({
+      constraints: expect.objectContaining({ availableWeekdays: [2, 3, 6] }),
+    }),
+  )
+  expect(onPreview).toHaveBeenCalledOnce()
+})
+
+it('validates the rolling window before saving or continuing', async () => {
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="short-goal"
+        stage="constraints"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={{ ...setup, goalDate: '2026-11-20' }}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  await preview()
+  expect(notifications()).toContain('finish on or before your goal date')
+  expect(onPreview).not.toHaveBeenCalled()
+  expect(onSchedule).not.toHaveBeenCalled()
+})
+
+it('offers schedule recovery only after a server failure and retains running background', async () => {
+  expect(button('Reload saved schedule')).toBeUndefined()
+  await click(container.querySelector('#experience')!)
+  await click(
+    [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (option) => option.textContent === 'Returning after a break',
+    )!,
+  )
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
+  onSchedule.mockResolvedValueOnce({ success: false, error: 'The saved draft changed.' })
+  await preview()
+  expect(button('Reload saved schedule')).toBeDefined()
+  onOpen.mockResolvedValueOnce({ success: true, value: { ...setup, version: 2 } })
+  await click(button('Reload saved schedule'))
+  expect(button('Reload saved schedule')).toBeUndefined()
+  expect(container.querySelector('#experience')?.textContent).toContain('Returning after a break')
+  await click(checkbox('Include my optional training background'))
+  await preview()
+  expect(onPreview).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedVersion: 2,
+      background: { experience: 'returning_runner', firstWorkoutEver: null },
+    }),
+  )
 })
 it('copies the full prompt, downloads exactly the preview JSON and supports clipboard failure', async () => {
   const copy = vi.fn().mockResolvedValue(undefined)
@@ -167,7 +282,7 @@ it('copies the full prompt, downloads exactly the preview JSON and supports clip
   expect(copy).toHaveBeenCalledWith(artifact.prompt)
   copy.mockRejectedValue(new Error('denied'))
   await click(button('Copy Prompt'))
-  expect(container.querySelector('[role=alert]')?.textContent).toContain('Select and copy')
+  expect(notifications()).toContain('Select and copy')
   expect(container.querySelector<HTMLTextAreaElement>('#copy-prompt')?.value).toBe(artifact.prompt)
   const objectUrl = vi.fn().mockReturnValue('blob:synthetic')
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: objectUrl })
@@ -191,6 +306,7 @@ it('shows safe errors and disables the action during a pending preview', async (
   await preview()
   expect(button('Prepare export preview').disabled).toBe(true)
   await act(async () => resolve({ success: false, error: 'Reload the draft.' }))
-  expect(container.querySelector('[role=alert]')?.textContent).toBe('Reload the draft.')
+  expect(notify).toHaveBeenLastCalledWith('error', 'Reload the draft.', 'plan-creation-error')
+  expect(container.querySelector('[role=alert]')).toBeNull()
   expect(button('Copy Prompt')).toBeUndefined()
 })

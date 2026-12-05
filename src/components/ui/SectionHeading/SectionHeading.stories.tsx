@@ -16,6 +16,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const WithSubtitle: Story = {}
+export const PlainIcon: Story = { args: { iconVariant: 'plain' } }
 export const TitleOnly: Story = {
   args: { icon: Moon, title: "Last night's sleep", subtitle: undefined, level: 3 },
 }

@@ -39,7 +39,7 @@ export const wizardSaved: WizardState = {
   exportState: {
     constraints: wizardSetup.constraints,
     consent: defaultExportConsent,
-    background: { experience: 'unknown', firstWorkoutEver: null },
+    background: { experience: 'new_runner', firstWorkoutEver: null },
     start: request.allowedDetailWindow.startDate,
     length: '28',
     result: wizardArtifact,

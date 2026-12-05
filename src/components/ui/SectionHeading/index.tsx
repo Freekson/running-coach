@@ -9,6 +9,7 @@ export type SectionHeadingProps = {
   level?: 2 | 3
   className?: string
   inline?: boolean
+  iconVariant?: 'tile' | 'plain'
 }
 
 export function SectionHeading({
@@ -19,11 +20,17 @@ export function SectionHeading({
   level = 2,
   className,
   inline = false,
+  iconVariant = 'tile',
 }: SectionHeadingProps) {
   const Heading = level === 2 ? 'h2' : 'h3'
   const content = (
     <>
-      <span className={styles.icon} aria-hidden="true">
+      <span
+        className={[styles.icon, iconVariant === 'plain' && styles.iconPlain]
+          .filter(Boolean)
+          .join(' ')}
+        aria-hidden="true"
+      >
         <Icon size={20} strokeWidth={2} focusable="false" />
       </span>
       {inline ? (

@@ -1,14 +1,18 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { ToastProvider } from '@/components/ui/Toast'
 import { PlanWizard, type PlanWizardProps } from './plan-wizard'
 import { PlanReview } from './plan-review'
+import { PlanWizardSkeleton } from './plan-wizard-skeleton'
 import { refreshChoice, refreshPreview } from '../refresh/plan-refresh.fixtures'
 import {
   wizardArtifact,
   wizardGoal,
   wizardOwner,
   wizardPreview,
+  wizardSaved,
   wizardSetup,
 } from './plan-wizard.fixtures'
+import { wizardGoalStorageKey, wizardStorageKey } from './wizard-state'
 
 const args: PlanWizardProps = {
   ownerId: `storybook-${wizardOwner}`,
@@ -27,6 +31,13 @@ const args: PlanWizardProps = {
   }),
 }
 const meta = {
+  decorators: [
+    (Story) => (
+      <ToastProvider>
+        <Story />
+      </ToastProvider>
+    ),
+  ],
   title: 'Training/Plan creation',
   component: PlanWizard,
   args,
@@ -34,6 +45,87 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const GuidedFlow: Story = {}
+export const GoalAndSchedule: Story = {
+  args: { ownerId: 'storybook-run86-step-one' },
+  beforeEach: ({ args }) => {
+    localStorage.setItem(
+      wizardStorageKey(args.ownerId),
+      JSON.stringify({ ...wizardSaved, step: 1 }),
+    )
+  },
+}
+export const ReturningRunner: Story = {
+  args: { ownerId: 'storybook-run86-returning' },
+  beforeEach: ({ args }) => {
+    localStorage.setItem(
+      wizardStorageKey(args.ownerId),
+      JSON.stringify({
+        ...wizardSaved,
+        step: 1,
+        exportState: {
+          ...wizardSaved.exportState,
+          background: { experience: 'returning_runner', firstWorkoutEver: null },
+        },
+      }),
+    )
+  },
+}
+export const RestoredGoalDate: Story = {
+  args: { ownerId: 'storybook-restored-goal-date' },
+  beforeEach: ({ args }) => {
+    localStorage.setItem(
+      wizardStorageKey(args.ownerId),
+      JSON.stringify({
+        ...wizardSaved,
+        setup: { ...wizardSetup, goalDate: '2026-11-20' },
+      }),
+    )
+  },
+}
+export const SavedDraftUnavailable: Story = {
+  args: { ownerId: 'storybook-draft-read-unavailable' },
+  beforeEach: ({ args }) => {
+    const key = wizardStorageKey(args.ownerId)
+    const getItem = Storage.prototype.getItem
+    Storage.prototype.getItem = function (this: Storage, name) {
+      if (name === key) throw new DOMException('Storage unavailable', 'SecurityError')
+      return getItem.call(this, name)
+    }
+    return () => {
+      Storage.prototype.getItem = getItem
+    }
+  },
+}
+export const AutoRestoreSavedGoal: Story = {
+  args: {
+    ownerId: 'storybook-run86-recovery',
+    goals: [
+      wizardGoal,
+      { ...wizardGoal, id: '00000000-0000-4000-8000-000000000103', name: 'Second saved goal' },
+    ],
+  },
+  beforeEach: ({ args }) => {
+    localStorage.removeItem(wizardStorageKey(args.ownerId))
+    localStorage.setItem(
+      wizardGoalStorageKey(args.ownerId, wizardGoal.id),
+      JSON.stringify(wizardSaved),
+    )
+    localStorage.setItem(
+      wizardGoalStorageKey(args.ownerId, '00000000-0000-4000-8000-000000000103'),
+      JSON.stringify({
+        ...wizardSaved,
+        goalId: '00000000-0000-4000-8000-000000000103',
+        setup: {
+          ...wizardSetup,
+          goalName: 'Second saved goal',
+          draftId: '00000000-0000-4000-8000-000000000104',
+        },
+        exportState: { ...wizardSaved.exportState, result: undefined },
+        text: 'Saved second-goal response',
+      }),
+    )
+  },
+}
 export const NoGoals: Story = { args: { ownerId: 'storybook-no-goals', goals: [] } }
 export const RefreshFlow: Story = {
   args: {
@@ -104,3 +196,5 @@ export const NarrowReview: Story = {
     ),
   ],
 }
+
+export const Loading: Story = { render: () => <PlanWizardSkeleton /> }

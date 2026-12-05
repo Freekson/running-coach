@@ -34,6 +34,7 @@ vi.mock('@/server/athlete/profile', () => ({ getMeasurementSystem: mocks.measure
 import RefreshPage from './refresh/page'
 import HistoryPage from './[id]/page'
 import HistoryLoading from './[id]/loading'
+import WizardLoading from './new/loading'
 import { PlanWizardRoute } from './new/plan-wizard-route'
 import { refreshChoice, refreshPreview } from './refresh/plan-refresh.fixtures'
 import { wizardGoal } from './new/plan-wizard.fixtures'
@@ -94,6 +95,17 @@ const history = () =>
     params: Promise.resolve({ id: refreshChoice.id }),
     searchParams: Promise.resolve({ revisionId: refreshChoice.revisionId }),
   })
+it('uses a protected plan form skeleton without loading private draft data', async () => {
+  const page = await WizardLoading()
+  const html = renderToStaticMarkup(page.props.children)
+  expect(html).toContain('data-plan-wizard-skeleton')
+  expect(html).toContain('aria-busy="true"')
+  expect(html).toContain('Loading your plan draft')
+  expect(html.match(/data-skeleton-field/g)).toHaveLength(4)
+  expect(html.match(/data-skeleton-weekday/g)).toHaveLength(7)
+  expect(mocks.goals).not.toHaveBeenCalled()
+  expect(mocks.plan).not.toHaveBeenCalled()
+})
 it('uses a protected calendar skeleton for revision history without reading a revision', async () => {
   const page = await HistoryLoading()
   const html = renderToStaticMarkup(page.props.children)
@@ -108,6 +120,7 @@ it('requires authentication for both refresh selection and revision recovery', a
     'Redirect /sign-in',
   )
   await expect(history()).rejects.toThrow('Redirect /sign-in')
+  await expect(WizardLoading()).rejects.toThrow('Redirect /sign-in')
   expect(mocks.plans).not.toHaveBeenCalled()
   expect(mocks.revision).not.toHaveBeenCalled()
 })

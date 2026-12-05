@@ -64,7 +64,11 @@ The complete outgoing package is capped at 256 KiB; incoming responses are cappe
 at 128 KiB. Request parsers also reject inputs over 256 KiB. The exporter must
 enforce a bound before parsing any uploaded package wrapper.
 
-The detail window contains 14–28 future local days. Responses cover the entire
+The detail window contains 14–28 local days. A new initial plan may start today
+in the athlete's timezone; a refresh must start tomorrow or later. Initial
+same-day sessions still obey workload and schedule checks. Already approved,
+completed and locked sessions stay protected from updates, including today.
+Responses cover the entire
 macro horizon with contiguous ordered phases, while structured workouts remain
 within the allowed detail window. Local dates, unique IDs, allowed weekdays,
 calendar-week session counts and known time duration are checked. Distance or

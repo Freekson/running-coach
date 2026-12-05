@@ -90,6 +90,7 @@ export function buildImportProposal(
     constraints,
     rows.map((w) => ({ id: w.workoutId, ...w.workout })),
     now,
+    { allowNewToday: response.mode === 'initial' },
   )
   const old = new Map(previous.map((w) => [w.workoutId, w]))
   const changes: RefreshDiff[] = workouts

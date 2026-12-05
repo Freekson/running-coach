@@ -1,7 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import type { ComponentProps } from 'react'
 import { ToastProvider } from '@/components/ui/Toast'
 import { defaultExportConsent } from '@/lib/plan-export'
 import { PlanExportScreen } from './plan-export'
+
+const unavailablePreview: ComponentProps<typeof PlanExportScreen>['onPreview'] = async () => ({
+  success: false,
+  error: 'Story: preview unavailable. No request has been saved.',
+})
 
 const meta = {
   decorators: [
@@ -32,17 +38,41 @@ const meta = {
       },
     },
     onOpen: async () => ({ success: false, error: 'Story: request unavailable.' }),
-    onPreview: async () => ({
-      success: false,
-      error: 'Story: preview unavailable. No request has been saved.',
-    }),
+    onPreview: unavailablePreview,
     onSchedule: async () => ({ success: false, error: 'Story: schedule unavailable.' }),
   },
 } satisfies Meta<typeof PlanExportScreen>
 export default meta
 type Story = StoryObj<typeof meta>
 export const PrivacyChoices: Story = {}
-export const SavedOptOuts: Story = {
+export const SameDayStart: Story = {
+  args: {
+    initialSetup: {
+      ...meta.args.initialSetup,
+      mode: 'initial',
+      today: '2026-12-06',
+      goalDate: '2026-12-19',
+      constraints: { ...meta.args.initialSetup.constraints, startDate: '2026-12-06' },
+    },
+    initialState: {
+      start: '2026-12-06',
+      length: '14',
+      consent: defaultExportConsent,
+      background: { experience: 'new_runner', firstWorkoutEver: null },
+      race: { date: '', distance: '', seconds: '', kind: 'race' },
+    },
+    onPreview: async () => ({
+      success: true,
+      value: {
+        requestId: 'synthetic-same-day',
+        json: '{}',
+        prompt: 'Synthetic same-day request',
+        bytes: 2,
+      },
+    }),
+  },
+}
+export const RestoredCoreDefaults: Story = {
   args: {
     initialState: {
       consent: {

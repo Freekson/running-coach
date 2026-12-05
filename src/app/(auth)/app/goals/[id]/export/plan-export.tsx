@@ -81,7 +81,9 @@ export function PlanExportScreen({
   function reportError(message: string) {
     notify('error', message, 'plan-creation-error')
   }
-  const restored = initialState ? normalizeExportFormState(initialState) : undefined
+  const [restored] = useState(() =>
+    initialState ? normalizeExportFormState(initialState) : undefined,
+  )
   const [setup, setSetup] = useState(initialSetup)
   const keepConstraints = preserveConstraints || setup?.mode === 'refresh'
   const [constraints, setConstraints] = useState(
@@ -118,11 +120,6 @@ export function PlanExportScreen({
     restored?.race ?? { date: '', distance: '', seconds: '', kind: 'race' as const },
   )
   const Container = stage === 'all' ? 'main' : 'section'
-  const coreExcluded =
-    !consent.recordedActivityMetrics ||
-    !consent.activityHeartRate ||
-    !consent.recordedLaps ||
-    !consent.athleteReport
 
   useEffect(() => {
     onStateChange?.({
@@ -212,8 +209,16 @@ export function PlanExportScreen({
         )
         return
       }
-      if (!localDateSchema.safeParse(start).success || start <= setup.today) {
-        reportError('Choose a training start date from tomorrow onward.')
+      if (
+        !localDateSchema.safeParse(start).success ||
+        start < setup.today ||
+        (setup.mode === 'refresh' && start === setup.today)
+      ) {
+        reportError(
+          setup.mode === 'refresh'
+            ? 'Choose a training start date from tomorrow onward for this update.'
+            : 'Choose today or a later training start date.',
+        )
         return
       }
       if (constraints.startDate && start < constraints.startDate) {
@@ -548,8 +553,8 @@ export function PlanExportScreen({
                   }}
                 />
                 <p className={styles.hint}>
-                  Saved with your training preferences when you continue and selected for export by
-                  default. You can change what you share in Step 2.
+                  Saved with your training preferences when you continue. Optional health data can
+                  be added in Step 2.
                 </p>
               </Card>
             )}
@@ -557,28 +562,9 @@ export function PlanExportScreen({
               <Card className={styles.paddedCard}>
                 <SectionHeading icon={FileJson} title="Request for ChatGPT" iconVariant="plain" />
                 <p className={styles.hint} aria-label="Selected data categories">
-                  Uses your goal, training schedule and available running history.
+                  Always includes your goal, training schedule, running background and available
+                  running history.
                 </p>
-                {coreExcluded && (
-                  <div className={styles.savedExclusions}>
-                    <p>Your saved data exclusions are still applied.</p>
-                    <Button
-                      variant="secondary"
-                      disabled={pending}
-                      onClick={() => {
-                        changeConsent({
-                          ...consent,
-                          recordedActivityMetrics: true,
-                          activityHeartRate: true,
-                          recordedLaps: true,
-                          athleteReport: true,
-                        })
-                      }}
-                    >
-                      Include core running data
-                    </Button>
-                  </div>
-                )}
                 <fieldset disabled={pending} className={styles.optionalHealth}>
                   <legend>Optional health data</legend>
                   <p>Excluded unless you opt in. Only available saved information is shared.</p>
@@ -591,8 +577,7 @@ export function PlanExportScreen({
                   />
                   <Checkbox
                     label="Include saved pain, fatigue and recovery limitations"
-                    checked={consent.athleteReport && consent.limitationsOrFatigue}
-                    disabled={!consent.athleteReport}
+                    checked={consent.limitationsOrFatigue}
                     onChange={(event) => {
                       changeConsent({ ...consent, limitationsOrFatigue: event.target.checked })
                     }}
@@ -657,8 +642,8 @@ export function PlanExportScreen({
 }
 
 function laterStart(setup: ExportSetup) {
-  const tomorrow = addHealthDays(setup.today, 1)
-  return setup.constraints.startDate && setup.constraints.startDate > tomorrow
+  const firstAllowed = setup.mode === 'refresh' ? addHealthDays(setup.today, 1) : setup.today
+  return setup.constraints.startDate && setup.constraints.startDate > firstAllowed
     ? setup.constraints.startDate
-    : tomorrow
+    : firstAllowed
 }

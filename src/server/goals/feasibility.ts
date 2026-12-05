@@ -165,6 +165,7 @@ export function assertFeasibleProgression(
     definition: WorkoutDefinition
     cancelled?: boolean
   }[],
+  options: { includeToday?: boolean } = {},
 ) {
   if (
     !isConfirmedNovice(feasibility.context) ||
@@ -177,7 +178,8 @@ export function assertFeasibleProgression(
     if (
       workout.definition.sport !== 'RUNNING' ||
       workout.cancelled ||
-      workout.scheduledDate <= feasibility.context.today
+      workout.scheduledDate < feasibility.context.today ||
+      (!options.includeToday && workout.scheduledDate === feasibility.context.today)
     )
       continue
     const distance = estimateWorkout(workout.definition).distanceMeters.min

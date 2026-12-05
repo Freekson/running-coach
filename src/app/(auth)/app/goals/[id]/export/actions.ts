@@ -12,6 +12,10 @@ import {
 import { issuePlanExport, openPlanExport } from '@/server/plans/exchange/export'
 import { updatePlanDraftConstraints } from '@/server/plans/drafts'
 import {
+  PlanExportValidationError,
+  exportValidationMessage,
+} from '@/server/plans/exchange/export-errors'
+import {
   PlanConflictError,
   PlanStateError,
   RefreshGoalConflictError,
@@ -24,6 +28,8 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
     if (!user) return { success: false as const, error: 'Sign in to export a plan request.' }
     return { success: true as const, value: await operation(getOwnerContext(user)) }
   } catch (error) {
+    if (error instanceof PlanExportValidationError)
+      return { success: false as const, error: error.message }
     if (error instanceof GoalFeasibilityError)
       return { success: false as const, error: error.message }
     if (error instanceof AccountUnavailableError)
@@ -37,11 +43,13 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
         success: false as const,
         error: 'The draft or plan changed. Reopen the request and try again.',
       }
-    if (error instanceof PlanStateError || error instanceof z.ZodError)
+    if (error instanceof z.ZodError)
+      return { success: false as const, error: exportValidationMessage(error) }
+    if (error instanceof PlanStateError)
       return {
         success: false as const,
         error:
-          'Check your schedule, future 14–28 day window and optional fields. The request may also exceed the export size limit.',
+          'This draft cannot be exported in its current state. Return to Goal & Schedule and reopen the request.',
       }
     return {
       success: false as const,

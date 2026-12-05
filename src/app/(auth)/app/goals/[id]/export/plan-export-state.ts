@@ -45,17 +45,41 @@ export const exportFormStateSchema = z.object({
 })
 export type ExportFormState = z.infer<typeof exportFormStateSchema>
 
+const artifactConsentSchema = z.object({ request: z.object({ consent: exportConsentSchema }) })
+function includesCoreData(consent: z.infer<typeof exportConsentSchema>) {
+  return (
+    consent.recordedActivityMetrics &&
+    consent.activityHeartRate &&
+    consent.recordedLaps &&
+    consent.athleteReport
+  )
+}
+function artifactIncludesCoreData(artifact: ExportFormState['result']) {
+  if (!artifact) return true
+  try {
+    const packet = artifactConsentSchema.parse(JSON.parse(artifact.json))
+    return includesCoreData(packet.request.consent)
+  } catch {
+    return false
+  }
+}
+
 export function normalizeExportFormState(state: ExportFormState): ExportFormState {
   const { experience, firstWorkoutEver, limitationsOrFatigue, ...obsolete } = state.background
   const changed =
     Object.values(obsolete).some((value) => value !== undefined) ||
     Boolean(state.race.date || state.race.distance || state.race.seconds)
+  const coreChanged = !includesCoreData(state.consent)
   return {
     ...state,
     consent: {
       ...state.consent,
-      activityHeartRate: state.consent.recordedActivityMetrics && state.consent.activityHeartRate,
-      recordedLaps: state.consent.recordedActivityMetrics && state.consent.recordedLaps,
+      recordedActivityMetrics: true,
+      activityHeartRate: true,
+      recordedLaps: true,
+      athleteReport: true,
+      // Preserve the previous effective sensitive-note choice when restoring
+      // legacy state; including background must not activate a hidden health opt-in.
       limitationsOrFatigue: state.consent.athleteReport && state.consent.limitationsOrFatigue,
     },
     background: {
@@ -64,9 +88,21 @@ export function normalizeExportFormState(state: ExportFormState): ExportFormStat
       ...(limitationsOrFatigue ? { limitationsOrFatigue } : {}),
     },
     race: { date: '', distance: '', seconds: '', kind: 'race' },
-    // Reissue requests that used the retired manual context form. Existing issued
-    // snapshots stay immutable; schedule, consent and response inputs are retained.
-    result: changed && state.consent.athleteReport ? undefined : state.result,
-    preparedRequest: changed ? undefined : state.preparedRequest,
+    // Reissue retired context or core-excluded requests, never relabel their
+    // immutable payloads. Keep schedule, optional health choices and response text.
+    result:
+      coreChanged ||
+      (changed && state.consent.athleteReport) ||
+      !artifactIncludesCoreData(state.result)
+        ? undefined
+        : state.result,
+    preparedRequest:
+      coreChanged ||
+      changed ||
+      (state.preparedRequest &&
+        (!includesCoreData(state.preparedRequest.consent) ||
+          !artifactIncludesCoreData(state.preparedRequest.artifact)))
+        ? undefined
+        : state.preparedRequest,
   }
 }

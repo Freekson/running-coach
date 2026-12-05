@@ -94,8 +94,11 @@ async function prepareApproval(
   const newIds = content.workouts.map((w) => w.workoutId).filter((id) => !knownIds.has(id))
   if (newIds.length && (await tx.plannedWorkout.count({ where: { id: { in: newIds } } })))
     throw new OwnedResourceNotFoundError()
-  const workouts = mergePlanWorkouts(previous, content, constraints, locks, new Date())
-  assertFeasibleProgression(feasibility, workouts)
+  const initial = draft.planId === null && draft.baseRevisionId === null
+  const workouts = mergePlanWorkouts(previous, content, constraints, locks, new Date(), {
+    allowNewToday: initial,
+  })
+  assertFeasibleProgression(feasibility, workouts, { includeToday: initial })
   const goalSnapshot = goalInputSchema.parse({
     name: goal.name,
     type: goal.type,

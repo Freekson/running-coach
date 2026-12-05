@@ -90,6 +90,7 @@ export function mergePlanWorkouts(
   constraints: PlanConstraints,
   locks: WorkoutLock[],
   now: Date,
+  options: { allowNewToday?: boolean } = {},
 ): HistoricalWorkout[] {
   const isPast = (workout: HistoricalWorkout) =>
     workout.scheduledDate <= localToday(workout.timezone, now)
@@ -120,7 +121,11 @@ export function mergePlanWorkouts(
     }
     if (old && (old.skipped || isPast(old) || lockIds.has(w.workoutId))) {
       if (!sameWorkout(old, next)) fail()
-    } else if (w.scheduledDate <= localToday(next.timezone, now)) fail()
+    } else if (
+      w.scheduledDate < localToday(next.timezone, now) ||
+      (!options.allowNewToday && w.scheduledDate === localToday(next.timezone, now))
+    )
+      fail()
     result.set(w.workoutId, next)
   }
   // Retained sessions also belong to the new snapshot. A shorter horizon must

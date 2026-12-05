@@ -39,6 +39,27 @@ function paths(schema: z.ZodType, input: unknown) {
 }
 
 describe('RUN-34 versioned initial/refresh contracts', () => {
+  it('allows today in the athlete timezone for initial requests and sessions, while refresh stays future-only', () => {
+    const initial = initialFixture(owner)
+    initial.generatedAt = '2026-11-15T15:05:00Z'
+    initial.athleteLocalDate = '2026-11-16'
+    initial.allowedDetailWindow = { startDate: '2026-11-16', endDate: '2026-11-29' }
+    initial.draft.constraints.availableWeekdays = [0, 1, 2, 3, 4, 5, 6]
+    expect(exchangeRequestSchema.safeParse(initial).success).toBe(true)
+    const response = initialResponseFixture()
+    if (response.mode !== 'initial') throw new Error('Expected initial response')
+    response.detailWindow = initial.allowedDetailWindow
+    response.workouts[0].scheduledDate = initial.athleteLocalDate
+    expect(responseSchemaForRequest(initial).safeParse(response).success).toBe(true)
+    initial.draft.constraints.sessionsPerWeek = 1
+    response.workouts.push({ ...response.workouts[0], workoutId: fixtureId(999) })
+    expect(paths(responseSchemaForRequest(initial), response)).toContain('workouts')
+    const refresh = refreshFixture(owner)
+    refresh.generatedAt = initial.generatedAt
+    refresh.athleteLocalDate = initial.athleteLocalDate
+    refresh.allowedDetailWindow = initial.allowedDetailWindow
+    expect(paths(exchangeRequestSchema, refresh)).toContain('allowedDetailWindow')
+  })
   it('roundtrips all valid synthetic requests, including unknown/nullable history', () => {
     for (const fixture of Object.values(validRequestFixtures(owner))) {
       expect(parsePlanRequestJson(JSON.stringify(fixture))).toEqual(fixture)

@@ -30,6 +30,7 @@ import {
 import { definitionFixture } from '@/server/plans/fixtures'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 import { saveGoalAction } from '@/app/(auth)/app/goals/actions'
+import { PlanExportValidationError } from '@/server/plans/exchange/export-errors'
 
 const requested = process.env.npm_lifecycle_event === 'test:db'
 if (requested) config()
@@ -161,6 +162,90 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       measurementSystem: 'IMPERIAL',
       preferredTimezone: 'UTC',
     })
+  })
+  it('exports, imports and saves a safe initial plan starting today without weakening history or same-day load checks', async () => {
+    const owner = await athlete('new_runner')
+    const other = await athlete()
+    const saved = await saveGoal(owner, {
+      ...goal,
+      distanceMeters: 5000,
+      targetDate: addHealthDays(today, 13),
+    })
+    const draft = await createPlanDraft(owner, {
+      goalId: saved.id,
+      constraints: { ...constraints, startDate: today },
+    })
+    const artifact = await issuePlanExport(owner, {
+      draftId: draft.id,
+      expectedVersion: draft.version,
+      allowedDetailWindow: { startDate: today, endDate: addHealthDays(today, 13) },
+      consent: defaultExportConsent,
+    })
+    const request = exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
+    const response = proposal(request)
+    response.macroPlan.startDate = today
+    response.macroPlan.phases[0].startDate = today
+    response.workouts[0].scheduledDate = today
+    response.workouts[0].definition = distanceDefinition(15000)
+    const command = commandFor(request, saved.id)
+    const extreme = await previewPlanImport(owner, command, JSON.stringify(response))
+    expect(extreme.valid).toBe(false)
+    if (!extreme.valid) expect(extreme.errors[0].code).toBe('plan_progression')
+    response.workouts[0].definition = distanceDefinition(3000)
+    const text = JSON.stringify(response)
+    expect((await previewPlanImport(other, command, text)).valid).toBe(false)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(`${addHealthDays(today, 1)}T12:00:00Z`))
+      expect((await previewPlanImport(owner, command, text)).valid).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+    const preview = await previewPlanImport(owner, command, text)
+    if (!preview.valid) throw new Error(JSON.stringify(preview.errors))
+    const result = await approvePlanImport(
+      owner,
+      {
+        ...command,
+        approve: true,
+        acknowledgedWarningIds: preview.preview.warnings.map((warning) => warning.id),
+      },
+      text,
+    )
+    if (!result.approved) throw new Error('Same-day plan was not approved')
+    const original = await getPlanRevision(owner, result.planId, result.revisionId)
+    expect(original.workouts[0].scheduledDate.toISOString().slice(0, 10)).toBe(today)
+    const refresh = await createPlanRefreshDraft(owner, {
+      planId: result.planId,
+      baseRevisionId: result.revisionId,
+    })
+    await expect(
+      issuePlanExport(owner, {
+        draftId: refresh.id,
+        expectedVersion: refresh.version,
+        allowedDetailWindow: request.allowedDetailWindow,
+        consent: defaultExportConsent,
+      }),
+    ).rejects.toBeInstanceOf(PlanExportValidationError)
+    const changed = await saveGeneratedPlan(
+      owner,
+      { draftId: refresh.id, expectedVersion: refresh.version },
+      {
+        schemaVersion: 1,
+        macroPlan: response.macroPlan,
+        detailWindow: response.detailWindow,
+        workouts: response.workouts.map((workout) => ({
+          ...workout,
+          cancelled: false,
+          definition: distanceDefinition(4000),
+        })),
+      },
+    )
+    await expect(
+      validateGeneratedPlan(owner, { draftId: changed.id, expectedVersion: changed.version }),
+    ).rejects.toThrow('Past, completed or locked workouts cannot be changed')
+    expect(await getPlanRevision(owner, result.planId, result.revisionId)).toEqual(original)
+    expect(await prisma.workoutPublication.count({ where: { userId: owner.userId } })).toBe(0)
   })
   it('blocks impossible target units and out-of-range frequency through direct goal services', async () => {
     const owner = await athlete('currently_training')

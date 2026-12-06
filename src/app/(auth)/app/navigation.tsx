@@ -35,9 +35,7 @@ function TrainingNavigation({ pathname }: { pathname: string }) {
     pathname === '/app/training' ||
     pathname.startsWith('/app/training/') ||
     pathname === '/app/goals' ||
-    pathname.startsWith('/app/goals/') ||
-    pathname === '/app/workouts' ||
-    pathname.startsWith('/app/workouts/')
+    pathname.startsWith('/app/goals/')
   const [expanded, setExpanded] = useState(active)
   const trigger = useRef<HTMLButtonElement>(null)
   const router = useRouter()

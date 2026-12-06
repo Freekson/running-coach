@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   revisions: vi.fn(),
   revision: vi.fn(),
   measurement: vi.fn(),
+  resume: vi.fn(),
 }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: mocks.user,
@@ -25,6 +26,7 @@ vi.mock('next/navigation', () => ({
   },
 }))
 vi.mock('@/server/plans/refresh', () => ({ listApprovedPlans: mocks.plans }))
+vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.resume }))
 vi.mock('@/server/plans/revisions', () => ({
   getTrainingPlan: mocks.plan,
   listPlanRevisions: mocks.revisions,
@@ -38,7 +40,7 @@ import HistoryLoading from './[id]/loading'
 import WizardLoading from './new/loading'
 import { PlanWizardRoute } from './new/plan-wizard-route'
 import { refreshChoice, refreshPreview } from './refresh/plan-refresh.fixtures'
-import { wizardGoal } from './new/plan-wizard.fixtures'
+import { wizardGoal, wizardSetup } from './new/plan-wizard.fixtures'
 import { OwnedResourceNotFoundError } from '@/server/authorization/ownership'
 
 beforeEach(() => {
@@ -140,6 +142,20 @@ it('loads the selected approved plan into the shared wizard with owner-scoped re
 it('offers an actionable selection when a URL refers to an unavailable plan', async () => {
   const page = await RefreshPage({ searchParams: Promise.resolve({ planId: 'foreign-plan' }) })
   expect(renderToStaticMarkup(page.props.children)).toContain('selected plan is unavailable')
+})
+it('binds Continue to an exact refresh draft and never falls back to another plan when unavailable', async () => {
+  const resume = { goalId: wizardGoal.id, setup: { ...wizardSetup, mode: 'refresh' } }
+  mocks.resume.mockResolvedValue(resume)
+  const query = { planId: refreshChoice.id, draftId: wizardSetup.draftId }
+  const page = await RefreshPage({ searchParams: Promise.resolve(query) })
+  expect(mocks.resume).toHaveBeenCalledWith(
+    { userId: 'owner' },
+    { ...query, goalId: refreshChoice.goalId },
+  )
+  expect(page.props.children.props.resume).toEqual(resume)
+  mocks.resume.mockRejectedValue(new OwnedResourceNotFoundError())
+  const unavailable = await RefreshPage({ searchParams: Promise.resolve(query) })
+  expect(renderToStaticMarkup(unavailable.props.children)).toContain('Draft unavailable')
 })
 it('keeps unavailable storage details out of refresh and history error screens', async () => {
   mocks.plans.mockRejectedValue(new Error('PRIVATE SQL'))

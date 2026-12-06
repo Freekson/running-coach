@@ -1,0 +1,85 @@
+import 'server-only'
+
+import { z } from 'zod'
+import { healthLocalDay } from '@/lib/health-history'
+import { normalizeMeasurementSystem } from '@/lib/measurement-system'
+import { runningBackgroundSchema } from '@/lib/goal-feasibility'
+import type { PlanDraftResume } from '@/lib/plan-export'
+import { planUuidSchema } from '@/schemas/plan-content.v1'
+import {
+  ownedIdWhere,
+  ownerId,
+  OwnedResourceNotFoundError,
+  type OwnerContext,
+} from '@/server/authorization/ownership'
+import { constraintsFromDraft } from '../content'
+import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from '../transaction'
+
+const resumeSchema = z.strictObject({
+  draftId: planUuidSchema,
+  goalId: planUuidSchema,
+  planId: planUuidSchema.nullable(),
+  expectedRevisionId: planUuidSchema.nullable().optional(),
+})
+
+/** Read exactly the requested draft; never create or silently substitute another draft. */
+export async function readPlanDraftResume(
+  owner: OwnerContext,
+  input: unknown,
+): Promise<PlanDraftResume> {
+  const userId = ownerId(owner)
+  const command = resumeSchema.parse(input)
+  return planTransaction(async (tx) => {
+    const draft = await requireDraft(tx, owner, command.draftId)
+    if (draft.goalId !== command.goalId || draft.planId !== command.planId)
+      throw new OwnedResourceNotFoundError()
+    if (draft.state === 'APPROVED') throw new PlanStateError()
+    if (
+      command.expectedRevisionId !== undefined &&
+      draft.baseRevisionId !== command.expectedRevisionId
+    )
+      throw new PlanConflictError()
+    if (draft.planId) {
+      const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, draft.planId) })
+      if (!plan || plan.currentRevisionId !== draft.baseRevisionId) throw new PlanConflictError()
+    } else if (draft.baseRevisionId) throw new PlanConflictError()
+    const goal = await tx.goal.findFirst({
+      where: { ...ownedIdWhere(owner, draft.goalId), archived: false },
+    })
+    if (!goal) throw new OwnedResourceNotFoundError()
+    const profile = await tx.athleteProfile.findUnique({ where: { userId } })
+    return {
+      goalId: draft.goalId,
+      setup: {
+        mode: draft.planId ? 'refresh' : 'initial',
+        runningBackground:
+          runningBackgroundSchema.safeParse(profile?.runningBackground).data ?? 'unknown',
+        goalName: goal.name,
+        goalDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
+        draftId: draft.id,
+        version: draft.version,
+        constraints: constraintsFromDraft(draft),
+        measurementSystem: normalizeMeasurementSystem(profile?.measurementSystem),
+        today: healthLocalDay(new Date().toISOString(), draft.timezone),
+      },
+      ...(draft.content === null
+        ? {}
+        : {
+            recoveryJson: JSON.stringify(
+              {
+                id: draft.id,
+                goalId: draft.goalId,
+                planId: draft.planId,
+                baseRevisionId: draft.baseRevisionId,
+                version: draft.version,
+                state: draft.state,
+                constraints: constraintsFromDraft(draft),
+                content: draft.content,
+              },
+              null,
+              2,
+            ),
+          }),
+    }
+  })
+}

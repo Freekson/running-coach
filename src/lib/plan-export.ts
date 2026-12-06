@@ -85,3 +85,8 @@ export type ExportArtifact = {
   prompt: string
   bytes: number
 }
+export type PlanDraftResume = {
+  goalId: string
+  setup: ExportSetup
+  recoveryJson?: string
+}

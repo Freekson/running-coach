@@ -11,6 +11,8 @@ import {
 } from '@/server/authorization/ownership'
 import { approvePlanImport } from '@/server/plans/exchange/approve'
 import { openPlanExport } from '@/server/plans/exchange/export'
+import { readPlanDraftResume } from '@/server/plans/exchange/resume'
+import { planUuidSchema } from '@/schemas/plan-content.v1'
 import {
   PlanConflictError,
   PlanStateError,
@@ -68,19 +70,34 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
 }
 
 export async function openWizardDraftAction(input: unknown) {
-  return run((owner) => {
-    const { createNewPlan, ...selection } = openExportSchema
+  return run(async (owner) => {
+    const { createNewPlan, draftId, ...selection } = openExportSchema
       .extend({
         createNewPlan: z.boolean().optional(),
+        draftId: planUuidSchema.optional(),
       })
       .parse(input)
+    if (draftId)
+      return (
+        await readPlanDraftResume(owner, {
+          draftId,
+          goalId: selection.goalId,
+          planId: null,
+          expectedRevisionId: null,
+        })
+      ).setup
     return openPlanExport(owner, selection, { initialOnly: true, preventDuplicate: !createNewPlan })
   })
 }
 
 export async function openRefreshDraftAction(input: unknown) {
-  return run((owner) => {
-    const { goalId, planId, expectedRevisionId } = openRefreshSchema.parse(input)
+  return run(async (owner) => {
+    const { goalId, planId, expectedRevisionId, draftId } = openRefreshSchema
+      .extend({ draftId: planUuidSchema.optional() })
+      .parse(input)
+    if (draftId)
+      return (await readPlanDraftResume(owner, { draftId, goalId, planId, expectedRevisionId }))
+        .setup
     return openPlanExport(owner, { goalId }, { planId, expectedRevisionId })
   })
 }

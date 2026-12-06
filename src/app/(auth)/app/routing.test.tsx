@@ -182,22 +182,35 @@ beforeEach(() => {
 })
 
 describe('authenticated /app routes', () => {
-  it('authenticates workout editor deep links before rendering', async () => {
+  it('authenticates retired workout-builder bookmarks before redirecting', async () => {
     getCurrentUser.mockResolvedValue(null)
     requestPath.mockReturnValue('/app/workouts')
     await expect(WorkoutsPage()).rejects.toThrow('Redirect to /sign-in?next=%2Fapp%2Fworkouts')
   })
 
-  it.each(['user-a', 'user-b'])(
-    'renders a fresh workout editor for %s without loading another owner',
-    async (id) => {
-      getCurrentUser.mockResolvedValue({ id, role: 'USER' })
-      const result = await WorkoutsPage()
-      expect(result.type).toBe(AppShell)
-      expect(result.props.user.id).toBe(id)
-      expect(getMeasurementSystem).toHaveBeenLastCalledWith({ userId: id })
+  it.each([
+    { id: 'user-a', role: 'USER' },
+    { id: 'user-b', role: 'USER' },
+    { id: 'admin-a', role: 'ADMIN' },
+  ])(
+    'redirects the retired builder to Plans for $id without reading athlete data',
+    async (user) => {
+      getCurrentUser.mockResolvedValue(user)
+      requestPath.mockReturnValue('/app/workouts')
+      await expect(WorkoutsPage()).rejects.toThrow('Redirect to /app/plans')
+      expect(redirect).toHaveBeenLastCalledWith('/app/plans')
+      expect(getMeasurementSystem).not.toHaveBeenCalled()
+      expect(getActivityHistory).not.toHaveBeenCalled()
+      expect(getProviderConnectionStatus).not.toHaveBeenCalled()
     },
   )
+
+  it('keeps an unavailable account out of the retired builder and its redirect', async () => {
+    getCurrentUser.mockRejectedValue(new AccountUnavailableError())
+    expect((await WorkoutsPage()).type).toBe(AccountUnavailable)
+    expect(redirect).not.toHaveBeenCalled()
+    expect(getMeasurementSystem).not.toHaveBeenCalled()
+  })
 
   it('redirects signed-out and expired sessions before rendering nested pages', async () => {
     getCurrentUser.mockResolvedValue(null)

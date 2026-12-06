@@ -72,8 +72,8 @@ export function BrowserDraftsPanel({
       json: copies[0]?.raw ?? server.recoveryJson,
       href: server.resumable
         ? server.planId
-          ? `/app/training/plan/refresh?planId=${server.planId}`
-          : `/app/training/plan/new?goalId=${server.goalId}`
+          ? `/app/training/plan/refresh?planId=${server.planId}&draftId=${server.id}`
+          : `/app/training/plan/new?goalId=${server.goalId}&draftId=${server.id}`
         : undefined,
     }
   })

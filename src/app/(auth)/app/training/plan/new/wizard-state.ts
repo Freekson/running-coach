@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { planConstraintsSchema } from '@/lib/plan-constraints'
 import type { GoalRecord } from '@/lib/goals'
+import type { PlanDraftResume } from '@/lib/plan-export'
 import { EXCHANGE_LIMITS } from '@/schemas/plan-exchange.v1'
 import { runningBackgroundSchema } from '@/lib/goal-feasibility'
 import {
@@ -34,6 +35,43 @@ export const wizardStorageKey = (ownerId: string, planId?: string) =>
   `running-coach:plan-wizard:v1:${ownerId}${planId ? `:refresh:${planId}` : ''}`
 export const wizardGoalStorageKey = (ownerId: string, goalId: string) =>
   `running-coach:plan-wizard:v1:${ownerId}:goal:${goalId}`
+export const wizardDraftStorageKey = (ownerId: string, draftId: string, version: number) =>
+  `running-coach:plan-wizard:v1:${ownerId}:draft:${draftId}:${version}`
+
+export function readResumedWizard(
+  storage: Pick<Storage, 'getItem'>,
+  ownerId: string,
+  resume: PlanDraftResume,
+  planId?: string,
+): WizardState {
+  const exactKey = wizardDraftStorageKey(ownerId, resume.setup.draftId, resume.setup.version)
+  for (const key of [
+    exactKey,
+    wizardStorageKey(ownerId, planId),
+    wizardGoalStorageKey(ownerId, resume.goalId),
+  ]) {
+    let saved: WizardState
+    try {
+      saved = readWizard(storage, key)
+    } catch (error) {
+      if (key === exactKey) throw error
+      continue
+    }
+    if (
+      saved.goalId === resume.goalId &&
+      saved.setup?.draftId === resume.setup.draftId &&
+      saved.setup.version === resume.setup.version
+    )
+      return {
+        ...reconcileWizardGoal(saved, {
+          name: resume.setup.goalName,
+          targetDate: resume.setup.goalDate,
+        }),
+        setup: resume.setup,
+      }
+  }
+  return { ...emptyWizard, goalId: resume.goalId, setup: resume.setup }
+}
 
 export function readWizard(storage: Pick<Storage, 'getItem'>, key: string): WizardState {
   // An unreadable draft must not be treated as an absent draft and overwritten.

@@ -26,6 +26,7 @@ import { constraintsFixture, contentFixture } from './fixtures'
 import { reconcilePlanCompletion } from './automatic-completion'
 import { linkActivity, unlinkActivity } from '@/server/activity/matching'
 import { getPlansOverview } from './overview'
+import { readPlanDraftResume } from './exchange/resume'
 import { cleanupEndedPlan, deletePlanDraft, endTrainingPlan } from './lifecycle'
 import { skipCalendarWorkout } from './calendar-skip'
 import { getTrainingCalendar } from './calendar'
@@ -1103,6 +1104,126 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     ).toBe(0)
     expect(await getPlanRevision(owner, first.revision.planId, first.revision.id)).toEqual(before)
   })
+  it('RUN-99 requires all approved blocks, not just completed first and last blocks', async () => {
+    const content = contentFixture()
+    let revision = await approved(content)
+    await lockPlannedWorkout(owner, {
+      planId: revision.planId,
+      expectedRevisionId: revision.id,
+      workoutId: content.workouts[0].workoutId,
+      completed: true,
+    })
+    const final = {
+      ...content,
+      detailWindow: { startDate: '2090-03-04', endDate: '2090-03-31' },
+      workouts: [{ ...content.workouts[0], workoutId: randomUUID(), scheduledDate: '2090-03-05' }],
+    }
+    async function append(next: PlanContent) {
+      const draft = await createPlanRefreshDraft(owner, {
+        planId: revision.planId,
+        baseRevisionId: revision.id,
+      })
+      const validated = await validate(draft.id, draft.version, next)
+      revision = await approvePlanDraft(owner, {
+        draftId: draft.id,
+        expectedVersion: validated.version,
+        expectedRevisionId: revision.id,
+        approve: true,
+      })
+    }
+    await append(final)
+    const finalSnapshot = await getPlanRevision(owner, revision.planId, revision.id)
+    await lockPlannedWorkout(owner, {
+      planId: revision.planId,
+      expectedRevisionId: revision.id,
+      workoutId: final.workouts[0].workoutId,
+      completed: true,
+    })
+    expect((await getTrainingPlan(owner, revision.planId)).status).toBe('ACTIVE')
+    await append({
+      ...content,
+      detailWindow: { startDate: '2090-01-29', endDate: '2090-02-25' },
+      workouts: [],
+    })
+    expect((await getTrainingPlan(owner, revision.planId)).status).toBe('ACTIVE')
+    await append({
+      ...content,
+      detailWindow: { startDate: '2090-02-26', endDate: '2090-03-25' },
+      workouts: [],
+    })
+    expect((await getTrainingPlan(owner, revision.planId)).status).toBe('COMPLETED')
+    expect(await getPlanRevision(owner, revision.planId, finalSnapshot.id)).toEqual(finalSnapshot)
+  })
+
+  it('RUN-99 resumes exact persisted drafts across devices and rejects foreign, deleted, wrong-parent and stale-base selections', async () => {
+    const first = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
+    const second = await createPlanDraft(owner, {
+      goalId,
+      constraints: { ...constraintsFixture, sessionsPerWeek: 2 },
+    })
+    const readFirst = { draftId: first.id, goalId, planId: null }
+    expect((await readPlanDraftResume(owner, readFirst)).setup).toMatchObject({
+      draftId: first.id,
+      version: first.version,
+      constraints: constraintsFixture,
+    })
+    expect(
+      (await readPlanDraftResume(owner, { ...readFirst, draftId: second.id })).setup.constraints
+        .sessionsPerWeek,
+    ).toBe(2)
+    await expect(readPlanDraftResume(other, readFirst)).rejects.toBeInstanceOf(
+      OwnedResourceNotFoundError,
+    )
+    await expect(
+      readPlanDraftResume(owner, { ...readFirst, goalId: otherGoalId }),
+    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    await deletePlanDraft(owner, {
+      draftId: second.id,
+      expectedVersion: second.version,
+      confirm: true,
+    })
+    await expect(
+      readPlanDraftResume(owner, { ...readFirst, draftId: second.id }),
+    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    const content = contentFixture()
+    const approvedRevision = await approved(content)
+    const refresh = await createPlanRefreshDraft(owner, {
+      planId: approvedRevision.planId,
+      baseRevisionId: approvedRevision.id,
+    })
+    const readRefresh = { draftId: refresh.id, goalId, planId: approvedRevision.planId }
+    expect((await readPlanDraftResume(owner, readRefresh)).setup.draftId).toBe(refresh.id)
+    await expect(
+      readPlanDraftResume(owner, { ...readRefresh, planId: null }),
+    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    const competing = await createPlanRefreshDraft(owner, {
+      planId: approvedRevision.planId,
+      baseRevisionId: approvedRevision.id,
+    })
+    const validated = await validate(competing.id, competing.version, content)
+    const next = await approvePlanDraft(owner, {
+      draftId: competing.id,
+      expectedVersion: validated.version,
+      expectedRevisionId: approvedRevision.id,
+      approve: true,
+    })
+    await expect(readPlanDraftResume(owner, readRefresh)).rejects.toBeInstanceOf(PlanConflictError)
+    const terminalDraft = await createPlanRefreshDraft(owner, {
+      planId: next.planId,
+      baseRevisionId: next.id,
+    })
+    await endTrainingPlan(owner, {
+      planId: next.planId,
+      expectedRevisionId: next.id,
+      status: 'CANCELED',
+      removeRemoteWorkouts: false,
+      confirm: true,
+    })
+    await expect(
+      readPlanDraftResume(owner, { ...readRefresh, draftId: terminalDraft.id }),
+    ).rejects.toBeInstanceOf(TerminalPlanError)
+  })
+
   it('RUN-99 never completes an early block, an empty plan, a skipped session, or a canceled plan', async () => {
     const content = contentFixture(),
       early = await approved(content)

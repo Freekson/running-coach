@@ -56,6 +56,8 @@ Trust boundaries:
 - The external chat must **never** receive access tokens, API keys, full private route data by default, or any other user's data.
 - Admin controls invitations and system health but does **not** automatically gain access to another athlete's health/activity records.
 
+MVP Training navigation is **Goals / Plans / Calendar / History**. AI-assisted plan creation starts in Plans. The standalone manual Workout Builder is retired (RUN-92); authenticated `/app/workouts` bookmarks redirect to Plans. Canonical workout schemas, generated-plan previews and provider publication remain part of the planning workflow. See [the retirement notes](workout-builder.md).
+
 ## 3. Application modules
 
 Organize by business domains within one repository (avoid a giant shared `services.ts`):
@@ -72,7 +74,7 @@ src/
       integrations/                 # connection and status endpoints
       sync/                         # manually-triggered bounded sync
       plans/                        # goal, plan, versions, import/export
-      workouts/                     # builder, previews, publishing
+      workouts/                     # approved structured-workout validation / publishing
       notifications/                # subscriptions, dismiss/snooze
       cron/daily/                   # protected scheduled dispatcher
   server/

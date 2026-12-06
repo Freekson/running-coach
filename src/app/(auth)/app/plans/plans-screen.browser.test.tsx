@@ -205,6 +205,9 @@ it('deletes all matching browser aliases and the server draft immediately withou
   await render()
   await button('Drafts')
   expect(host.textContent).toContain('Continue draft')
+  expect(host.querySelector('a[href*="draftId="]')?.getAttribute('href')).toBe(
+    `/app/training/plan/new?goalId=${draft.goalId}&draftId=${draft.id}`,
+  )
   await button('Delete draft')
   expect(host.querySelector('dialog')?.textContent).toContain('Synthetic draft')
   await button('Delete draft', host.querySelector('dialog')!)

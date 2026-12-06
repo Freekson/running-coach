@@ -80,6 +80,26 @@ jobs:
       - name: Mark the disposable CI database as nonproduction
         run: psql --no-psqlrc --set=ON_ERROR_STOP=1 --command "INSERT INTO database_identity (id, tier) VALUES (1, 'NON_PRODUCTION')"
       - run: pnpm test:db
+      - name: Verify canonical routes through the real local HTTP server
+        env:
+          ROOT_ROUTES_ORIGIN: http://localhost:3000
+        run: |
+          pnpm dev > /tmp/running-coach-route-server.log 2>&1 &
+          route_server_pid=$!
+          trap 'kill "$route_server_pid" 2>/dev/null || true' EXIT
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://localhost:3000/api/health > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo 'Local route test server did not become ready'
+            exit 1
+          fi
+          pnpm test:routes
 
   migrate-development:
     if: github.event_name == 'push' && github.ref == 'refs/heads/development'

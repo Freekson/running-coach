@@ -4,7 +4,7 @@ Issue: [RUN-38](https://linear.app/fr-running-coach/issue/RUN-38/build-plan-refr
 
 ## Athlete workflow
 
-Open **Refresh approved plan** from Training (`/app/training/plan/refresh`). Choose
+Open **Update plan** from Plans or plan history (`/training/plan/refresh`). Choose
 one of your current approved plans, then use the existing three-step wizard:
 
 1. Open the refresh draft for that exact plan/revision and choose a future 14, 21
@@ -57,7 +57,7 @@ revision approval. The current-revision compare-and-swap and transaction retries
 produce one successor for concurrent submissions. All failures roll back local
 writes; previous revisions and calendar associations remain intact.
 
-`/app/training/plan/<planId>` lists retained revisions. Each version has its original
+`/training/plan/<planId>` lists retained revisions. Each version has its original
 schedule, canonical steps and a downloadable snapshot including goal, constraints,
 macro strategy and cancellation membership. Recovery is inspection/export; an
 older version is not silently restored over completed history.

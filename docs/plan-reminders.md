@@ -7,7 +7,7 @@ current approved revisions and owner-scoped suppression records. The server
 streams a subtle banner above page content without blocking the rest of the
 shell. Evaluation makes no provider request, publication, background task or
 scheduled evaluation. While refresh is available, each plan links directly to
-the existing manual refresh flow at `/app/training/plan/refresh?planId=<planId>`; clicking it creates no
+the existing manual refresh flow at `/training/plan/refresh?planId=<planId>`; clicking it creates no
 publication. Multiple eligible plans have separate banners.
 
 The version 1 policy becomes due seven calendar days before the approved detail

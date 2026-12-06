@@ -40,7 +40,7 @@ checks as Not run; replace those entries only with observed evidence.
 ## Deployment smoke
 
 After each Preview/Production deployment, confirm the environment, commit SHA,
-successful migration/grant/status job and Vercel deployment/alias mapping. A
+successful migration/grant/api/health job and Vercel deployment/alias mapping. A
 failed gate must prevent the new deployment. Follow [rollback](release-operations.md)
 on failure; do not run automatic database down migrations.
 
@@ -56,7 +56,7 @@ Remove-Item Env:RELEASE_SMOKE_DB_TOKEN
 
 The command requires a bare HTTPS origin (local loopback HTTP also works), never
 follows redirects, uses a 15-second timeout per request, and reports check names
-without response bodies or tokens. It verifies `/status` 200, anonymous `/api/me`
+without response bodies or tokens. It verifies `/api/health` 200, anonymous `/api/me`
 and `/api/admin/operations` 401, signup without an invite 403, hidden DB probe
 404 and authenticated database marker probe 204. Private responses must have
 `no-store`. The signup probe sends only `{}` and cannot create an account.

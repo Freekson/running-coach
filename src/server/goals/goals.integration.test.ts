@@ -10,7 +10,11 @@ import {
 } from '@/server/authorization/ownership'
 import { createPlanDraft, getPlanDraft, updatePlanDraftConstraints } from '@/server/plans/drafts'
 import { archiveGoal, deleteGoal, getGoal, GoalInUseError, listGoals, saveGoal } from './goals'
-import { archiveGoalAction, deleteGoalAction, saveGoalAction } from '@/app/(auth)/app/goals/actions'
+import {
+  archiveGoalAction,
+  deleteGoalAction,
+  saveGoalAction,
+} from '@/app/(auth)/(app)/goals/actions'
 import type { GoalInput } from '@/lib/goals'
 import { getEditableGoal, GoalReadOnlyError, listGoalsWithProgress } from './goals'
 import { normalizeGarminActivitySummary } from '@/server/garmin/normalization'
@@ -27,7 +31,7 @@ import {
   createGoalState,
   goalStateRecords,
   seesGoalMutation,
-} from '@/app/(auth)/app/goals/goal-state'
+} from '@/app/(auth)/(app)/goals/goal-state'
 import { readGoalSnapshotMetadata } from './snapshot'
 
 const { getCurrentUser } = vi.hoisted(() => ({ getCurrentUser: vi.fn() }))

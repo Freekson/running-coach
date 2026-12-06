@@ -170,7 +170,7 @@ function SessionCard({ session, onOpen }: { session: ScheduleSession; onOpen: ()
         <span className={styles.annotation}>Cancellation pending</span>
       )}
       {session.activity && (
-        <Link className={styles.annotation} href={`/app/training/${session.activity.id}`}>
+        <Link className={styles.annotation} href={`/training/${session.activity.id}`}>
           Activity: {session.activity.title}
         </Link>
       )}
@@ -295,7 +295,7 @@ export function ScheduleCalendar({
                       {activity.linkedWorkoutId ? 'Linked activity' : 'Unlinked activity'}
                     </span>
                     <Link
-                      href={`/app/training/${activity.id}`}
+                      href={`/training/${activity.id}`}
                       aria-label={`${activity.title}: ${activity.linkedWorkoutId ? 'Linked activity' : 'Unlinked activity'}`}
                     >
                       {activity.title}

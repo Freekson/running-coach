@@ -4,7 +4,7 @@ import { BackLink, BackButton } from '.'
 const meta = {
   title: 'UI/BackLink',
   component: BackLink,
-  args: { href: '/app/plans', children: 'Back to Plans' },
+  args: { href: '/plans', children: 'Back to Plans' },
 } satisfies Meta<typeof BackLink>
 export default meta
 type Story = StoryObj<typeof meta>

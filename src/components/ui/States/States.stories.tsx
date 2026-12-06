@@ -18,7 +18,7 @@ export const Empty: Story = {}
 export const WithAction: Story = {
   args: {
     action: (
-      <ButtonLink href="/app" size="compact">
+      <ButtonLink href="/" size="compact">
         Review plan
       </ButtonLink>
     ),

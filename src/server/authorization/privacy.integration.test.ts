@@ -40,7 +40,7 @@ import { previewRevisionPublication, readApprovedPlanWorkout } from '@/server/pl
 import { createIntervalsPublicationService } from '@/server/intervals/publication'
 import { getHealthTrendRows, listHealthHistory } from '@/server/health/history'
 import { getActivityDetail } from '@/server/activity/detail'
-import { linkActivityAction } from '@/app/(auth)/app/training/[id]/match/actions'
+import { linkActivityAction } from '@/app/(auth)/(app)/training/[id]/match/actions'
 import { readProviderApiKey, saveProviderApiKey } from '@/server/provider/vault'
 import { defaultExportConsent } from '@/lib/plan-export'
 import { addHealthDays, healthLocalDay } from '@/lib/health-history'
@@ -66,21 +66,25 @@ import { POST as regenerateInvite } from '@/app/api/admin/invitations/[id]/regen
 import { POST as checkInvite } from '@/app/api/admin/invitations/[id]/status/route'
 import { GET as getUsers } from '@/app/api/admin/users/route'
 import { GET as getOperations } from '@/app/api/admin/operations/route'
-import { archiveGoalAction, deleteGoalAction, saveGoalAction } from '@/app/(auth)/app/goals/actions'
+import {
+  archiveGoalAction,
+  deleteGoalAction,
+  saveGoalAction,
+} from '@/app/(auth)/(app)/goals/actions'
 import {
   openPlanExportAction,
   previewPlanExportAction,
   saveExportScheduleAction,
-} from '@/app/(auth)/app/goals/[id]/export/actions'
-import { previewPlanImportAction } from '@/app/(auth)/app/goals/[id]/import/actions'
+} from '@/app/(auth)/(app)/goals/[id]/export/actions'
+import { previewPlanImportAction } from '@/app/(auth)/(app)/goals/[id]/import/actions'
 import {
   approveWizardPlanAction,
   openRefreshDraftAction,
   previewRevisionPublicationAction,
   sendRevisionPublicationAction,
-} from '@/app/(auth)/app/training/plan/new/actions'
-import { rescheduleWorkoutAction } from '@/app/(auth)/app/calendar/actions'
-import { respondToPlanReminderAction } from '@/app/(auth)/app/plan-reminders/actions'
+} from '@/app/(auth)/(app)/training/plan/new/actions'
+import { rescheduleWorkoutAction } from '@/app/(auth)/(app)/calendar/actions'
+import { respondToPlanReminderAction } from '@/app/(auth)/(app)/plan-reminders/actions'
 
 const requested = ['test:db', 'test:privacy:db'].includes(process.env.npm_lifecycle_event ?? '')
 if (requested) config()

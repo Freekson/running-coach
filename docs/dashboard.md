@@ -1,6 +1,6 @@
 # Dashboard overview (RUN-43)
 
-`/app/dashboard` uses the existing authenticated AppShell. The page captures one server instant for its greeting, local date, activity cutoff and freshness labels. Timezone priority is the valid athlete profile timezone, the existing saved activity-browser timezone cookie, then UTC. Measurement units follow the saved athlete setting.
+`/` uses the existing authenticated AppShell. The page captures one server instant for its greeting, local date, activity cutoff and freshness labels. Timezone priority is the valid athlete profile timezone, the existing saved activity-browser timezone cookie, then UTC. Measurement units follow the saved athlete setting.
 
 ## Persisted reads
 
@@ -14,9 +14,9 @@ Each chart column places its fixed-height plot above the date label. Wrapped mob
 
 The health snapshot selects resting HR, sleep duration and Sleep Score independently, scoped to the owner and linked Garmin account. Each measurement keeps its own latest verified date; a newer duration without a score does not hide an older available score, and a score without duration is still eligible.
 
-The health preview reuses `getHealthSnapshot` and the compact variant of `HealthSnapshot`. Resting HR, sleep duration and supported Sleep Score retain their observation date and inferred timezone in the read model; the score belongs to the selected verified sleep observation. The compact Dashboard card shows metric icons and values without observation-date, timezone or last-check text. Readings older than seven calendar days are marked older. Missing readings never become zero. Open Health links to `/app/health`.
+The health preview reuses `getHealthSnapshot` and the compact variant of `HealthSnapshot`. Resting HR, sleep duration and supported Sleep Score retain their observation date and inferred timezone in the read model; the score belongs to the selected verified sleep observation. The compact Dashboard card shows metric icons and values without observation-date, timezone or last-check text. Readings older than seven calendar days are marked older. Missing readings never become zero. Open Health links to `/health`.
 
-There is currently no workout planning/scheduling model. Next workout therefore shows a grounded empty/coming-soon state without creating records or offering an unimplemented action. Recent activities link to existing `/app/training/<id>` details, and View all opens Training history.
+There is currently no workout planning/scheduling model. Next workout therefore shows a grounded empty/coming-soon state without creating records or offering an unimplemented action. Recent activities link to existing `/training/<id>` details, and View all opens Training history.
 
 ## Failure and synchronization behavior
 

@@ -38,7 +38,7 @@ it('renders the compact dashboard preview with verified sleep score and an Open 
   expect(markup).toContain('lucide-heart-pulse')
   expect(markup).toContain('lucide-bed-double')
   expect(markup).toContain('lucide-moon-star')
-  expect(markup).toContain('href="/app/health"')
+  expect(markup).toContain('href="/health"')
 })
 
 it.each([
@@ -92,7 +92,7 @@ it.each([
       expect(markup).toContain('aria-busy="true"')
       expect(markup).not.toContain('<a ')
     }
-    if (data === null && !loading) expect(markup).toContain('href="/app/dashboard"')
+    if (data === null && !loading) expect(markup).toContain('href="/"')
   },
 )
 

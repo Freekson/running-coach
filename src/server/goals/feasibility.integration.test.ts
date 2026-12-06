@@ -29,7 +29,7 @@ import {
 } from '@/server/plans/revisions'
 import { definitionFixture } from '@/server/plans/fixtures'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
-import { saveGoalAction } from '@/app/(auth)/app/goals/actions'
+import { saveGoalAction } from '@/app/(auth)/(app)/goals/actions'
 import { PlanExportValidationError } from '@/server/plans/exchange/export-errors'
 
 const requested = process.env.npm_lifecycle_event === 'test:db'

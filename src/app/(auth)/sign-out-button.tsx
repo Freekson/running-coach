@@ -5,7 +5,7 @@ import { LogOut } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/Button'
-import { useNavigationGuard } from './app/navigation-guard'
+import { useNavigationGuard } from './(app)/navigation-guard'
 
 export function SignOutButton({
   className,

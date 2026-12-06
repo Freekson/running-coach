@@ -194,7 +194,7 @@ export function HealthSyncPanel({
       <EmptyState
         title="Complete Garmin health import first"
         description="Import Daily summaries and Sleep in Settings before using incremental Sync now."
-        action={<Link href="/app/settings">Open Settings</Link>}
+        action={<Link href="/settings">Open Settings</Link>}
       />
     )
   if (state.status === 'ACTION_REQUIRED' && state.errorCode === 'ACCOUNT_VERIFICATION_REQUIRED')
@@ -213,7 +213,7 @@ export function HealthSyncPanel({
               />{' '}
               Verify &amp; sync
             </Button>
-            <Link href="/app/settings">Open Settings</Link>
+            <Link href="/settings">Open Settings</Link>
             {error && <p role="alert">{error}</p>}
             {notice && <p role="status">{notice}</p>}
           </div>
@@ -232,7 +232,7 @@ export function HealthSyncPanel({
           garminAccountIssueMessage(state.errorCode) ??
           'Add or check your Garmin key in Settings, then return here to sync.'
         }
-        action={<Link href="/app/settings">Open Settings</Link>}
+        action={<Link href="/settings">Open Settings</Link>}
       />
     )
   return (

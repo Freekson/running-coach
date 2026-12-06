@@ -2,7 +2,7 @@
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { NavigationGuardProvider, useNavigationGuard } from './app/navigation-guard'
+import { NavigationGuardProvider, useNavigationGuard } from './(app)/navigation-guard'
 import { SignOutButton } from './sign-out-button'
 
 const { signOut, replace, refresh } = vi.hoisted(() => ({

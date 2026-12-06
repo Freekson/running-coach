@@ -8,11 +8,10 @@ requests get 401 and another USER gets 403. Responses use `private, no-store`.
 Reload the endpoint to refresh. An unavailable report returns 503, never an empty
 healthy report. This is operational access, not access to another athlete's data.
 
-There are no public status navigation links. The existing `/status` deployment
-probe and protected `/api/internal/db-verify` runtime check remain available to
-release tooling. RUN-93 owns replacing the public status page with a minimal
-machine health endpoint and updating its callers atomically; this UI change does
-not relocate probes or expose diagnostic aggregates publicly.
+There is no public Status page or navigation. Release tooling checks the minimal
+`GET /api/health` liveness response and the separate protected
+`/api/internal/db-verify` runtime check. Public health never queries storage or
+exposes diagnostics. See [the public health contract](health-check.md).
 
 The report contains only:
 

@@ -197,7 +197,7 @@ export function HealthSnapshot({
               <ArrowRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
             </span>
           ) : (
-            <Link href={state === 'unavailable' ? '/app/dashboard' : '/app/health'}>
+            <Link href={state === 'unavailable' ? '/' : '/health'}>
               {state === 'unavailable' ? 'Try again' : 'Open Health'}{' '}
               <ArrowRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
             </Link>

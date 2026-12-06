@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { ActivityHistoryRow } from './activity-history'
+import { safeAppDestination } from './app-destination'
 
 const metric = z.number().finite().nonnegative().nullable()
 export const activitySampleSeries = [
@@ -111,10 +112,8 @@ export const activityChartErrors: Record<string, string> = {
 }
 
 export function activityDetailBackLink(value: unknown): string {
-  if (
-    typeof value !== 'string' ||
-    !(value === '/app/training' || value.startsWith('/app/training?'))
-  )
-    return '/app/training'
-  return value
+  const destination = safeAppDestination(typeof value === 'string' ? value : null)
+  return destination === '/training' || destination.startsWith('/training?')
+    ? destination
+    : '/training'
 }

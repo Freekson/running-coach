@@ -39,7 +39,7 @@ describe('activity history query', () => {
     })
     const params = new URL(activityHistoryUrl(query), 'https://example.test').searchParams
     expect(activityHistoryQuerySchema.parse(Object.fromEntries(params))).toEqual(query)
-    expect(activityHistoryUrl(defaultActivityHistoryQuery)).toBe('/app/training')
+    expect(activityHistoryUrl(defaultActivityHistoryQuery)).toBe('/training')
   })
   it.each([
     { page: 0 },
@@ -57,7 +57,7 @@ describe('activity history query', () => {
   it('drops the retired heart-rate filter from query state', () => {
     const query = activityHistoryQuerySchema.parse({ withHr: '1' })
     expect(query).not.toHaveProperty('withHr')
-    expect(activityHistoryUrl(query)).toBe('/app/training')
+    expect(activityHistoryUrl(query)).toBe('/training')
   })
   it('offers sport-specific distance presets and reserves race names for running', () => {
     expect(activityDistanceOptionsFor('RUNNING').some((option) => option.value === 'ultra')).toBe(

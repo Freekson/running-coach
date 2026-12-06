@@ -76,7 +76,7 @@ it('shows loading, disables the form, and blocks duplicate sign-in requests', as
 it('keeps loading through navigation after successful sign-in', async () => {
   signInEmail.mockResolvedValue({ error: null })
   await act(async () => submit())
-  expect(replace).toHaveBeenCalledWith('/app/dashboard')
+  expect(replace).toHaveBeenCalledWith('/')
   expect(refresh).toHaveBeenCalledOnce()
   expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true)
 })

@@ -3,7 +3,7 @@
 `src/server/plans/exchange/import.ts` exposes `previewPlanImport(owner, command,
 jsonText)`. The command selects `goalId`, `draftId` and the issued `requestId`;
 ownership comes exclusively from a verified server session. The server action at
-`src/app/(auth)/app/goals/[id]/import/actions.ts` authenticates and delegates.
+`src/app/(auth)/(app)/goals/[id]/import/actions.ts` authenticates and delegates.
 RUN-37 owns the wizard UI and subsequent explicit approval/persistence flow;
 RUN-38 owns refresh diff presentation. Neither is added by this issue.
 

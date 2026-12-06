@@ -64,7 +64,7 @@ async function remountPage() {
 it('redirects without rendering a signup form when the fragment is missing', () => {
   act(() => root.render(<SignUpPage />))
   expect(host.querySelector('form')).toBeNull()
-  expect(replace).toHaveBeenCalledWith('/?notice=missing-invite')
+  expect(replace).toHaveBeenCalledWith('/sign-in?notice=missing-invite')
 })
 
 it('restores the invite on refresh of the same history entry', async () => {
@@ -83,7 +83,7 @@ it('redirects a new history entry without a token even when the tab stored an in
   window.history.pushState({}, '', '/sign-up')
   await remountPage()
   expect(host.querySelector('form')).toBeNull()
-  expect(replace).toHaveBeenCalledWith('/?notice=missing-invite')
+  expect(replace).toHaveBeenCalledWith('/sign-in?notice=missing-invite')
   window.history.replaceState(inviteEntryState, '', '/sign-up')
   await remountPage()
   expect(host.querySelector('form')).not.toBeNull()

@@ -56,7 +56,7 @@ it('shows setup guidance without exposing a sync action when disconnected', asyn
     root.render(<HealthSyncPanel initial={{ ...idle, status: 'NOT_CONNECTED' }} />),
   )
   expect(host.textContent).toContain('Connect Garmin')
-  expect(host.querySelector('a')?.getAttribute('href')).toBe('/app/settings')
+  expect(host.querySelector('a')?.getAttribute('href')).toBe('/settings')
   expect(host.textContent).not.toContain('Sync now')
 })
 

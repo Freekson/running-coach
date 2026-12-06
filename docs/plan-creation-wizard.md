@@ -1,7 +1,7 @@
 # Plan creation wizard (RUN-37)
 
-Open **Create training plan** from `/app/training`. The authenticated nested route
-`/app/training/plan/new` uses the existing app shell and session owner.
+Open **Create plan** from `/plans`. The authenticated nested route
+`/training/plan/new` uses the existing app shell and session owner.
 
 ## Athlete workflow
 

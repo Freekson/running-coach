@@ -56,7 +56,7 @@ Trust boundaries:
 - The external chat must **never** receive access tokens, API keys, full private route data by default, or any other user's data.
 - Admin controls invitations and system health but does **not** automatically gain access to another athlete's health/activity records.
 
-MVP Training navigation is **Goals / Plans / Calendar / History**. AI-assisted plan creation starts in Plans. The standalone manual Workout Builder is retired (RUN-92); authenticated `/app/workouts` bookmarks redirect to Plans. Canonical workout schemas, generated-plan previews and provider publication remain part of the planning workflow. See [the retirement notes](workout-builder.md).
+MVP Training navigation is **Goals / Plans / Calendar / History**. AI-assisted plan creation starts in Plans. The standalone manual Workout Builder is retired (RUN-92); authenticated `/workouts` bookmarks redirect to Plans. Canonical workout schemas, generated-plan previews and provider publication remain part of the planning workflow. See [the retirement notes](workout-builder.md).
 
 ## 3. Application modules
 
@@ -66,10 +66,10 @@ Organize by business domains within one repository (avoid a giant shared `servic
 src/
   app/
     (auth)/                         # public sign-in / invite acceptance
-      app/
-        layout.tsx                   # shared server-side session check for /app/*
-        page.tsx                     # /app -> /app/dashboard
-        dashboard/page.tsx           # authenticated placeholder until RUN-43
+      (app)/                        # authenticated pages, no URL prefix
+        layout.tsx                   # shared server-side session check
+        page.tsx                     # authenticated Dashboard at /
+        dashboard/dashboard-page.tsx # Dashboard implementation
     api/
       integrations/                 # connection and status endpoints
       sync/                         # manually-triggered bounded sync
@@ -104,15 +104,19 @@ docs/
 
 **Boundary rule:** route handlers authenticate and authorize, call domain services; domain services own transactions, invariant checks, provider orchestration, and error mapping. React components never directly call third-party services with credentials.
 
-### Authenticated route ownership (RUN-64)
+### Authenticated route ownership (RUN-64, RUN-93)
 
-`/app` is the permanent prefix for athlete and admin pages. Its nested layout
-checks the Better Auth session on the server, and each page verifies access
+The `(auth)/(app)` route group serves Dashboard at `/` and canonical athlete and
+admin pages without a URL prefix. Its layout checks the Better Auth session on
+the server, and each page verifies access
 before rendering private content because Next.js can reuse layouts during
-client navigation or render a child into a redirect response. Signed-in
-`/app` redirects to `/app/dashboard`; signed-out requests to `/app` or a nested
-page go to `/sign-in` with `/app/dashboard` as the safe return destination.
-Sign-in accepts only simple relative `/app` paths as return destinations.
+client navigation or render a child into a redirect response. Signed-out page
+requests go to `/sign-in` with a validated local return destination, including
+revision, draft and history query state. Successful sign-in defaults to `/`.
+Only known application paths are accepted; external URLs, encoded path
+separators, fragments and nested auth redirects fail closed. The proxy supplies
+the actual request path/query and redirects supported `/app/*` bookmarks with
+308 while preserving query parameters. API and auth namespaces are excluded.
 Individual pages and server services must still authorize data and role-specific
 actions; the layout does not replace owner checks or ADMIN checks.
 
@@ -121,15 +125,18 @@ Dashboard, Training, Health, and Settings. On mobile, the header's account
 disclosure contains the signed-in identity, sign-out action, and Admin access
 for admins. Navigation and sign-out preserve the unsaved-settings guard.
 
-| Path             | Owner / status                                        |
-| ---------------- | ----------------------------------------------------- |
-| `/app/dashboard` | RUN-43; RUN-17 placeholder lives here until then      |
-| `/app/training`  | RUN-44 activity history, filters and pagination       |
-| `/app/settings`  | RUN-19; no page yet                                   |
-| `/app/admin`     | RUN-18; no page yet; requires an explicit ADMIN check |
+| Path        | Owner / status                                    |
+| ----------- | ------------------------------------------------- |
+| `/`         | RUN-43 Dashboard, authenticated at root by RUN-93 |
+| `/training` | RUN-44 activity history, filters and pagination   |
+| `/plans`    | Unified plans, exact drafts and terminal history  |
+| `/settings` | Owner profile and provider settings               |
+| `/admin`    | Invitations/users; explicit ADMIN check           |
 
-Public `/` and `/sign-in` stay outside the protected layout. `/api/me` keeps
-its separate session check and 401 response for unauthenticated requests.
+`/sign-in` and invite-only `/sign-up` stay outside the protected app layout.
+There is no public landing or Status page. `/api/health` is a fixed public
+liveness response; `/api/me` keeps its separate session check and 401 response
+for unauthenticated requests. DB readiness and operational diagnostics stay private.
 
 ## 4. Authentication & user lifecycle
 

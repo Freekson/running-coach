@@ -26,7 +26,15 @@ export async function checkReleaseSmoke(base, token, fetcher = fetch) {
   }
 
   const checks = [
-    { name: 'status page', path: '/status', status: 200 },
+    { name: 'public liveness', path: '/api/health', status: 200, health: true },
+    { name: 'root requires sign-in', path: '/', status: 307, location: '/sign-in?next=%2F' },
+    {
+      name: 'legacy revision preserved',
+      path: '/app/training/plan/smoke-plan?revisionId=smoke-version',
+      status: 308,
+      location: '/training/plan/smoke-plan?revisionId=smoke-version',
+    },
+    { name: 'status page retired', path: '/status', status: 404 },
     { name: 'anonymous session rejected', path: '/api/me', status: 401, private: true },
     { name: 'anonymous admin rejected', path: '/api/admin/operations', status: 401, private: true },
     {
@@ -72,8 +80,23 @@ export async function checkReleaseSmoke(base, token, fetcher = fetch) {
         (check.body && response.headers.get('x-running-coach-error') !== 'invalid-invitation')
       )
         throw new Error()
+      if (check.location) {
+        const location = new URL(response.headers.get('location') ?? '', origin)
+        if (location.origin !== origin || location.pathname + location.search !== check.location)
+          throw new Error()
+      }
+      if (check.health) {
+        if (
+          !response.headers.get('content-type')?.includes('application/json') ||
+          response.headers.get('cache-control') !== 'no-store' ||
+          response.headers.has('set-cookie')
+        )
+          throw new Error()
+        // Public health must remain a fixed, minimal contract, never diagnostics.
+        if ((await response.text()) !== JSON.stringify({ status: 'ok' })) throw new Error()
+      }
       // Do not capture bodies, cookies or provider diagnostics in release evidence.
-      await response.body?.cancel()
+      if (!response.bodyUsed) await response.body?.cancel()
       results.push(check.name)
     } catch {
       throw new Error(

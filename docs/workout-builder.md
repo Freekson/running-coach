@@ -2,7 +2,7 @@
 
 The standalone manual Workout Builder is outside the MVP. Training navigation is **Goals / Plans / Calendar / History**. Start AI-assisted plan creation from **Plans**, review the returned structured workouts, and explicitly approve a plan revision before publication.
 
-The legacy authenticated `/app/workouts` bookmark redirects to `/app/plans`. Signed-out or expired sessions first pass through sign-in; unavailable accounts do not enter the app. The redirect does not create a draft, read athlete health data, construct a workout, download builder JSON or contact a provider. It cannot loop back to the removed editor. Future canonical-route migration (RUN-93) must preserve this destination behavior.
+Legacy `/app/workouts` and `/workouts` bookmarks redirect to `/plans`, which checks the session before rendering. Signed-out or expired sessions continue through sign-in; unavailable accounts do not enter the app. The redirect does not create a draft, read athlete health data, construct a workout, download builder JSON or contact a provider. No Workout Builder page is mounted.
 
 ## Removed UI
 

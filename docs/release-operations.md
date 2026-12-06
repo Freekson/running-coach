@@ -154,7 +154,7 @@ and [branch protection](https://docs.github.com/en/repositories/configuring-bran
    Neon backup or point-in-time restore availability before the merge.
 2. Merge the reviewed PR into `development`. Watch its workflow run. If
    validation or migration fails, no new Preview deployment starts. Inspect the
-   successful Vercel deployment's source SHA and Preview target, then check `/status` and the
+   successful Vercel deployment's source SHA and Preview target, then check `/api/health` and the
    [private read-only database check](database-operations.md#verify-deployed-environments-manually).
    The deploy job checks that the Preview alias is not a Production domain,
    captures the CLI deployment URL, and assigns the Preview alias through the
@@ -167,7 +167,7 @@ and [branch protection](https://docs.github.com/en/repositories/configuring-bran
    In the Vercel deployment's Domains view, verify `VERCEL_PREVIEW_ALIAS`
    resolves to this deployment, then open
    `https://<VERCEL_PREVIEW_ALIAS>/sign-up` and confirm the current signup page
-   loads. Generate one Preview invitation through `/app/admin`; privately
+   loads. Generate one Preview invitation through `/admin`; privately
    inspect only its origin and `/sign-up` path, and confirm it uses that same
    alias. Do not paste or log the fragment token. On a later successful
    development deployment, repeat the Domains check to confirm the alias moved
@@ -179,7 +179,7 @@ and [branch protection](https://docs.github.com/en/repositories/configuring-bran
    job also checks that `VERCEL_PRODUCTION_HOST` is a verified project
    Production domain without a redirect.
    If it succeeds, inspect the Vercel deployment's source SHA, Production target,
-   domain assignment, `/status`, private database check, and a normal
+   domain assignment, `/api/health`, private database check, and a normal
    authenticated application path. Generate one Production invitation and
    privately confirm its origin is the Production domain and its `/sign-up`
    page loads there; never expose its fragment token in logs or screenshots.

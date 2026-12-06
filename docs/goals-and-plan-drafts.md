@@ -1,7 +1,7 @@
 # Goals and plan drafts (RUN-32)
 
-Goals are managed at `/app/goals`, with local create and edit dialogs. Direct links
-at `/app/goals/new` and `/app/goals/[id]/edit` remain authenticated. The desktop and mobile Training submenu
+Goals are managed at `/goals`, with local create and edit dialogs. Direct links
+at `/goals/new` and `/goals/[id]/edit` remain authenticated. The desktop and mobile Training submenu
 contains Goals and History. Plans, Workouts, and Races do not yet have implemented
 routes; add them in the order Goals → Plans → Workouts → History → Races as those
 features ship. All routes reuse the existing app shell and session checks.

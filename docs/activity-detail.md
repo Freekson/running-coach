@@ -1,6 +1,6 @@
 # Activity details (RUN-79)
 
-`/app/training/[id]` authenticates the athlete and reads saved summary metrics and ordered, owner-scoped laps. Activity History links preserve the committed history query for the return link. Malformed, missing, and other-owner IDs never download FIT. ADMIN has no health-data bypass. Saved data remains available after Garmin disconnect.
+`/training/[id]` authenticates the athlete and reads saved summary metrics and ordered, owner-scoped laps. Activity History links preserve the committed history query for the return link. Malformed, missing, and other-owner IDs never download FIT. ADMIN has no health-data bypass. Saved data remains available after Garmin disconnect.
 
 The page follows the existing dark theme with one compact summary card containing all available metrics, a lap table/mobile cards, and Overview, Charts, Laps and Source tabs. FIT-only metrics join the summary after download. Loading uses skeletons without visible loading copy. The initial render, Laps and Source use Neon only. Unsupported summary fields are omitted; missing readings remain unavailable. No estimated effort classification, training advice, invented location, device, body battery or medical claims are displayed.
 

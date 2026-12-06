@@ -135,7 +135,7 @@ export function activityHistoryUrl(query: ActivityHistoryQuery): string {
     if (value !== defaultActivityHistoryQuery[key as keyof ActivityHistoryQuery])
       params.set(key, String(value))
   }
-  return `/app/training${params.size ? `?${params}` : ''}`
+  return `/training${params.size ? `?${params}` : ''}`
 }
 
 export type ActivityHistoryRow = {

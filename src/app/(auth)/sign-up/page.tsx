@@ -152,7 +152,7 @@ function SignUpForm() {
     if (!inviteToken) {
       token.current = ''
       if (!hash) {
-        router.replace(toastRedirectPath('/', 'missing-invite'))
+        router.replace(toastRedirectPath('/sign-in', 'missing-invite'))
       } else {
         queueMicrotask(() => {
           if (controller.signal.aborted) return
@@ -251,7 +251,7 @@ function SignUpForm() {
       if (submittedGeneration !== linkGeneration.current || token.current !== submittedToken) return
       if (response.ok) {
         discardInvitation()
-        router.replace('/app/dashboard')
+        router.replace('/')
         router.refresh()
       } else if (response.headers.get('x-running-coach-error') === 'duplicate-email') {
         setFields({ email: 'An account with this email already exists.' })
@@ -308,7 +308,7 @@ function SignUpForm() {
   if (state === 'checking') return <p role="status">Checking your invitation…</p>
   if (state === 'retry' || state === 'processing') {
     return (
-      <section className="auth-page">
+      <main className="auth-page">
         <h1>Check your invitation</h1>
         <p>
           {state === 'processing'
@@ -328,23 +328,23 @@ function SignUpForm() {
         >
           {state === 'retry' && invitationMessage ? 'Check invitation' : 'Try again'}
         </Button>
-      </section>
+      </main>
     )
   }
   if (state === 'unavailable') {
     return (
-      <section className="auth-page">
+      <main className="auth-page">
         <h1>Invitation unavailable</h1>
         <p>{invitationMessage}</p>
         <p>
           <Link href="/sign-in">Sign in instead</Link>
         </p>
-      </section>
+      </main>
     )
   }
 
   return (
-    <section className="auth-page" aria-labelledby="sign-up-heading">
+    <main className="auth-page" aria-labelledby="sign-up-heading">
       <h1 id="sign-up-heading">Create your account</h1>
       <p>A valid, unused invitation link is required.</p>
       <form
@@ -395,7 +395,7 @@ function SignUpForm() {
           Create account
         </Button>
       </form>
-    </section>
+    </main>
   )
 }
 

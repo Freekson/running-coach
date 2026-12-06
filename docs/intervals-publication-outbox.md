@@ -282,7 +282,7 @@ cleanup. RUN-33 integration was still pending at that foundation stage.
 ## Completion verification (2026-11-16)
 
 The remaining saved-status UI gap is implemented in
-`src/app/(auth)/app/training/plan/revision-publication.tsx` and the owner-scoped
+`src/app/(auth)/(app)/training/plan/revision-publication.tsx` and the owner-scoped
 `src/server/plans/publication.ts` preview. Browser-safe types and lease presentation
 are in `src/lib/plan-publication.ts` and `src/lib/workout-publication.ts`;
 `src/server/intervals/publication.ts` shares the same expired-lease status logic.

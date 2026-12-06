@@ -1,6 +1,6 @@
 # Training calendar (RUN-31)
 
-`/app/calendar` lives in the authenticated app shell and Training navigation.
+`/calendar` lives in the authenticated app shell and Training navigation.
 It supports Monday-based weeks, months, previous/next navigation and Today.
 The main calendar, Create Plan Step 3 and saved revision history share
 `src/components/training/TrainingCalendar/`. Week/Month uses the shared

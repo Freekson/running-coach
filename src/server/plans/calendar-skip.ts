@@ -8,7 +8,7 @@ import {
   type OwnerContext,
 } from '@/server/authorization/ownership'
 import { scheduledPlanWorkoutSchema } from './content'
-import { planTransaction, PlanConflictError } from './transaction'
+import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
 import { appendCalendarEdit, CalendarEditError } from './calendar'
 import { calendarPublicationState } from './calendar-publication'
 import { workoutCompletionAt } from './completion'
@@ -21,6 +21,7 @@ export async function skipCalendarWorkout(owner: OwnerContext, input: unknown, n
       where: ownedWhere(owner, { id: command.planId }),
     })
     if (!plan) throw new OwnedResourceNotFoundError()
+    assertActivePlan(plan)
     if (plan.currentRevisionId !== command.expectedRevisionId) throw new PlanConflictError()
     const base = await tx.planRevision.findFirst({
       where: ownedWhere(owner, { id: command.expectedRevisionId, planId: plan.id }),

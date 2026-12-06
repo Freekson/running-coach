@@ -1,5 +1,5 @@
+import { BackLink } from '@/components/ui/BackLink'
 import { z } from 'zod'
-import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { planContentSchema } from '@/schemas/plan-content.v1'
 import { planSnapshotSchema } from '@/lib/plan-snapshot'
@@ -40,7 +40,13 @@ async function load(
   return {
     planId: plan.id,
     currentRevisionId: plan.currentRevisionId,
-    canUpdate: !plan.goal.archived,
+    canUpdate: plan.status === 'ACTIVE' && !plan.goal.archived,
+    outcome:
+      plan.status === 'COMPLETED'
+        ? 'Completed'
+        : plan.status === 'CANCELED'
+          ? 'Canceled'
+          : undefined,
     versions: revisions.map((version) => ({ id: version.id, number: version.revisionNumber })),
     revision: {
       id: revision.id,
@@ -109,9 +115,7 @@ export default async function PlanHistoryPage({
           <Card className={styles.card}>
             <p role="alert">This plan or version is unavailable. Choose one of your saved plans.</p>
             <div className={styles.actions}>
-              <ButtonLink href="/app/plans" variant="secondary">
-                Back to Plans
-              </ButtonLink>
+              <BackLink href="/app/plans">Back to Plans</BackLink>
             </div>
           </Card>
         </main>

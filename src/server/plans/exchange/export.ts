@@ -65,7 +65,11 @@ export async function openPlanExport(
     const initialOnly = options && 'initialOnly' in options
     if (initialOnly && options.preventDuplicate) {
       const existing = await tx.trainingPlan.findFirst({
-        where: ownedWhere(owner, { goalId, currentRevisionId: { not: null } }),
+        where: ownedWhere(owner, {
+          goalId,
+          status: 'ACTIVE' as const,
+          currentRevisionId: { not: null },
+        }),
         select: { id: true },
       })
       if (existing) throw new ExistingApprovedPlanError()
@@ -74,7 +78,11 @@ export async function openPlanExport(
     const plan = initialOnly
       ? null
       : await tx.trainingPlan.findFirst({
-          where: ownedWhere(owner, { goalId, ...(selected ? { id: selected.planId } : {}) }),
+          where: ownedWhere(owner, {
+            status: 'ACTIVE' as const,
+            goalId,
+            ...(selected ? { id: selected.planId } : {}),
+          }),
           orderBy: { updatedAt: 'desc' },
         })
     const base = plan?.currentRevisionId

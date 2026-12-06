@@ -1,4 +1,5 @@
 import 'server-only'
+import { reconcileOwnerPlanCompletionsInTransaction } from './automatic-completion'
 
 import { z } from 'zod'
 import type { Prisma } from '@prisma/client'
@@ -23,7 +24,7 @@ import {
 import { activityReadScope } from '@/server/activity/visibility'
 import { planContentSchema, scheduledPlanWorkoutSchema, type HistoricalWorkout } from './content'
 import { appendApprovedRevision } from './snapshots'
-import { planTransaction, PlanConflictError } from './transaction'
+import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
 import { workoutCompletionAt } from './completion'
 import { calendarPublicationState } from './calendar-publication'
 
@@ -38,6 +39,7 @@ export async function getTrainingCalendar(
   const userId = ownerId(owner)
   const query = calendarQuerySchema.parse(input)
   return planTransaction(async (tx) => {
+    await reconcileOwnerPlanCompletionsInTransaction(tx, owner, now)
     const profile = await tx.athleteProfile.findUnique({
       where: { userId },
       select: { preferredTimezone: true },
@@ -129,10 +131,14 @@ export async function getTrainingCalendar(
       const revision = plan.currentRevision
       if (!revision) continue
       const snapshot = scheduleSnapshotSchema.parse(revision.snapshot)
-      windows.push(snapshot.detailWindow)
+      if (plan.status === 'ACTIVE') windows.push(snapshot.detailWindow)
       for (const member of revision.workouts) {
         const date = member.scheduledDate.toISOString().slice(0, 10)
         if (date < range.start || date > range.end) continue
+        const terminal = plan.status !== 'ACTIVE'
+        const endedDay = plan.endedAt ? calendarToday(member.timezone, plan.endedAt) : null
+        if (terminal && !workoutCompletionAt(member.workout) && (!endedDay || date >= endedDay))
+          continue
         const canonical = scheduledPlanWorkoutSchema.parse({
           workoutId: member.workoutId,
           scheduledDate: date,
@@ -173,7 +179,14 @@ export async function getTrainingCalendar(
           locked: !!member.workout.lockedAt,
           providerCancellationRequired: provider.cancellationRequired,
           providerRecoveryRequired: provider.recoveryRequired,
+          ...(terminal
+            ? {
+                planOutcome:
+                  plan.status === 'COMPLETED' ? ('Completed' as const) : ('Canceled' as const),
+              }
+            : {}),
           editable:
+            !terminal &&
             !completed &&
             !member.workout.lockedAt &&
             !member.cancelled &&
@@ -222,7 +235,7 @@ export async function getTrainingCalendar(
       timezone,
       preferredTimezone,
       today,
-      hasPlan: plans.length > 0,
+      hasPlan: plans.some((plan) => plan.status === 'ACTIVE'),
       days: range.dates.map((date) => {
         const scheduled = workouts.filter((w) => w.date === date)
         const saved = dailyActivities.filter((a) => a.date === date)
@@ -250,6 +263,7 @@ export async function rescheduleCalendarWorkout(
   return planTransaction(async (tx) => {
     const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, command.planId) })
     if (!plan) throw new OwnedResourceNotFoundError()
+    assertActivePlan(plan)
     if (plan.currentRevisionId !== command.expectedRevisionId) throw new PlanConflictError()
     const base = await tx.planRevision.findFirst({
       where: ownedWhere(owner, { id: command.expectedRevisionId, planId: plan.id }),

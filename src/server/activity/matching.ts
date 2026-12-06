@@ -1,4 +1,5 @@
 import 'server-only'
+import { reconcilePlanCompletion } from '@/server/plans/automatic-completion'
 
 import type { Prisma } from '@prisma/client'
 import {
@@ -16,7 +17,7 @@ import {
   OwnedResourceNotFoundError,
   type OwnerContext,
 } from '@/server/authorization/ownership'
-import { planTransaction, PlanConflictError } from '@/server/plans/transaction'
+import { planTransaction, PlanConflictError, assertActivePlan } from '@/server/plans/transaction'
 import { activityReadScope } from './visibility'
 import { matchCandidate, matchingMetrics } from './matching-metrics'
 
@@ -96,7 +97,7 @@ export async function getActivityMatching(
           lte: new Date(`${addCalendarDays(searchDate, 7)}T00:00:00Z`),
         },
         workout: { completedActivityId: null },
-        revision: { currentFor: { some: { userId } } },
+        revision: { currentFor: { some: { userId, status: 'ACTIVE' as const } } },
       }),
       orderBy: [{ scheduledDate: 'asc' }, { workoutId: 'asc' }],
     })
@@ -198,6 +199,7 @@ export async function linkActivity(owner: OwnerContext, input: unknown) {
       where: ownedWhere(owner, { id: command.planId }),
     })
     if (!plan) throw new OwnedResourceNotFoundError()
+    assertActivePlan(plan)
     if (plan.currentRevisionId !== command.expectedRevisionId) throw new PlanConflictError()
     const member = await tx.planRevisionWorkout.findFirst({
       where: ownedWhere(owner, {
@@ -241,7 +243,7 @@ export async function linkActivity(owner: OwnerContext, input: unknown) {
         },
       })
     }
-    return tx.plannedWorkout.update({
+    const updated = await tx.plannedWorkout.update({
       where: { id: member.workoutId },
       data: {
         completedActivityId: activity.id,
@@ -256,6 +258,10 @@ export async function linkActivity(owner: OwnerContext, input: unknown) {
             : (member.workout.completionAt ?? member.workout.completedAt),
       },
     })
+    await reconcilePlanCompletion(tx, owner, plan.id)
+    if (activity.plannedWorkout && activity.plannedWorkout.planId !== plan.id)
+      await reconcilePlanCompletion(tx, owner, activity.plannedWorkout.planId)
+    return updated
   })
 }
 
@@ -279,5 +285,6 @@ export async function unlinkActivity(owner: OwnerContext, input: unknown) {
         ...(activity.plannedWorkout.completionFromActivity ? { completionAt: null } : {}),
       },
     })
+    await reconcilePlanCompletion(tx, owner, activity.plannedWorkout.planId)
   })
 }

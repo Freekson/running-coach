@@ -87,6 +87,7 @@ export type CalendarWorkout = {
   date: string
   timezone: string
   status: 'planned' | 'completed' | 'missed' | 'cancelled' | 'skipped'
+  planOutcome?: 'Completed' | 'Canceled'
   providerCancellationRequired?: boolean
   providerRecoveryRequired?: boolean
   locked: boolean

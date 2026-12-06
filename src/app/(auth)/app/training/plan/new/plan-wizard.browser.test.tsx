@@ -12,6 +12,7 @@ import {
   wizardSetup,
 } from './plan-wizard.fixtures'
 import { wizardGoalStorageKey, wizardStorageKey } from './wizard-state'
+import { deletedDraftKey } from '../../../plans/browser-drafts'
 import { estimateWorkout } from '@/lib/workout-estimate'
 import { refreshChoice, refreshPreview, refreshSaved } from '../refresh/plan-refresh.fixtures'
 import { unknownFeasibilityContext } from '@/lib/goal-feasibility.fixtures'
@@ -1205,4 +1206,20 @@ it('presents three numbered steps, visible optional health choices and file-firs
   await submit()
   expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
   expect(props.onApprove).not.toHaveBeenCalled()
+})
+
+it('never recreates a server-deleted draft from an older open wizard tab', async () => {
+  await render()
+  const key = wizardStorageKey(wizardOwner)
+  localStorage.setItem(deletedDraftKey(wizardOwner, wizardSetup.draftId), 'deleted')
+  localStorage.removeItem(key)
+  localStorage.removeItem(wizardGoalStorageKey(wizardOwner, wizardGoal.id))
+  const area = host.querySelector<HTMLTextAreaElement>('textarea')!
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => {
+    setter.call(area, 'new work from a stale tab')
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(localStorage.getItem(key)).toBeNull()
+  expect(localStorage.getItem(wizardGoalStorageKey(wizardOwner, wizardGoal.id))).toBeNull()
 })

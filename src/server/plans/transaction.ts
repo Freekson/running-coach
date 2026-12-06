@@ -31,9 +31,19 @@ export class RefreshWindowError extends Error {
 }
 
 export class PlanStateError extends Error {
-  constructor() {
-    super('This operation is not allowed in the current draft state')
+  constructor(message = 'This operation is not allowed in the current draft state') {
+    super(message)
   }
+}
+
+export class TerminalPlanError extends PlanStateError {
+  constructor() {
+    super('This plan has ended. View it in Past plans or create a new plan for your goal.')
+  }
+}
+
+export function assertActivePlan(plan: { status: string }) {
+  if (plan.status !== 'ACTIVE') throw new TerminalPlanError()
 }
 
 export class ExistingApprovedPlanError extends Error {
@@ -54,8 +64,10 @@ export async function planTransaction<T>(operation: (tx: Prisma.TransactionClien
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       })
     } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034')
-        throw error
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError)) throw error
+      const rawTransactionConflict =
+        error.code === 'P2010' && (error.meta?.code === '40001' || error.meta?.code === '40P01')
+      if (error.code !== 'P2034' && !rawTransactionConflict) throw error
       if (attempt === 2) throw new PlanConflictError()
     }
   }
@@ -65,6 +77,11 @@ export async function planTransaction<T>(operation: (tx: Prisma.TransactionClien
 export async function requireDraft(tx: Prisma.TransactionClient, owner: OwnerContext, id: string) {
   const draft = await tx.planDraft.findFirst({ where: ownedIdWhere(owner, id) })
   if (!draft) throw new OwnedResourceNotFoundError()
+  if (draft.planId) {
+    const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, draft.planId) })
+    if (!plan) throw new OwnedResourceNotFoundError()
+    assertActivePlan(plan)
+  }
   return draft
 }
 

@@ -1,22 +1,84 @@
-import Link from 'next/link'
+'use client'
+import { useState } from 'react'
+import { Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
-import { ButtonLink } from '@/components/ui/Button'
+import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { Dialog } from '@/components/ui/Dialog'
+import { Checkbox } from '@/components/ui/Checkbox'
+import { Select } from '@/components/ui/Select'
+import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { EmptyState, LoadingState } from '@/components/ui/States'
+import { useToast } from '@/components/ui/Toast'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { PlansOverview } from '@/lib/plans-overview'
-import { DraftRecovery } from './draft-recovery'
-import { BrowserDraftLink } from './browser-draft-link'
+import type { LifecycleActions } from '@/lib/plan-lifecycle'
+import { BrowserDraftsPanel } from './browser-drafts-panel'
+import { PlanCard } from './plan-card'
 import styles from './plans.module.scss'
-
+type Plan = PlansOverview['plans'][number]
+type Choice = { kind: 'cancel' | 'cleanup'; plan: Plan }
 export function PlansScreen({
   data,
   ownerId,
   loading = false,
+  actions,
+  onChanged,
 }: {
   data?: PlansOverview
   ownerId?: string
   loading?: boolean
+  actions?: LifecycleActions
+  onChanged?: () => void
 }) {
+  const locale = useBrowserLocale(),
+    notify = useToast()
+  const [view, setView] = useState<'active' | 'drafts' | 'past'>('active')
+  const [filter, setFilter] = useState<'ALL' | 'COMPLETED' | 'CANCELED'>('ALL')
+  const [page, setPage] = useState(1),
+    [choice, setChoice] = useState<Choice>()
+  const [remote, setRemote] = useState(false),
+    [pending, setPending] = useState(false)
+  const [removedDrafts, setRemovedDrafts] = useState<string[]>([])
+  const plans = (data?.plans ?? []).filter((plan) =>
+    view === 'active'
+      ? plan.status === 'ACTIVE'
+      : plan.status !== 'ACTIVE' && (filter === 'ALL' || plan.status === filter),
+  )
+  const pages = Math.max(1, Math.ceil(plans.length / 9)),
+    currentPage = Math.min(page, pages)
+  const shown = plans.slice((currentPage - 1) * 9, currentPage * 9)
+  const drafts = data?.drafts.filter((draft) => !removedDrafts.includes(draft.id)) ?? []
+  function choose(next: Choice) {
+    setRemote(false)
+    setChoice(next)
+  }
+  async function confirm() {
+    if (!choice?.plan.revisionId || !actions || pending) return
+    setPending(true)
+    try {
+      const command = {
+        planId: choice.plan.id,
+        expectedRevisionId: choice.plan.revisionId,
+        confirm: true as const,
+      }
+      const result =
+        choice.kind === 'cleanup'
+          ? await actions.onCleanup(command)
+          : await actions.onEnd({ ...command, status: 'CANCELED', removeRemoteWorkouts: remote })
+      if (!result.success) {
+        notify('error', result.error)
+        return
+      }
+      setChoice(undefined)
+      onChanged?.()
+      notify('success', 'Plan updated locally. Check its remote cleanup status in Past plans.')
+    } catch {
+      notify('error', 'The action could not be confirmed. Reload Plans before retrying.')
+    } finally {
+      setPending(false)
+    }
+  }
   return (
     <main className={styles.screen}>
       <header className={styles.header}>
@@ -24,15 +86,31 @@ export function PlansScreen({
           <h1>Plans</h1>
           <p>Build your training plan and manage its next weeks.</p>
         </div>
-        {!loading && <ButtonLink href="/app/training/plan/new">Create plan</ButtonLink>}
+        {!loading && (
+          <ButtonLink href="/app/training/plan/new">
+            <Plus size={18} strokeWidth={2} aria-hidden="true" />
+            Create plan
+          </ButtonLink>
+        )}
       </header>
       {loading ? (
-        <LoadingState label="Loading your plans…" />
+        <div aria-busy="true">
+          <LoadingState label="Loading your plans..." />
+          <div className={`${styles.planGrid} ${styles.list}`} aria-hidden="true">
+            {[1, 2, 3].map((id) => (
+              <Card key={id} className={styles.planCard}>
+                <span className={styles.skeleton} />
+                <span className={styles.skeleton} />
+                <span className={styles.skeleton} />
+              </Card>
+            ))}
+          </div>
+        </div>
       ) : !data ? (
-        <Card className={styles.card}>
+        <Card className={styles.planCard}>
           <EmptyState
             title="Plans unavailable"
-            description="Your plans could not be loaded. Saved drafts and approved revisions are preserved."
+            description="Your plans could not be loaded. Saved drafts and versions are preserved."
             action={
               <ButtonLink href="/app/plans" variant="secondary">
                 Try again
@@ -42,117 +120,139 @@ export function PlansScreen({
         </Card>
       ) : (
         <>
-          {ownerId && <BrowserDraftLink ownerId={ownerId} />}
-          {!data.plans.length && !data.drafts.length && (
-            <Card className={styles.card}>
-              <EmptyState
-                title="No plans yet"
-                description="Create a plan for an existing goal or add a goal in the plan wizard."
-              />
-            </Card>
-          )}
-          {data.plans.length > 0 && (
-            <section aria-labelledby="saved-plans-title" className={styles.screen}>
-              <h2 id="saved-plans-title">Saved plans</h2>
-              <ul className={styles.list}>
-                {data.plans.map((plan) => (
+          <SegmentedControl
+            label="Plan lists"
+            value={view}
+            options={[
+              { value: 'active', label: 'Active' },
+              { value: 'drafts', label: 'Drafts' },
+              { value: 'past', label: 'Past' },
+            ]}
+            onChange={(next) => {
+              setView(next)
+              setPage(1)
+            }}
+          />
+          {view === 'drafts' ? (
+            <BrowserDraftsPanel
+              ownerId={ownerId}
+              drafts={drafts}
+              actions={actions}
+              onChanged={onChanged}
+              onDeleted={(id) => setRemovedDrafts((previous) => [...previous, id])}
+            />
+          ) : (
+            <section aria-labelledby="plans-list-title" className={styles.section}>
+              <div className={styles.sectionHeading}>
+                <h2 id="plans-list-title">{view === 'active' ? 'Active plans' : 'Past plans'}</h2>
+                <Badge aria-label={`${plans.length} plans`}>{plans.length}</Badge>
+              </div>
+              {view === 'past' && (
+                <div className={styles.filter}>
+                  <Select
+                    id="past-plan-status"
+                    label="Outcome"
+                    value={filter}
+                    options={[
+                      { value: 'ALL', label: 'All past plans' },
+                      { value: 'COMPLETED', label: 'Completed' },
+                      { value: 'CANCELED', label: 'Canceled' },
+                    ]}
+                    onChange={(next) => {
+                      setFilter(next)
+                      setPage(1)
+                    }}
+                  />
+                </div>
+              )}
+              {!plans.length && (
+                <EmptyState
+                  title={view === 'active' ? 'No active plans' : 'No past plans'}
+                  description={
+                    view === 'active'
+                      ? 'Create a plan for a goal, or continue your work in Drafts.'
+                      : 'Automatically completed and canceled plans will appear here. Goal achievement is tracked separately.'
+                  }
+                />
+              )}
+              <ul className={`${styles.list} ${styles.planGrid}`}>
+                {shown.map((plan) => (
                   <li key={plan.id}>
-                    <Card as="article" className={styles.card}>
-                      <h3>{plan.goalName}</h3>
-                      <div>
-                        <Badge tone={plan.revisionNumber ? 'success' : 'neutral'}>
-                          {plan.revisionNumber ? 'Approved' : 'No approved version'}
-                        </Badge>
-                      </div>
-                      <Link href={plan.archived ? '/app/goals' : `/app/goals/${plan.goalId}/edit`}>
-                        Goal: {plan.goalName}
-                        {plan.archived ? ' (archived)' : ''}
-                      </Link>
-                      {plan.revisionNumber && <p>Latest version: {plan.revisionNumber}</p>}
-                      {plan.detailWindow && (
-                        <p>
-                          Scheduled weeks: {plan.detailWindow.startDate} –{' '}
-                          {plan.detailWindow.endDate}
-                        </p>
-                      )}
-                      <div className={styles.actions}>
-                        {plan.revisionNumber && (
-                          <>
-                            <ButtonLink href={`/app/training/plan/${plan.id}`}>
-                              View plan
-                            </ButtonLink>
-                            {!plan.archived && (
-                              <ButtonLink
-                                href={`/app/training/plan/refresh?planId=${plan.id}`}
-                                variant="secondary"
-                              >
-                                Update plan
-                              </ButtonLink>
-                            )}
-                            <ButtonLink
-                              href={`/app/training/plan/${plan.id}#plan-history`}
-                              variant="secondary"
-                            >
-                              Plan history
-                            </ButtonLink>
-                          </>
-                        )}
-                      </div>
-                      {plan.revisionNumber && (
-                        <p className={styles.muted}>
-                          Open the plan to review publication to Intervals.icu. Saving a plan does
-                          not publish it.
-                        </p>
-                      )}
-                    </Card>
+                    <PlanCard
+                      plan={plan}
+                      locale={locale}
+                      pending={pending}
+                      onCancel={actions ? () => choose({ kind: 'cancel', plan }) : undefined}
+                      onCleanup={actions ? () => choose({ kind: 'cleanup', plan }) : undefined}
+                    />
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
-          {data.drafts.length > 0 && (
-            <section aria-labelledby="plan-drafts-title" className={styles.screen}>
-              <h2 id="plan-drafts-title">Saved drafts</h2>
-              <ul className={styles.list}>
-                {data.drafts.map((draft) => (
-                  <li key={draft.id}>
-                    <Card as="article" className={styles.card}>
-                      <h3>{draft.goalName}</h3>
-                      <p>
-                        {draft.state === 'VALIDATED'
-                          ? 'Ready for review'
-                          : draft.state === 'GENERATED'
-                            ? 'Generated draft'
-                            : 'Draft'}
-                        {draft.planId ? ' · Plan update' : ''}
-                      </p>
-                      {!draft.resumable && (
-                        <p>
-                          This draft cannot safely continue against the current goal or plan.
-                          Download it to recover your work, then choose a current plan or goal.
-                        </p>
-                      )}
-                      <div className={styles.actions}>
-                        {draft.resumable && (
-                          <ButtonLink
-                            href={
-                              draft.planId
-                                ? `/app/training/plan/refresh?planId=${draft.planId}`
-                                : `/app/training/plan/new?goalId=${draft.goalId}`
-                            }
-                          >
-                            Continue draft
-                          </ButtonLink>
-                        )}
-                        <DraftRecovery id={draft.id} json={draft.recoveryJson} />
-                      </div>
-                    </Card>
-                  </li>
-                ))}
-              </ul>
+              {pages > 1 && (
+                <nav aria-label="Plan pages" className={styles.actions}>
+                  <Button
+                    variant="secondary"
+                    disabled={currentPage === 1}
+                    onClick={() => setPage(currentPage - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <span>
+                    Page {currentPage} of {pages}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    disabled={currentPage === pages}
+                    onClick={() => setPage(currentPage + 1)}
+                  >
+                    Next
+                  </Button>
+                </nav>
+              )}
             </section>
           )}
         </>
+      )}
+      {choice && (
+        <Dialog
+          open
+          title={
+            choice.kind === 'cleanup'
+              ? 'Remove future workouts from Intervals.icu?'
+              : `Cancel "${choice.plan.goalName}"?`
+          }
+          description={
+            choice.kind === 'cleanup'
+              ? 'Only future, uncompleted and unlocked sessions are eligible. Removal is not confirmed until the provider has been checked. Check Garmin Connect and your watch separately.'
+              : 'Future sessions will leave your active calendar and reminders. Recorded activities and saved versions stay intact.'
+          }
+          pending={pending}
+          onClose={() => setChoice(undefined)}
+          actions={
+            <>
+              <Button variant="secondary" disabled={pending} onClick={() => setChoice(undefined)}>
+                Keep plan
+              </Button>
+              <Button
+                variant={choice.kind === 'cancel' ? 'destructive' : 'primary'}
+                loading={pending}
+                onClick={() => void confirm()}
+              >
+                {choice.kind === 'cleanup' ? 'Confirm remote cleanup' : 'Cancel plan'}
+              </Button>
+            </>
+          }
+        >
+          {choice.kind === 'cancel' && (
+            <Checkbox
+              label="Also remove published future workouts from Intervals.icu"
+              hint="Otherwise published workouts stay there. Removal may need reconnection or a manual retry; Garmin watch receipt is unverified."
+              checked={remote}
+              disabled={pending}
+              onChange={(event) => setRemote(event.target.checked)}
+            />
+          )}
+        </Dialog>
       )}
     </main>
   )

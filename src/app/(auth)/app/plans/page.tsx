@@ -4,7 +4,7 @@ import { getPlansOverview } from '@/server/plans/overview'
 import { AccountUnavailable } from '../account-unavailable'
 import { getAppUser } from '../access'
 import { AppShell } from '../app-shell'
-import { PlansScreen } from './plans-screen'
+import { PlansRoute } from './plans-route'
 
 export default async function PlansPage() {
   const user = await getAppUser()
@@ -19,7 +19,7 @@ export default async function PlansPage() {
       user={user}
       measurementSystem={measurement.status === 'fulfilled' ? measurement.value : 'METRIC'}
     >
-      <PlansScreen ownerId={user.id} data={data.status === 'fulfilled' ? data.value : undefined} />
+      <PlansRoute ownerId={user.id} data={data.status === 'fulfilled' ? data.value : undefined} />
     </AppShell>
   )
 }

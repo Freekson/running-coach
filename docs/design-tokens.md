@@ -100,3 +100,7 @@ Before adding UI, search this catalog and feature components. Compose existing p
 The base palette's contrast ratios on the page background are 16.79:1 for primary text, 8.15:1 for muted text, and 9.36:1 for the primary accent. On the card surface they are 14.47:1, 7.02:1, and 8.07:1 respectively. The strong border is 4.64:1 against a card surface. When adding colors or compositing overlays, check the resulting contrast against WCAG AA: 4.5:1 for normal text and 3:1 for non-text control boundaries and focus indicators.
 
 The shared `Select` follows the existing training-experience dropdown: raised trigger, mint selected option, optional descriptions, Arrow/Home/End navigation and Escape/focus restoration. Its popover stays within the viewport, including bottom pagination controls.
+
+## Return navigation
+
+Use `BackLink` from `@/components/ui/BackLink` for navigation to a parent page and `BackButton` from the same module for previous wizard steps. Both compose the shared button primitives with a decorative 16px left arrow and a visible label, using muted text, a transparent surface and no border. Preserve the destination, disabled state and keyboard focus; long labels wrap at narrow widths.

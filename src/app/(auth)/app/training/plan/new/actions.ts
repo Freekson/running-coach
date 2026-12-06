@@ -14,6 +14,7 @@ import { openPlanExport } from '@/server/plans/exchange/export'
 import {
   PlanConflictError,
   PlanStateError,
+  TerminalPlanError,
   RefreshGoalConflictError,
   ExistingApprovedPlanError,
 } from '@/server/plans/transaction'
@@ -29,6 +30,7 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
     if (!user) return { success: false as const, error: 'Sign in to create a plan.' }
     return { success: true as const, value: await operation(getOwnerContext(user)) }
   } catch (error) {
+    if (error instanceof TerminalPlanError) return { success: false as const, error: error.message }
     if (error instanceof GoalFeasibilityError)
       return { success: false as const, error: error.message }
     if (error instanceof AccountUnavailableError)

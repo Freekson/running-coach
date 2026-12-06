@@ -115,10 +115,6 @@
   color: var(--color-primary);
   font-size: var(--type-size-label);
 }
-.topbar .textAction {
-  color: var(--color-text-muted);
-  font-size: var(--type-size-body);
-}
 .screen .textAction:hover {
   color: var(--color-primary-hover);
 }
@@ -164,6 +160,9 @@
   min-height: 2.75rem;
   padding-inline: 1.25rem;
   white-space: normal;
+}
+.setupFooter .actions > .backAction {
+  padding-inline: 0;
 }
 .visuallyHidden {
   position: absolute;

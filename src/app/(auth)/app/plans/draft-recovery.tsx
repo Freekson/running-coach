@@ -1,7 +1,6 @@
 'use client'
-
+import { Download } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
-
 export function DraftRecovery({ id, json }: { id: string; json: string }) {
   return (
     <Button
@@ -15,7 +14,8 @@ export function DraftRecovery({ id, json }: { id: string; json: string }) {
         setTimeout(() => URL.revokeObjectURL(url), 1000)
       }}
     >
-      Download saved draft
+      <Download size={18} strokeWidth={2} aria-hidden="true" />
+      Download draft
     </Button>
   )
 }

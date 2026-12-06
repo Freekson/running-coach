@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PlanReview } from './plan-review'
 import { wizardGoal, wizardPreview } from './plan-wizard.fixtures'
 import { summarizeTrainingChecks } from './plan-review-summary'
+import { refreshPreview } from '../refresh/plan-refresh.fixtures'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 vi.mock('@/lib/use-browser-locale', () => ({ useBrowserLocale: () => 'en-GB' }))
@@ -128,4 +129,23 @@ it('retains long imported notes behind disclosure and renders untrusted text lit
   expect(notes.open).toBe(false)
   expect(notes.textContent).toContain('<script>private()</script>')
   expect(host.querySelector('script')).toBeNull()
+})
+
+it('shows a compact proposed update and preserves the complete before/proposed comparison on request', async () => {
+  const before = structuredClone(refreshPreview.preview)
+  await render({ preview: refreshPreview.preview })
+  expect(host.textContent).toContain('Changes to your current plan')
+  expect(host.textContent).toContain('1 added · 0 updated · 1 canceled')
+  const unchanged = [...host.querySelectorAll('details')].find(
+    (el) => el.querySelector('summary')?.textContent === 'Unchanged sessions (1)',
+  )!
+  expect(unchanged.open).toBe(false)
+  const canceled = [...host.querySelectorAll('details')].find((el) =>
+    el.querySelector('summary')?.textContent?.startsWith('Canceled:'),
+  )!
+  expect(canceled.open).toBe(false)
+  expect(canceled.querySelectorAll('section h3')[0]?.textContent).toBe('Before')
+  expect(canceled.querySelectorAll('section h3')[1]?.textContent).toBe('Proposed')
+  expect(canceled.querySelector('summary')?.textContent).not.toContain('2026-11-17')
+  expect(refreshPreview.preview).toEqual(before)
 })

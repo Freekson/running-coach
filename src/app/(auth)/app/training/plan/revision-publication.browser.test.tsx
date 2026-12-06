@@ -132,8 +132,8 @@ it('does not present an earlier publication as confirmation of the current appro
   await click(button('Review Intervals.icu changes'))
   const saved = host.querySelector('[aria-label="Saved publication status"]')!
   expect(saved.textContent).toContain('Approved local date:')
-  expect(saved.textContent).toContain('belongs to an earlier approved revision')
-  expect(saved.textContent).toContain('does not confirm publication of the current revision')
+  expect(saved.textContent).toContain('belongs to an earlier saved version')
+  expect(saved.textContent).toContain('does not confirm publication of the current version')
   expect(actions.onSend).not.toHaveBeenCalled()
 })
 it('labels unknown remote outcomes without presenting the pending intent as a confirmed before-state', async () => {

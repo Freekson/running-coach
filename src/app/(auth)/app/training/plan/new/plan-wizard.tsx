@@ -561,11 +561,11 @@ function Wizard({
         </span>
       </div>
       <header>
-        <h1>{refresh ? 'Refresh training plan' : 'Create training plan'}</h1>
+        <h1>{refresh ? 'Update training plan' : 'Create training plan'}</h1>
         <p>
           {state.step === 1
             ? refresh
-              ? 'Choose the next weeks of workouts for your approved plan.'
+              ? 'Update the next weeks from saved training context while preserving completed workouts and old versions.'
               : 'Set your goal and schedule to prepare a training plan.'
             : 'Your draft is saved in this browser as you work.'}
         </p>
@@ -602,7 +602,7 @@ function Wizard({
           <div className={styles.cardHeading}>
             <SectionHeading
               icon={Flag}
-              title={refresh ? 'Approved plan' : 'Training goal'}
+              title={refresh ? 'Your training plan' : 'Training goal'}
               iconVariant="plain"
             />
             {goal && !refresh && (
@@ -624,19 +624,19 @@ function Wizard({
           </div>
           {refresh && (
             <>
-              <ButtonLink href="/app/training/plan/refresh" variant="secondary" disabled={pending}>
-                Reload approved plans
-              </ButtonLink>
-              <ButtonLink href="/app/training/plan/new" variant="secondary" disabled={pending}>
-                Create a new plan for an updated goal
-              </ButtonLink>
-              <ButtonLink
-                href={`/app/training/plan/${refresh.id}`}
-                variant="secondary"
-                disabled={pending}
-              >
-                Inspect saved revisions
-              </ButtonLink>
+              <p>Version {refresh.revisionNumber} · Garmin Sync now is separate and manual.</p>
+              <div className={styles.actions}>
+                <ButtonLink
+                  href={`/app/training/plan/${refresh.id}`}
+                  variant="secondary"
+                  disabled={pending}
+                >
+                  View plan history
+                </ButtonLink>
+                <ButtonLink href="/app/plans" variant="secondary" disabled={pending}>
+                  Choose another plan
+                </ButtonLink>
+              </div>
             </>
           )}
           {!refresh && (
@@ -696,7 +696,7 @@ function Wizard({
               {!state.setup && !needsPlanChoice && (
                 <div className={styles.actions}>
                   <Button onClick={() => void start()} loading={pending}>
-                    Set training schedule
+                    {refresh ? 'Choose next weeks' : 'Set training schedule'}
                   </Button>
                 </div>
               )}
@@ -788,9 +788,15 @@ function Wizard({
               <ButtonLink href={`/app/goals/${goal!.id}/edit`} variant="secondary">
                 Revise goal
               </ButtonLink>
-              <Button onClick={() => setCreatingGoal(true)} variant="secondary">
-                Create a starter goal
-              </Button>
+              {refresh ? (
+                <ButtonLink href="/app/training/plan/new" variant="secondary" disabled={pending}>
+                  Create a starter plan
+                </ButtonLink>
+              ) : (
+                <Button onClick={() => setCreatingGoal(true)} variant="secondary">
+                  Create a starter goal
+                </Button>
+              )}
             </div>
           )}
         </>
@@ -884,7 +890,7 @@ function Wizard({
           ) : (
             <p>
               {validation.errors.some((issue) => issue.code === 'goal_horizon_changed')
-                ? 'Create a new plan for the updated goal. Your current response and approved revisions remain preserved.'
+                ? 'Create a new plan for the updated goal. Your current response and saved versions remain preserved.'
                 : validation.errors.some((issue) => issue.code === 'goal_feasibility')
                   ? 'Revise the target or choose a staged starter goal, then export a fresh request. Your approved history remains preserved.'
                   : 'Return to step 1 and reopen the draft, then export a fresh request. Your current response and approved plans remain preserved.'}
@@ -966,6 +972,15 @@ function Wizard({
         <footer className={styles.setupFooter}>
           <span>Step 3 of 3</span>
           <div className={styles.actions}>
+            {refresh && (
+              <ButtonLink
+                href={`/app/training/plan/${refresh.id}`}
+                variant="secondary"
+                disabled={pending || !locallySaved}
+              >
+                Keep current plan
+              </ButtonLink>
+            )}
             <Button
               variant="secondary"
               disabled={pending}

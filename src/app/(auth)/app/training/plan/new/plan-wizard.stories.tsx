@@ -3,7 +3,7 @@ import { ToastProvider } from '@/components/ui/Toast'
 import { PlanWizard, type PlanWizardProps } from './plan-wizard'
 import { PlanReview } from './plan-review'
 import { PlanWizardSkeleton } from './plan-wizard-skeleton'
-import { refreshChoice, refreshPreview } from '../refresh/plan-refresh.fixtures'
+import { refreshChoice, refreshPreview, refreshSaved } from '../refresh/plan-refresh.fixtures'
 import {
   wizardArtifact,
   wizardGoal,
@@ -185,6 +185,8 @@ export const RefreshFlow: Story = {
   args: {
     ownerId: 'storybook-refresh',
     refresh: refreshChoice,
+    onOpen: async () => ({ success: true, value: { ...wizardSetup, mode: 'refresh' } }),
+    onExport: async () => ({ success: true, value: refreshSaved.exportState.result }),
     onPreview: async () => ({ success: true, value: refreshPreview }),
   },
 }
@@ -195,7 +197,7 @@ export const ChangedGoalDate: Story = {
     onOpen: async () => ({
       success: false,
       error:
-        'The goal date changed since this plan was approved. Create a new training plan for the updated goal; your approved revisions are preserved.',
+        'The goal date changed since this plan was approved. Create a new training plan for the updated goal; your saved versions are preserved.',
     }),
   },
 }

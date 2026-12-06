@@ -18,6 +18,7 @@ import { estimateWorkout, formatDuration } from '@/lib/workout-estimate'
 import { summarizeTrainingChecks } from './plan-review-summary'
 import styles from './plan-wizard.module.scss'
 import reviewStyles from './plan-review.module.scss'
+import detailStyles from '../plan-detail.module.scss'
 
 type Preview = Extract<PlanImportResult, { valid: true }>['preview']
 const trainingNotes: Record<string, string> = {
@@ -231,13 +232,13 @@ export function PlanReview({
       )}
       {preview.refresh && (
         <Card className={styles.stack}>
-          <SectionHeading
-            icon={Layers}
-            title="Changes from the approved revision"
-            iconVariant="plain"
-          />
+          <SectionHeading icon={Layers} title="Changes to your current plan" iconVariant="plain" />
           <p>
-            {preview.refresh.retainedOutsideWindow} workouts outside this window stay unchanged.
+            {preview.refresh.retainedOutsideWindow}{' '}
+            {preview.refresh.retainedOutsideWindow === 1
+              ? 'workout outside this window stays'
+              : 'workouts outside this window stay'}{' '}
+            unchanged.
           </p>
           <RefreshChanges changes={preview.refresh.changes} />
         </Card>
@@ -310,41 +311,79 @@ export function PlanReview({
   )
 }
 
-export function RefreshChanges({ changes }: { changes: RefreshDiff[] }) {
+export function RefreshChanges({
+  changes,
+  proposedLabel = 'Proposed',
+}: {
+  changes: RefreshDiff[]
+  proposedLabel?: string
+}) {
+  const locale = useBrowserLocale()
+  const date = (value: string) => formatLocalDate(value, locale)
+  const changed = changes.filter((change) => change.kind !== 'unchanged')
+  const unchanged = changes.filter((change) => change.kind === 'unchanged')
+  const labels = {
+    created: 'Added',
+    changed: 'Updated',
+    canceled: 'Canceled',
+    unchanged: 'Unchanged',
+  }
   return (
     <>
       <p>
-        {(['created', 'changed', 'canceled', 'unchanged'] as const)
-          .map((kind) => `${changes.filter((change) => change.kind === kind).length} ${kind}`)
+        {(['created', 'changed', 'canceled'] as const)
+          .map(
+            (kind) =>
+              `${changes.filter((change) => change.kind === kind).length} ${labels[kind].toLowerCase()}`,
+          )
           .join(' · ')}
       </p>
-      {changes.map((change) => (
+      {changed.map((change) => (
         <details key={change.workoutId} className={styles.day}>
           <summary>
-            {change.kind}: {change.after.definition.name} · {change.after.scheduledDate}
+            {labels[change.kind]}: {change.after.definition.name} ·{' '}
+            {date(change.after.scheduledDate)}
           </summary>
-          {change.before && (
+          <div className={detailStyles.comparison}>
             <section>
               <h3>Before</h3>
-              <p>
-                {change.before.definition.name} · {change.before.scheduledDate} ·{' '}
-                {change.before.cancelled ? 'Canceled' : 'Scheduled'}
-              </p>
-              <Badge>{change.before.definition.sport.toLowerCase()}</Badge>
-              <WorkoutSteps nodes={change.before.definition.steps} />
+              {change.before ? (
+                <>
+                  <p>
+                    {change.before.definition.name} · {date(change.before.scheduledDate)} ·{' '}
+                    {change.before.cancelled ? 'Canceled' : 'Scheduled'}
+                  </p>
+                  <Badge>{change.before.definition.sport.toLowerCase()}</Badge>
+                  <WorkoutSteps nodes={change.before.definition.steps} />
+                </>
+              ) : (
+                <p>No session scheduled.</p>
+              )}
             </section>
-          )}
-          <section>
-            <h3>After</h3>
-            <p>
-              {change.after.definition.name} · {change.after.scheduledDate} ·{' '}
-              {change.after.cancelled ? 'Canceled' : 'Scheduled'}
-            </p>
-            <Badge>{change.after.definition.sport.toLowerCase()}</Badge>
-            <WorkoutSteps nodes={change.after.definition.steps} />
-          </section>
+            <section>
+              <h3>{proposedLabel}</h3>
+              <p>
+                {change.after.definition.name} · {date(change.after.scheduledDate)} ·{' '}
+                {change.after.cancelled ? 'Canceled' : 'Scheduled'}
+              </p>
+              <Badge>{change.after.definition.sport.toLowerCase()}</Badge>
+              <WorkoutSteps nodes={change.after.definition.steps} />
+            </section>
+          </div>
         </details>
       ))}
+      {unchanged.length > 0 && (
+        <details className={styles.day}>
+          <summary>Unchanged sessions ({unchanged.length})</summary>
+          <ul>
+            {unchanged.map((change) => (
+              <li key={change.workoutId}>
+                {change.after.definition.name} · {date(change.after.scheduledDate)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </>
   )
 }

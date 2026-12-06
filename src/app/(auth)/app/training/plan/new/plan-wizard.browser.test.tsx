@@ -186,8 +186,8 @@ it('RUN-38 reuses the wizard with fixed constraints, inspectable diffs and separ
     onSend: vi.fn(),
   }
   await render({ ...refreshSaved, step: 1 })
-  expect(host.textContent).toContain('Refresh training plan')
-  expect(host.textContent).toContain('Saved constraints: 3 sessions per week')
+  expect(host.textContent).toContain('Update training plan')
+  expect(host.textContent).toContain('Saved schedule: 3 sessions per week')
   expect(host.querySelector('#sessions')).toBeNull()
   expect(host.querySelector('#wizard-goal')).toBeNull()
   expect(button('Create a new goal')).toBeUndefined()
@@ -195,8 +195,9 @@ it('RUN-38 reuses the wizard with fixed constraints, inspectable diffs and separ
   await submit()
   expect(props.onSchedule).not.toHaveBeenCalled()
   await click(button('Continue'))
-  expect(host.textContent).toContain('1 created · 0 changed · 1 canceled · 1 unchanged')
-  expect(host.textContent).toContain('Changes from the approved revision')
+  expect(host.textContent).toContain('1 added · 0 updated · 1 canceled')
+  expect(host.textContent).toContain('Unchanged sessions (1)')
+  expect(host.textContent).toContain('Changes to your current plan')
   expect(button('Save updated plan').disabled).toBe(false)
   await click(button('Save updated plan'))
   expect(props.onApprove).toHaveBeenCalledWith(
@@ -238,6 +239,25 @@ it('RUN-38 retains a stale refresh response and shows the server conflict withou
   expect(window.localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))).toContain(
     refreshChoice.goalId,
   )
+})
+
+it('keeps the current plan without approving or publishing a proposed update and retains the draft', async () => {
+  props.refresh = refreshChoice
+  props.onPreview = vi.fn().mockResolvedValue({ success: true, value: refreshPreview })
+  props.publication = { onPreview: vi.fn(), onSend: vi.fn() }
+  await render(refreshSaved)
+  await click(button('Continue'))
+  const keep = [...host.querySelectorAll('a')].find(
+    (link) => link.textContent === 'Keep current plan',
+  )!
+  expect(keep.getAttribute('href')).toBe(`/app/training/plan/${refreshChoice.id}`)
+  const draft = localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))
+  keep.addEventListener('click', (event) => event.preventDefault())
+  await click(keep)
+  expect(props.onApprove).not.toHaveBeenCalled()
+  expect(props.publication.onPreview).not.toHaveBeenCalled()
+  expect(props.publication.onSend).not.toHaveBeenCalled()
+  expect(localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))).toBe(draft)
 })
 it('routes an incompatible goal refresh to new-plan creation while preserving the response', async () => {
   props.refresh = refreshChoice
@@ -1100,6 +1120,31 @@ it('blocks the canonical wizard export and continuation for a confirmed novice m
     'Revise goal',
   )
   expect(props.onExport).not.toHaveBeenCalled()
+})
+
+it('offers goal revision or a separate starter plan for a blocked update without changing the existing plan', async () => {
+  props.refresh = refreshChoice
+  props.goals = [{ ...wizardGoal, type: 'COMPLETION', distanceMeters: 42195 }]
+  props.feasibilityContext = {
+    ...unknownFeasibilityContext,
+    today: wizardSetup.today,
+    background: 'new_runner',
+  }
+  await render({ ...refreshSaved, step: 1 })
+  expect(host.querySelector('[aria-label="Goal feasibility"]')?.textContent).toContain(
+    'Adjust this target',
+  )
+  expect(button('Continue').disabled).toBe(true)
+  const starter = [...host.querySelectorAll('a')].find(
+    (link) => link.textContent === 'Create a starter plan',
+  )!
+  expect(starter.getAttribute('href')).toBe('/app/training/plan/new')
+  expect(button('Create a starter goal')).toBeUndefined()
+  expect(props.onCreateGoal).not.toHaveBeenCalled()
+  expect(props.onApprove).not.toHaveBeenCalled()
+  expect(
+    JSON.parse(localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))!).goalId,
+  ).toBe(refreshChoice.goalId)
 })
 
 it('keeps safe planning accessible with unknown evidence and only recommends an optional easy assessment', async () => {

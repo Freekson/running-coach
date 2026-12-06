@@ -100,10 +100,10 @@ it.each([
     const result = await sendRevisionPublicationAction({ confirm: true })
     expect(result).toMatchObject({ success: false, error: expect.stringContaining(expected) })
     expect(result).toMatchObject({
-      error: expect.stringContaining('Your approved local revision is preserved'),
+      error: expect.stringContaining('Your saved local version is preserved'),
     })
     expect(result).toMatchObject({
-      error: expect.stringContaining('Refresh and explicitly approve a compatible workout'),
+      error: expect.stringContaining('Update and save a compatible workout'),
     })
     expect(JSON.stringify(result)).not.toContain('The plan could not be saved')
     expect(JSON.stringify(result)).not.toContain('Please try again')

@@ -46,12 +46,12 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
     if (error instanceof PublicationError)
       return {
         success: false as const,
-        error: `Publication was not confirmed (${error.code.replaceAll('_', ' ')}). Review the current changes before retrying. An uncertain earlier publication must be reconciled before replacing it. Your approved local revision is preserved.`,
+        error: `Publication was not confirmed (${error.code.replaceAll('_', ' ')}). Review the current changes before retrying. An uncertain earlier publication must be reconciled before replacing it. Your saved local version is preserved.`,
       }
     if (error instanceof IntervalsWorkoutMappingError)
       return {
         success: false as const,
-        error: `This workout cannot be published to Intervals.icu. ${error.issues.map((issue) => issue.message).join(' ')} Your approved local revision is preserved. Refresh and explicitly approve a compatible workout before publishing again.`,
+        error: `This workout cannot be published to Intervals.icu. ${error.issues.map((issue) => issue.message).join(' ')} Your saved local version is preserved. Update and save a compatible workout before publishing again.`,
       }
     if (error instanceof z.ZodError)
       return {

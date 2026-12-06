@@ -84,7 +84,7 @@ it.each([
   expect(document.activeElement).toBe(host.querySelector('#main-content'))
   const message =
     action === 'dismiss'
-      ? 'Reminder dismissed for this approved revision.'
+      ? 'Reminder dismissed for this saved version.'
       : 'Reminder snoozed for 24 hours.'
   expect(host.querySelector('[role="status"]')?.textContent).toBe(message)
   const landmark = document.activeElement
@@ -95,7 +95,7 @@ it.each([
 })
 
 it.each([
-  ['Dismiss reminder', 'Reminder dismissed for this approved revision.'],
+  ['Dismiss reminder', 'Reminder dismissed for this saved version.'],
   ['Snooze 24 hours', 'Reminder snoozed for 24 hours.'],
 ])(
   'preserves success feedback when %s is removed before the action resolves',
@@ -160,6 +160,6 @@ it('shows review guidance instead of an impossible refresh after the deadline', 
   await render({ ...reminder, nextAction: 'review-plan' })
   expect(host.querySelector('a')?.getAttribute('href')).toBe('/app/training/plan/synthetic-plan')
   expect(host.querySelector('a')?.textContent).toBe('Review plan')
-  expect(host.textContent).toContain('A 14-day future refresh no longer fits')
-  expect(host.textContent).not.toContain('Refresh by')
+  expect(host.textContent).toContain('A 14-day future update no longer fits')
+  expect(host.textContent).not.toContain('Update by')
 })

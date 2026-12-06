@@ -422,11 +422,11 @@ export function PlanExportScreen({
                   <legend className={styles.visuallyHidden}>Training schedule</legend>
                   {keepConstraints && (
                     <p>
-                      Saved constraints: {constraints.sessionsPerWeek} sessions per week,{' '}
+                      Saved schedule: {constraints.sessionsPerWeek} sessions per week,{' '}
                       {constraints.maxSessionMinutes ?? 'no maximum'} minutes per session. Available
                       weekdays:{' '}
-                      {constraints.availableWeekdays.map((day) => weekdays[day]).join(', ')}. The
-                      goal, constraints and approved macro strategy are preserved.
+                      {constraints.availableWeekdays.map((day) => weekdays[day]).join(', ')}. Your
+                      goal, saved schedule and training phases stay the same.
                     </p>
                   )}
                   <div className={styles.scheduleGrid}>

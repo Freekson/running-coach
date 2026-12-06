@@ -46,7 +46,7 @@ export function PlanReminderBanner({
         notify(
           'success',
           action === 'dismiss'
-            ? 'Reminder dismissed for this approved revision.'
+            ? 'Reminder dismissed for this saved version.'
             : 'Reminder snoozed for 24 hours.',
           `plan-reminder:${reminder.fingerprint}`,
         )
@@ -82,17 +82,17 @@ export function PlanReminderBanner({
         {reminder.nextAction === 'refresh' ? (
           <>
             {reminder.exhausted ? (
-              'Refresh now'
+              'Update now'
             ) : (
               <>
-                Refresh by <time dateTime={actionByDate}>{actionByDate}</time>
+                Update by <time dateTime={actionByDate}>{actionByDate}</time>
               </>
             )}{' '}
             to review the next 2–4 weeks.
           </>
         ) : (
           <>
-            Some days before this plan ends still lack approved detail. A 14-day future refresh no
+            Some days before this plan ends still lack approved detail. A 14-day future update no
             longer fits. Review the plan and goal before deciding how to cover the remaining days.
           </>
         )}
@@ -106,7 +106,7 @@ export function PlanReminderBanner({
           }
           disabled={pending}
         >
-          {reminder.nextAction === 'refresh' ? 'Refresh plan' : 'Review plan'}
+          {reminder.nextAction === 'refresh' ? 'Update plan' : 'Review plan'}
         </PlanReminderLink>
         <Button
           variant="secondary"

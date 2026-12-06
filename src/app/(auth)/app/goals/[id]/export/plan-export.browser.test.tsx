@@ -209,7 +209,7 @@ it('preserves approved constraints when the legacy goal export opens a refresh',
   expect(container.querySelector('#sessions')).toBeNull()
   expect(container.querySelector('#plan-start')).toBeNull()
   expect(container.querySelector('#detail-start')).not.toBeNull()
-  expect(container.textContent).toContain('Saved constraints: 3 sessions per week')
+  expect(container.textContent).toContain('Saved schedule: 3 sessions per week')
   await preview()
   expect(onSchedule).not.toHaveBeenCalled()
   expect(onPreview).toHaveBeenCalledWith(

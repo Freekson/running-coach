@@ -12,6 +12,8 @@ import {
   type PublicationSummary,
 } from '@/lib/workout-publication'
 import { RefreshChanges } from './new/plan-review'
+import { formatLocalDate } from '@/lib/local-date-format'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
 import styles from './new/plan-wizard.module.scss'
 
 type Result<T> = { success: true; value: T } | { success: false; error: string }
@@ -34,6 +36,7 @@ export function RevisionPublication({
   onPreview,
   onSend,
 }: PublicationActions & { planId: string; revisionId: string }) {
+  const locale = useBrowserLocale()
   const [preview, setPreview] = useState<RevisionPublicationPreview>()
   const [confirmed, setConfirmed] = useState<string[]>([])
   const [receipts, setReceipts] = useState<(PublicationSummary & { recoveryOnly?: true })[]>([])
@@ -94,12 +97,14 @@ export function RevisionPublication({
         remote calendar. The outbox rechecks remote state when sending.
       </p>
       <p>{intervalsDownstreamGuidance}</p>
-      <ButtonLink href="/app/settings" variant="secondary" disabled={pending}>
-        Manage Intervals.icu connection
-      </ButtonLink>
-      <Button variant="secondary" loading={pending} onClick={() => void act()}>
-        Review Intervals.icu changes
-      </Button>
+      <div className={styles.actions}>
+        <ButtonLink href="/app/settings" variant="secondary" disabled={pending}>
+          Manage Intervals.icu connection
+        </ButtonLink>
+        <Button variant="secondary" loading={pending} onClick={() => void act()}>
+          Review Intervals.icu changes
+        </Button>
+      </div>
       {error && (
         <p role="alert" className={styles.error}>
           {error}
@@ -123,7 +128,7 @@ export function RevisionPublication({
           {preview.workouts.map((workout) => (
             <div className={styles.day} key={workout.workoutId}>
               <h4>{workout.name}</h4>
-              <p>Approved local date: {workout.scheduledDate}</p>
+              <p>Approved local date: {formatLocalDate(workout.scheduledDate, locale)}</p>
               <p>
                 {workout.status
                   ? publicationStatusLabels[workout.status]
@@ -134,8 +139,8 @@ export function RevisionPublication({
               </p>
               {workout.fromEarlierRevision && (
                 <p>
-                  This status belongs to an earlier approved revision. It does not confirm
-                  publication of the current revision.
+                  This status belongs to an earlier saved version. It does not confirm publication
+                  of the current version.
                 </p>
               )}
             </div>
@@ -176,7 +181,7 @@ export function RevisionPublication({
               last confirmed schedule is a historical reference only.
             </p>
           )}
-          <RefreshChanges changes={[change]} />
+          <RefreshChanges changes={[change]} proposedLabel="After" />
           <label className={styles.choice}>
             <input
               type="checkbox"

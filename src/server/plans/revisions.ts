@@ -248,7 +248,10 @@ export async function getPlanRevision(owner: OwnerContext, planId: string, revis
 export async function getTrainingPlan(owner: OwnerContext, planId: string) {
   const where = ownedIdWhere(owner, planUuidSchema.parse(planId))
   const prisma = await getPrismaClient()
-  const plan = await prisma.trainingPlan.findFirst({ where, include: { currentRevision: true } })
+  const plan = await prisma.trainingPlan.findFirst({
+    where,
+    include: { currentRevision: true, goal: { select: { archived: true } } },
+  })
   if (!plan) throw new OwnedResourceNotFoundError()
   return plan
 }

@@ -19,6 +19,7 @@ vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-running-coach-app-path': '/app/training/plan/refresh' }),
 }))
 vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
   redirect: (path: string) => {
     throw new Error(`Redirect ${path}`)
   },
@@ -38,6 +39,7 @@ import WizardLoading from './new/loading'
 import { PlanWizardRoute } from './new/plan-wizard-route'
 import { refreshChoice, refreshPreview } from './refresh/plan-refresh.fixtures'
 import { wizardGoal } from './new/plan-wizard.fixtures'
+import { OwnedResourceNotFoundError } from '@/server/authorization/ownership'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -47,6 +49,7 @@ beforeEach(() => {
   mocks.measurement.mockResolvedValue('METRIC')
   mocks.plan.mockResolvedValue({
     id: refreshChoice.id,
+    goal: { archived: false },
     currentRevisionId: refreshChoice.revisionId,
   })
   const revision = {
@@ -145,7 +148,7 @@ it('keeps unavailable storage details out of refresh and history error screens',
   )
   const saved = renderToStaticMarkup((await history()).props.children)
   expect(refresh).toContain('could not be loaded')
-  expect(saved).toContain('plan or revision is unavailable')
+  expect(saved).toContain('plan or version is unavailable')
   expect(refresh + saved).not.toContain('PRIVATE SQL')
 })
 it('reads the exact owned historical revision and offers a recoverable snapshot', async () => {
@@ -156,8 +159,9 @@ it('reads the exact owned historical revision and offers a recoverable snapshot'
     refreshChoice.revisionId,
   )
   const html = renderToStaticMarkup(page.props.children)
-  expect(html).toContain('Download revision snapshot')
-  expect(html).toContain('Original approved snapshot JSON')
+  expect(html).toContain('Download plan version')
+  expect(html).not.toContain('Original approved snapshot JSON')
+  expect(html).not.toContain('<textarea')
   expect(html).toContain('role="radiogroup"')
   expect(html).toContain('View Historical easy run details')
   expect(html).not.toContain('Move session')
@@ -169,4 +173,52 @@ it('reads the exact owned historical revision and offers a recoverable snapshot'
     refreshChoice.id,
     refreshChoice.revisionId,
   )
+})
+
+it('selects the exact immutable version and only offers publication for the current editable plan', async () => {
+  const currentId = '00000000-0000-4000-8000-000000000777'
+  mocks.plan.mockResolvedValue({
+    id: refreshChoice.id,
+    currentRevisionId: currentId,
+    goal: { archived: false },
+  })
+  const historical = (await history()).props.children.props
+  expect(historical.data.revision.id).toBe(refreshChoice.revisionId)
+  expect(historical.data.currentRevisionId).toBe(currentId)
+  expect(historical.publication).toBeUndefined()
+  expect(historical.data.revision.workouts[0].timezone).toBe('Pacific/Honolulu')
+  expect(JSON.parse(historical.data.revision.downloadJson)).toMatchObject({
+    revisionId: refreshChoice.revisionId,
+    revisionNumber: 1,
+    workouts: [{ workoutId: 'historical-session', timezone: 'Pacific/Honolulu' }],
+  })
+  mocks.plan.mockResolvedValue({
+    id: refreshChoice.id,
+    currentRevisionId: refreshChoice.revisionId,
+    goal: { archived: true },
+  })
+  const readOnly = (await history()).props.children.props
+  expect(readOnly.data.canUpdate).toBe(false)
+  expect(readOnly.publication).toBeUndefined()
+  expect(readOnly.data.revision.downloadJson).toBe(historical.data.revision.downloadJson)
+})
+
+it('denies another owner and malformed version selection without falling back to a different snapshot', async () => {
+  mocks.user.mockResolvedValue({ id: 'different-admin', role: 'ADMIN', email: null })
+  mocks.revision.mockRejectedValue(new OwnedResourceNotFoundError())
+  expect(renderToStaticMarkup((await history()).props.children)).toContain(
+    'plan or version is unavailable',
+  )
+  expect(mocks.revision).toHaveBeenLastCalledWith(
+    { userId: 'different-admin' },
+    refreshChoice.id,
+    refreshChoice.revisionId,
+  )
+  mocks.revision.mockClear()
+  const invalid = await HistoryPage({
+    params: Promise.resolve({ id: refreshChoice.id }),
+    searchParams: Promise.resolve({ revisionId: ['invalid', 'ambiguous'] }),
+  })
+  expect(renderToStaticMarkup(invalid.props.children)).toContain('plan or version is unavailable')
+  expect(mocks.revision).not.toHaveBeenCalled()
 })

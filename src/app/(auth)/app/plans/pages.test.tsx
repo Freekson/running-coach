@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   goals: vi.fn(),
   goal: vi.fn(),
   approved: vi.fn(),
+  resume: vi.fn(),
 }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: mocks.user,
@@ -27,6 +28,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/server/athlete/profile', () => ({ getMeasurementSystem: async () => 'METRIC' }))
 vi.mock('@/server/plans/overview', () => ({ getPlansOverview: mocks.overview }))
 vi.mock('@/server/plans/refresh', () => ({ listApprovedPlans: mocks.approved }))
+vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.resume }))
 vi.mock('@/server/goals/goals', async (original) => ({
   ...(await original<typeof import('@/server/goals/goals')>()),
   listGoals: mocks.goals,
@@ -42,7 +44,7 @@ import LegacyPage from '../goals/[id]/export/page'
 import { PlanWizardRoute } from '../training/plan/new/plan-wizard-route'
 import { PlansRoute } from './plans-route'
 import { PlansScreen } from './plans-screen'
-import { wizardGoal } from '../training/plan/new/plan-wizard.fixtures'
+import { wizardGoal, wizardSetup } from '../training/plan/new/plan-wizard.fixtures'
 import { refreshChoice } from '../training/plan/refresh/plan-refresh.fixtures'
 
 beforeEach(() => {
@@ -143,6 +145,23 @@ it('uses the canonical Plans wizard with approved plan choices and owner-validat
 it('redirects an owned legacy goal request to Plans without starting plan creation', async () => {
   await expect(legacy()).rejects.toThrow('Redirect /app/plans')
   expect(mocks.goal).toHaveBeenCalledWith({ userId: 'owner' }, wizardGoal.id)
+})
+it('loads the exact server draft before rendering Continue, and fails closed for unavailable drafts', async () => {
+  const resume = { goalId: wizardGoal.id, setup: wizardSetup }
+  mocks.resume.mockResolvedValue(resume)
+  const query = { goalId: wizardGoal.id, draftId: wizardSetup.draftId }
+  const page = await NewPlanPage({ searchParams: Promise.resolve(query) })
+  expect(mocks.resume).toHaveBeenCalledWith({ userId: 'owner' }, { ...query, planId: null })
+  expect(page.props.children.props.resume).toEqual(resume)
+  mocks.resume.mockRejectedValue(new OwnedResourceNotFoundError())
+  const unavailable = await NewPlanPage({ searchParams: Promise.resolve(query) })
+  expect(renderToStaticMarkup(unavailable.props.children)).toContain('Draft unavailable')
+  mocks.resume.mockClear()
+  mocks.user.mockResolvedValue(null)
+  await expect(NewPlanPage({ searchParams: Promise.resolve(query) })).rejects.toThrow(
+    'Redirect /sign-in',
+  )
+  expect(mocks.resume).not.toHaveBeenCalled()
 })
 it('rejects malformed, foreign and archived goal links without leaking private context', async () => {
   await expect(legacy('invalid')).rejects.toThrow('Not found')

@@ -11,7 +11,7 @@ import {
   wizardSaved,
   wizardSetup,
 } from './plan-wizard.fixtures'
-import { wizardGoalStorageKey, wizardStorageKey } from './wizard-state'
+import { wizardDraftStorageKey, wizardGoalStorageKey, wizardStorageKey } from './wizard-state'
 import { deletedDraftKey } from '../../../plans/browser-drafts'
 import { estimateWorkout } from '@/lib/workout-estimate'
 import { refreshChoice, refreshPreview, refreshSaved } from '../refresh/plan-refresh.fixtures'
@@ -85,6 +85,38 @@ async function remount() {
   root = createRoot(host)
   await act(async () => root.render(<PlanWizard {...props} />))
 }
+
+it('resumes the selected server draft instead of an older local draft for the same goal', async () => {
+  const selected = { ...wizardSetup, draftId: '00000000-0000-4000-8000-000000000556', version: 9 }
+  props.resume = { goalId: wizardGoal.id, setup: selected }
+  props.initialGoalId = wizardGoal.id
+  const old = JSON.stringify(wizardSaved)
+  localStorage.setItem(wizardStorageKey(wizardOwner), old)
+  localStorage.setItem(wizardGoalStorageKey(wizardOwner, wizardGoal.id), old)
+  await act(async () => root.render(<PlanWizard {...props} />))
+  const resumedKey = wizardDraftStorageKey(wizardOwner, selected.draftId, selected.version)
+  expect(JSON.parse(localStorage.getItem(resumedKey)!)).toMatchObject({ setup: selected, text: '' })
+  expect(localStorage.getItem(wizardStorageKey(wizardOwner))).toBe(old)
+  expect(localStorage.getItem(wizardGoalStorageKey(wizardOwner, wizardGoal.id))).toBe(old)
+  expect(props.onOpen).not.toHaveBeenCalled()
+})
+
+it('restores matching draft inputs only at the server version and preserves stale copies', async () => {
+  props.resume = { goalId: wizardGoal.id, setup: wizardSetup }
+  const exact = wizardDraftStorageKey(wizardOwner, wizardSetup.draftId, wizardSetup.version)
+  localStorage.setItem(exact, JSON.stringify(wizardSaved))
+  await act(async () => root.render(<PlanWizard {...props} />))
+  expect(JSON.parse(localStorage.getItem(exact)!).text).toBe(wizardSaved.text)
+  props = {
+    ...props,
+    resume: { goalId: wizardGoal.id, setup: { ...wizardSetup, version: wizardSetup.version + 1 } },
+  }
+  await act(async () => root.render(<PlanWizard {...props} />))
+  const fresh = wizardDraftStorageKey(wizardOwner, wizardSetup.draftId, wizardSetup.version + 1)
+  expect(JSON.parse(localStorage.getItem(fresh)!).setup.version).toBe(wizardSetup.version + 1)
+  expect(JSON.parse(localStorage.getItem(fresh)!).text).toBe('')
+  expect(JSON.parse(localStorage.getItem(exact)!).text).toBe(wizardSaved.text)
+})
 
 it('opens a goal entry in the canonical wizard and preserves work for the previous goal', async () => {
   const selected = {

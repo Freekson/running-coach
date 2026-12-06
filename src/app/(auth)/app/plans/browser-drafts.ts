@@ -6,6 +6,7 @@ export type BrowserDraft = {
   key: string
   raw: string
   draftId?: string
+  version?: number
   name: string
   goalId?: string
 }
@@ -16,7 +17,12 @@ export function browserDrafts(storage: Storage, owner: string): BrowserDraft[] {
     const key = storage.key(i)
     if (
       !key ||
-      !(key === prefix || key.startsWith(`${prefix}:goal:`) || key.startsWith(`${prefix}:refresh:`))
+      !(
+        key === prefix ||
+        key.startsWith(`${prefix}:goal:`) ||
+        key.startsWith(`${prefix}:refresh:`) ||
+        key.startsWith(`${prefix}:draft:`)
+      )
     )
       continue
     const raw = storage.getItem(key)
@@ -28,6 +34,7 @@ export function browserDrafts(storage: Storage, owner: string): BrowserDraft[] {
         key,
         raw,
         draftId: parsed.success ? parsed.data.setup?.draftId : undefined,
+        version: parsed.success ? parsed.data.setup?.version : undefined,
         goalId: parsed.success ? parsed.data.goalId : undefined,
         name: parsed.success
           ? (parsed.data.setup?.goalName ?? 'Browser draft')
@@ -37,7 +44,7 @@ export function browserDrafts(storage: Storage, owner: string): BrowserDraft[] {
       entries.push({ key, raw, name: 'Recoverable browser draft' })
     }
   }
-  return entries.sort((a, b) => a.key.localeCompare(b.key))
+  return entries.sort((a, b) => (b.version ?? -1) - (a.version ?? -1) || a.key.localeCompare(b.key))
 }
 export function removeBrowserDrafts(
   storage: Storage,

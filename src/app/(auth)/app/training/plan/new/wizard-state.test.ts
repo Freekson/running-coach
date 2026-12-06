@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest'
 import {
   readWizard,
+  readResumedWizard,
   reconcileWizardGoal,
   wizardGoalStorageKey,
   wizardStorageKey,
+  wizardDraftStorageKey,
 } from './wizard-state'
 import { wizardSaved, wizardOwner, wizardGoal } from './plan-wizard.fixtures'
 import { normalizeExportFormState } from '../../../goals/[id]/export/plan-export-state'
@@ -14,6 +16,20 @@ it('restores recoverable inputs without trusting stored approval or validation',
   expect(result).toEqual({ ...wizardSaved, step: 3 })
   expect(result).not.toHaveProperty('approved')
   expect(result).not.toHaveProperty('validation')
+})
+
+it('invalidates an old goal request when resuming an exact server draft after the goal date changes', () => {
+  const setup = { ...wizardSaved.setup!, goalDate: '2090-04-01' }
+  const exactKey = wizardDraftStorageKey(wizardOwner, setup.draftId, setup.version)
+  const storage = {
+    getItem: (key: string) => (key === exactKey ? JSON.stringify(wizardSaved) : null),
+  }
+  const restored = readResumedWizard(storage, wizardOwner, { goalId: wizardGoal.id, setup })
+  expect(restored.setup).toEqual(setup)
+  expect(restored.step).toBe(1)
+  expect(restored.exportState?.result).toBeUndefined()
+  expect(restored.exportState?.preparedRequest).toBeUndefined()
+  expect(restored.text).toBe(wizardSaved.text)
 })
 
 it('reissues retired manual-context requests without losing schedule, consent, notes or response', () => {

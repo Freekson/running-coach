@@ -1,6 +1,7 @@
 import 'server-only'
 import type { Prisma } from '@prisma/client'
 import { planSnapshotSchema } from '@/lib/plan-snapshot'
+import { addHealthDays } from '@/lib/health-history'
 import { planUuidSchema } from '@/schemas/plan-content.v1'
 import {
   ownedIdWhere,
@@ -16,10 +17,24 @@ import { workoutCompletionAt, type WorkoutCompletion } from './completion'
 export function allPlanWorkoutsCompleted(
   snapshot: unknown,
   rows: readonly { workoutId: string; cancelled: boolean; workout: WorkoutCompletion }[],
+  approvedSnapshots: readonly unknown[] = [snapshot],
 ) {
   const parsed = planSnapshotSchema.safeParse(snapshot)
-  if (!parsed.success || parsed.data.detailWindow.endDate < parsed.data.macroPlan.endDate)
-    return false
+  if (!parsed.success) return false
+  // A later block may be approved out of order. Reaching the last day alone
+  // does not prove that the intervening weeks were ever detailed and approved.
+  const windows = approvedSnapshots
+    .map((value) => planSnapshotSchema.safeParse(value))
+    .flatMap((result) => (result.success ? [result.data.detailWindow] : []))
+    .sort((a, b) => a.startDate.localeCompare(b.startDate))
+  let uncovered = parsed.data.macroPlan.startDate
+  for (const window of windows) {
+    if (window.endDate < uncovered) continue
+    if (window.startDate > uncovered) break
+    uncovered = addHealthDays(window.endDate, 1)
+    if (uncovered > parsed.data.macroPlan.endDate) break
+  }
+  if (uncovered <= parsed.data.macroPlan.endDate) return false
   const skipped = new Set(parsed.data.skippedWorkoutIds ?? [])
   const required = rows.filter((row) => !row.cancelled || skipped.has(row.workoutId))
   return (
@@ -45,13 +60,20 @@ export async function reconcilePlanCompletion(
   if (!locked.length) throw new OwnedResourceNotFoundError()
   const plan = await tx.trainingPlan.findFirst({
     where: ownedIdWhere(owner, id),
-    include: { currentRevision: { include: { workouts: { include: { workout: true } } } } },
+    include: {
+      currentRevision: { include: { workouts: { include: { workout: true } } } },
+      revisions: { select: { snapshot: true } },
+    },
   })
   if (!plan) throw new OwnedResourceNotFoundError()
   if (plan.status === 'CANCELED') return
   const complete =
     !!plan.currentRevision &&
-    allPlanWorkoutsCompleted(plan.currentRevision.snapshot, plan.currentRevision.workouts)
+    allPlanWorkoutsCompleted(
+      plan.currentRevision.snapshot,
+      plan.currentRevision.workouts,
+      plan.revisions.map((revision) => revision.snapshot),
+    )
   if (complete === (plan.status === 'COMPLETED')) return
   const changed = await tx.trainingPlan.updateMany({
     where: ownedWhere(owner, {

@@ -17,6 +17,7 @@ import { evaluateGoalFeasibility, type FeasibilityContext } from '@/lib/goal-fea
 import { GoalFeasibilityFeedback } from '../../../goals/goal-feasibility-feedback'
 import type { PlanImportResult } from '@/lib/plan-import'
 import type { ApprovedPlanChoice } from '@/lib/plan-refresh'
+import type { PlanDraftResume } from '@/lib/plan-export'
 import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { useClientReady } from '@/lib/use-client-ready'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
@@ -30,13 +31,16 @@ import { PlanReview } from './plan-review'
 import {
   emptyWizard,
   readWizard,
+  readResumedWizard,
   reconcileWizardGoal,
   wizardGoalStorageKey,
   wizardStorageKey,
+  wizardDraftStorageKey,
   type WizardState,
 } from './wizard-state'
 import styles from './plan-wizard.module.scss'
-import { deletedDraftKey } from '../../../plans/browser-drafts'
+import { browserDrafts, deletedDraftKey, removeBrowserDrafts } from '../../../plans/browser-drafts'
+import { DraftRecovery } from '../../../plans/draft-recovery'
 import { RevisionPublication, type PublicationActions } from '../revision-publication'
 
 type Result<T> = { success: true; value: T } | { success: false; error: string }
@@ -57,6 +61,7 @@ export type PlanWizardProps = {
   ownerId: string
   goals: GoalRecord[]
   initialGoalId?: string
+  resume?: PlanDraftResume
   approvedPlans?: ApprovedPlanChoice[]
   refresh?: ApprovedPlanChoice
   publication?: PublicationActions
@@ -80,7 +85,7 @@ export function PlanWizard(props: PlanWizardProps) {
   const ready = useClientReady()
   return ready ? (
     <RestoreWizard
-      key={`${props.ownerId}:${props.refresh?.id ?? props.initialGoalId ?? 'initial'}`}
+      key={`${props.ownerId}:${props.refresh?.id ?? props.initialGoalId ?? 'initial'}:${props.resume?.setup.draftId ?? ''}:${props.resume?.setup.version ?? ''}`}
       {...props}
     />
   ) : (
@@ -91,6 +96,8 @@ export function PlanWizard(props: PlanWizardProps) {
 function RestoreWizard(props: PlanWizardProps) {
   const notify = useToast()
   function readSavedDraft() {
+    if (props.resume)
+      return readResumedWizard(window.localStorage, props.ownerId, props.resume, props.refresh?.id)
     let saved = readWizard(window.localStorage, wizardStorageKey(props.ownerId, props.refresh?.id))
     if (props.initialGoalId && saved.goalId !== props.initialGoalId) {
       // Preserve the other goal's browser work before the wizard starts saving.
@@ -159,6 +166,15 @@ function RestoreWizard(props: PlanWizardProps) {
             onClick={() => {
               try {
                 const keys = [
+                  ...(props.resume
+                    ? [
+                        wizardDraftStorageKey(
+                          props.ownerId,
+                          props.resume.setup.draftId,
+                          props.resume.setup.version,
+                        ),
+                      ]
+                    : []),
                   wizardStorageKey(props.ownerId, props.refresh?.id),
                   ...(props.initialGoalId
                     ? [wizardGoalStorageKey(props.ownerId, props.initialGoalId)]
@@ -195,7 +211,11 @@ function RestoreWizard(props: PlanWizardProps) {
           confirmText="Start fresh"
           onClose={() => setStartingFresh(false)}
           onConfirm={() => {
-            setSaved({ ...emptyWizard, goalId: props.refresh?.goalId ?? props.initialGoalId ?? '' })
+            setSaved({
+              ...emptyWizard,
+              goalId: props.resume?.goalId ?? props.refresh?.goalId ?? props.initialGoalId ?? '',
+              ...(props.resume ? { setup: props.resume.setup } : {}),
+            })
             setStartingFresh(false)
           }}
         />
@@ -218,14 +238,18 @@ function Wizard({
   initialState,
   feasibilityContext,
   approvedPlans = [],
+  resume,
 }: PlanWizardProps & { initialState: WizardState }) {
   const locale = useBrowserLocale()
   const notify = useToast()
   function reportError(message: string) {
     notify('error', message, 'plan-creation-error')
   }
-  const key = wizardStorageKey(ownerId, refresh?.id)
   const [state, setState] = useState(initialState)
+  const key =
+    resume && state.setup
+      ? wizardDraftStorageKey(ownerId, state.setup.draftId, state.setup.version)
+      : wizardStorageKey(ownerId, refresh?.id)
   const [goals, setGoals] = useState(initialGoals)
   const [choosingGoal, setChoosingGoal] = useState(false)
   const [savedDraft, setSavedDraft] = useState<WizardState>()
@@ -251,7 +275,11 @@ function Wizard({
   const goal = goals.find((g) => g.id === state.goalId)
   const existingPlan = !refresh && approvedPlans.find((plan) => plan.goalId === goal?.id)
   const [newPlanGoal, setNewPlanGoal] = useState<string>()
-  const needsPlanChoice = Boolean(existingPlan && newPlanGoal !== goal?.id)
+  const needsPlanChoice = Boolean(
+    existingPlan &&
+    newPlanGoal !== goal?.id &&
+    !(resume && state.setup?.draftId === resume.setup.draftId),
+  )
   const assessment =
     goal && feasibilityContext
       ? evaluateGoalFeasibility(goal, {
@@ -280,7 +308,12 @@ function Wizard({
       if (state.setup && window.localStorage.getItem(deletedDraftKey(ownerId, state.setup.draftId)))
         throw new Error('Draft deleted')
       window.localStorage.setItem(key, JSON.stringify(state))
-      if (!refresh && state.setup && state.goalId)
+      if (state.setup)
+        window.localStorage.setItem(
+          wizardDraftStorageKey(ownerId, state.setup.draftId, state.setup.version),
+          JSON.stringify(state),
+        )
+      if (!resume && !refresh && state.setup && state.goalId)
         window.localStorage.setItem(
           wizardGoalStorageKey(ownerId, state.goalId),
           JSON.stringify(state),
@@ -295,7 +328,7 @@ function Wizard({
         setSavedDraft(undefined)
       })
     }
-  }, [state, key, approved, ownerId, refresh])
+  }, [state, key, approved, ownerId, refresh, resume])
   useEffect(() => {
     if (storageFailed) {
       notify(
@@ -457,8 +490,13 @@ function Wizard({
         }
         setApproved(result.value)
         try {
-          window.localStorage.removeItem(key)
-          if (!refresh) window.localStorage.removeItem(wizardGoalStorageKey(ownerId, state.goalId))
+          removeBrowserDrafts(
+            window.localStorage,
+            ownerId,
+            browserDrafts(window.localStorage, ownerId).filter(
+              (draft) => draft.draftId === state.setup?.draftId,
+            ),
+          )
         } catch {
           /* Approval is already saved on the server. */
         }
@@ -565,6 +603,15 @@ function Wizard({
             : 'Your draft is saved in this browser as you work.'}
         </p>
       </header>
+      {resume?.recoveryJson && (
+        <Card className={styles.stack}>
+          <p>
+            Saved generated content is preserved. Download a copy before changing the schedule or
+            preparing a fresh request.
+          </p>
+          <DraftRecovery id={resume.setup.draftId} json={resume.recoveryJson} />
+        </Card>
+      )}
       <ol className={styles.steps} aria-label="Plan creation steps">
         {([refresh ? 'Plan & window' : 'Goal & schedule', 'ChatGPT', 'Review & save'] as const).map(
           (label, index) => (

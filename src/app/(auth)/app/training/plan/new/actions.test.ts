@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   revalidate: vi.fn(),
   send: vi.fn(),
   preview: vi.fn(),
+  resume: vi.fn(),
 }))
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }))
 vi.mock('@/server/auth/current-user', () => ({
@@ -20,6 +21,7 @@ vi.mock('@/server/auth/current-user', () => ({
 }))
 vi.mock('@/server/plans/exchange/approve', () => ({ approvePlanImport: mocks.approve }))
 vi.mock('@/server/plans/exchange/export', () => ({ openPlanExport: mocks.open }))
+vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.resume }))
 vi.mock('@/server/plans/publication', () => ({
   previewRevisionPublication: mocks.preview,
   sendRevisionPublication: mocks.send,
@@ -157,6 +159,34 @@ it('allows another plan only on explicit choice and rejects forged owner fields'
   mocks.open.mockClear()
   expect((await openWizardDraftAction({ goalId, userId: 'forged' })).success).toBe(false)
   expect(mocks.open).not.toHaveBeenCalled()
+})
+it('reopens exactly the selected draft instead of choosing the latest draft or creating one', async () => {
+  const goalId = '00000000-0000-4000-8000-000000000102'
+  const draftId = '00000000-0000-4000-8000-000000000103'
+  const planId = '00000000-0000-4000-8000-000000000300'
+  const expectedRevisionId = '00000000-0000-4000-8000-000000000301'
+  mocks.resume.mockResolvedValue({ setup: { draftId, version: 9 } })
+  expect(await openWizardDraftAction({ draftId, goalId })).toEqual({
+    success: true,
+    value: { draftId, version: 9 },
+  })
+  expect(mocks.resume).toHaveBeenLastCalledWith(
+    { userId: '00000000-0000-4000-8000-000000000001' },
+    { draftId, goalId, planId: null, expectedRevisionId: null },
+  )
+  await openRefreshDraftAction({ draftId, goalId, planId, expectedRevisionId })
+  expect(mocks.resume).toHaveBeenLastCalledWith(
+    { userId: '00000000-0000-4000-8000-000000000001' },
+    { draftId, goalId, planId, expectedRevisionId },
+  )
+  expect(mocks.open).not.toHaveBeenCalled()
+  mocks.resume.mockClear()
+  mocks.user.mockResolvedValue(null)
+  expect((await openWizardDraftAction({ draftId, goalId })).success).toBe(false)
+  expect(
+    (await openRefreshDraftAction({ draftId, goalId, planId, expectedRevisionId })).success,
+  ).toBe(false)
+  expect(mocks.resume).not.toHaveBeenCalled()
 })
 it('revalidates calendar and Training only after successful local approval', async () => {
   mocks.approve.mockResolvedValue({

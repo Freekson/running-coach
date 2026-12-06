@@ -45,6 +45,19 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const GuidedFlow: Story = {}
+export const ResumeSelectedServerDraft: Story = {
+  args: {
+    ownerId: 'storybook-resume-selected-server-draft',
+    initialGoalId: wizardGoal.id,
+    resume: {
+      goalId: wizardGoal.id,
+      setup: { ...wizardSetup, draftId: '00000000-0000-4000-8000-000000000556', version: 9 },
+    },
+  },
+  beforeEach: ({ args }) => {
+    localStorage.setItem(wizardStorageKey(args.ownerId), JSON.stringify(wizardSaved))
+  },
+}
 export const ChatGPTExchange: Story = {
   args: { ownerId: 'storybook-run88-exchange' },
   beforeEach: ({ args }) => {

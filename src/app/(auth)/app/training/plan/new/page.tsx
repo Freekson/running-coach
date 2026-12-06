@@ -5,10 +5,12 @@ import { getOwnerContext } from '@/server/authorization/ownership'
 import { listGoals } from '@/server/goals/goals'
 import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
 import { listApprovedPlans } from '@/server/plans/refresh'
+import { readPlanDraftResume } from '@/server/plans/exchange/resume'
 import { AccountUnavailable } from '../../../account-unavailable'
 import { getAppUser } from '../../../access'
 import { AppShell } from '../../../app-shell'
 import { PlanWizardRoute } from './plan-wizard-route'
+import { DraftUnavailable } from './draft-unavailable'
 
 export default async function NewPlanPage({
   searchParams,
@@ -19,18 +21,23 @@ export default async function NewPlanPage({
   if (!user) return <AccountUnavailable />
   const owner = getOwnerContext(user)
   const query = (await searchParams) ?? {}
-  const [goals, measurement, feasibility, approved] = await Promise.allSettled([
+  const [goals, measurement, feasibility, approved, resume] = await Promise.allSettled([
     listGoals(owner),
     getMeasurementSystem(owner),
     readGoalFeasibilityContext(owner),
     listApprovedPlans(owner),
+    query.draftId === undefined
+      ? Promise.resolve(undefined)
+      : readPlanDraftResume(owner, { draftId: query.draftId, goalId: query.goalId, planId: null }),
   ])
   return (
     <AppShell
       user={user}
       measurementSystem={measurement.status === 'fulfilled' ? measurement.value : 'METRIC'}
     >
-      {goals.status === 'fulfilled' && approved.status === 'fulfilled' ? (
+      {resume.status === 'rejected' ? (
+        <DraftUnavailable />
+      ) : goals.status === 'fulfilled' && approved.status === 'fulfilled' ? (
         typeof query.goalId === 'string' &&
         !goals.value.some((goal) => goal.id === query.goalId && !goal.archived) ? (
           <main>
@@ -44,6 +51,7 @@ export default async function NewPlanPage({
           <PlanWizardRoute
             ownerId={user.id}
             initialGoalId={typeof query.goalId === 'string' ? query.goalId : undefined}
+            resume={resume.value}
             approvedPlans={approved.value}
             goals={goals.value.filter((goal) => !goal.archived)}
             feasibilityContext={feasibility.status === 'fulfilled' ? feasibility.value : undefined}

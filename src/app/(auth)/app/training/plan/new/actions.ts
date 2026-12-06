@@ -1,6 +1,7 @@
 'use server'
 
 import { z } from 'zod'
+import { openExportSchema } from '@/lib/plan-export'
 import { revalidatePath } from 'next/cache'
 import { AccountUnavailableError, getCurrentUser } from '@/server/auth/current-user'
 import {
@@ -14,6 +15,7 @@ import {
   PlanConflictError,
   PlanStateError,
   RefreshGoalConflictError,
+  ExistingApprovedPlanError,
 } from '@/server/plans/transaction'
 import { openRefreshSchema } from '@/lib/plan-refresh'
 import { previewRevisionPublication, sendRevisionPublication } from '@/server/plans/publication'
@@ -33,7 +35,7 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
       return { success: false as const, error: 'This account is unavailable.' }
     if (error instanceof OwnedResourceNotFoundError)
       return { success: false as const, error: 'Goal or draft not found.' }
-    if (error instanceof RefreshGoalConflictError)
+    if (error instanceof RefreshGoalConflictError || error instanceof ExistingApprovedPlanError)
       return { success: false as const, error: error.message }
     if (error instanceof PlanConflictError || error instanceof PlanStateError)
       return {
@@ -64,7 +66,14 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
 }
 
 export async function openWizardDraftAction(input: unknown) {
-  return run((owner) => openPlanExport(owner, input, { initialOnly: true }))
+  return run((owner) => {
+    const { createNewPlan, ...selection } = openExportSchema
+      .extend({
+        createNewPlan: z.boolean().optional(),
+      })
+      .parse(input)
+    return openPlanExport(owner, selection, { initialOnly: true, preventDuplicate: !createNewPlan })
+  })
 }
 
 export async function openRefreshDraftAction(input: unknown) {
@@ -81,6 +90,7 @@ export async function approveWizardPlanAction(command: unknown, text: unknown) {
     if (result.approved) {
       revalidatePath('/app/calendar')
       revalidatePath('/app/training')
+      revalidatePath('/app/plans')
     }
     return result
   })

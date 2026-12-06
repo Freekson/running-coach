@@ -22,13 +22,6 @@
   margin: 6px 0 0;
   color: var(--color-text-muted);
 }
-.planActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--action-gap);
-  margin-top: var(--action-gap);
-  min-width: 0;
-}
 .header > div {
   min-width: 0;
   max-width: 100%;

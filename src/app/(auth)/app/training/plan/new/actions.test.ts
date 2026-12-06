@@ -138,12 +138,25 @@ it('opens only the selected owned plan at its expected approved revision', async
   expect(mocks.open).not.toHaveBeenCalled()
 })
 it('opens an initial draft and derives the owner from the session', async () => {
-  await openWizardDraftAction({ userId: 'forged' })
+  await openWizardDraftAction({ goalId: '00000000-0000-4000-8000-000000000102' })
   expect(mocks.open).toHaveBeenCalledWith(
     expect.objectContaining({ userId: '00000000-0000-4000-8000-000000000001' }),
-    { userId: 'forged' },
-    { initialOnly: true },
+    { goalId: '00000000-0000-4000-8000-000000000102' },
+    { initialOnly: true, preventDuplicate: true },
   )
+})
+
+it('allows another plan only on explicit choice and rejects forged owner fields', async () => {
+  const goalId = '00000000-0000-4000-8000-000000000102'
+  await openWizardDraftAction({ goalId, createNewPlan: true })
+  expect(mocks.open).toHaveBeenCalledWith(
+    expect.objectContaining({ userId: '00000000-0000-4000-8000-000000000001' }),
+    { goalId },
+    { initialOnly: true, preventDuplicate: false },
+  )
+  mocks.open.mockClear()
+  expect((await openWizardDraftAction({ goalId, userId: 'forged' })).success).toBe(false)
+  expect(mocks.open).not.toHaveBeenCalled()
 })
 it('revalidates calendar and Training only after successful local approval', async () => {
   mocks.approve.mockResolvedValue({
@@ -154,7 +167,11 @@ it('revalidates calendar and Training only after successful local approval', asy
   expect(mocks.revalidate).not.toHaveBeenCalled()
   mocks.approve.mockResolvedValue({ approved: true, revisionNumber: 1 })
   await approveWizardPlanAction({ approve: true }, '{}')
-  expect(mocks.revalidate.mock.calls).toEqual([['/app/calendar'], ['/app/training']])
+  expect(mocks.revalidate.mock.calls).toEqual([
+    ['/app/calendar'],
+    ['/app/training'],
+    ['/app/plans'],
+  ])
 })
 it('rejects non-text uploads and does not leak infrastructure errors', async () => {
   expect((await approveWizardPlanAction({}, {})).success).toBe(false)

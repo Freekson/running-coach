@@ -4,7 +4,6 @@ import {
   reconcileWizardGoal,
   wizardGoalStorageKey,
   wizardStorageKey,
-  emptyWizard,
 } from './wizard-state'
 import { wizardSaved, wizardOwner, wizardGoal } from './plan-wizard.fixtures'
 import { normalizeExportFormState } from '../../../goals/[id]/export/plan-export-state'
@@ -132,7 +131,7 @@ it('isolates storage keys by account and handles corrupt or unavailable storage'
       },
     }),
   ])
-    expect(readWizard({ getItem: () => text }, 'draft')).toEqual(emptyWizard)
+    expect(() => readWizard({ getItem: () => text }, 'draft')).toThrow('needs recovery')
   expect(() =>
     readWizard(
       {

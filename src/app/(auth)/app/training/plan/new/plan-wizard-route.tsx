@@ -23,6 +23,8 @@ import {
 export function PlanWizardRoute(props: {
   ownerId: string
   goals: GoalRecord[]
+  initialGoalId?: string
+  approvedPlans?: ApprovedPlanChoice[]
   refresh?: ApprovedPlanChoice
   feasibilityContext?: FeasibilityContext
 }) {

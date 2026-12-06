@@ -91,8 +91,8 @@ export default async function RefreshPlanPage({
               ))}
             </>
           )}
-          <ButtonLink href="/app/training" variant="secondary">
-            Back to Training
+          <ButtonLink href="/app/plans" variant="secondary">
+            Back to Plans
           </ButtonLink>
         </main>
       )}

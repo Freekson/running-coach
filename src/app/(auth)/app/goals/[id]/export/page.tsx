@@ -4,7 +4,6 @@ import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorizat
 import { getEditableGoal, GoalReadOnlyError } from '@/server/goals/goals'
 import { getAppUser } from '../../../access'
 import { AccountUnavailable } from '../../../account-unavailable'
-import { PlanExportRoute } from './plan-export-route'
 
 export default async function PlanExportPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await getAppUser()
@@ -19,5 +18,5 @@ export default async function PlanExportPage({ params }: { params: Promise<{ id:
     if (error instanceof GoalReadOnlyError) redirect('/app/goals')
     throw error
   }
-  return <PlanExportRoute key={id} goalId={id} goalName={goal.name} />
+  redirect(`/app/training/plan/new?goalId=${goal.id}`)
 }

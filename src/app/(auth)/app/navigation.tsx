@@ -28,6 +28,8 @@ const sections = [
 
 function TrainingNavigation({ pathname }: { pathname: string }) {
   const active =
+    pathname === '/app/plans' ||
+    pathname.startsWith('/app/plans/') ||
     pathname === '/app/calendar' ||
     pathname.startsWith('/app/calendar/') ||
     pathname === '/app/training' ||
@@ -81,8 +83,8 @@ function TrainingNavigation({ pathname }: { pathname: string }) {
           <div className={styles.trainingSubmenuLinks}>
             {[
               { label: 'Goals', href: '/app/goals', icon: Target },
+              { label: 'Plans', href: '/app/plans', icon: ListOrdered },
               { label: 'Calendar', href: '/app/calendar', icon: CalendarDays },
-              { label: 'Workouts', href: '/app/workouts', icon: ListOrdered },
               { label: 'History', href: '/app/training', icon: History },
             ].map(({ label, href, icon: Icon }) => (
               <Link
@@ -90,7 +92,17 @@ function TrainingNavigation({ pathname }: { pathname: string }) {
                 href={href}
                 className={styles.navLink}
                 aria-current={
-                  pathname === href || pathname.startsWith(`${href}/`) ? 'page' : undefined
+                  (
+                    href === '/app/plans'
+                      ? pathname === href || pathname.startsWith('/app/training/plan/')
+                      : href === '/app/training'
+                        ? pathname === href ||
+                          (pathname.startsWith(`${href}/`) &&
+                            !pathname.startsWith('/app/training/plan/'))
+                        : pathname === href || pathname.startsWith(`${href}/`)
+                  )
+                    ? 'page'
+                    : undefined
                 }
                 onNavigate={(event) => {
                   if (pathname !== href && requestLeave(() => router.push(href)))

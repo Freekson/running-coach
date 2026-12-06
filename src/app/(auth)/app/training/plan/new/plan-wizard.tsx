@@ -53,6 +53,8 @@ export type PlanWizardProps = {
   feasibilityContext?: FeasibilityContext
   ownerId: string
   goals: GoalRecord[]
+  initialGoalId?: string
+  approvedPlans?: ApprovedPlanChoice[]
   refresh?: ApprovedPlanChoice
   publication?: PublicationActions
   onOpen: ExportProps['onOpen']
@@ -74,7 +76,10 @@ export type PlanWizardProps = {
 export function PlanWizard(props: PlanWizardProps) {
   const ready = useClientReady()
   return ready ? (
-    <RestoreWizard key={`${props.ownerId}:${props.refresh?.id ?? 'initial'}`} {...props} />
+    <RestoreWizard
+      key={`${props.ownerId}:${props.refresh?.id ?? props.initialGoalId ?? 'initial'}`}
+      {...props}
+    />
   ) : (
     <PlanWizardSkeleton />
   )
@@ -83,10 +88,25 @@ export function PlanWizard(props: PlanWizardProps) {
 function RestoreWizard(props: PlanWizardProps) {
   const notify = useToast()
   function readSavedDraft() {
-    const saved = readWizard(
-      window.localStorage,
-      wizardStorageKey(props.ownerId, props.refresh?.id),
-    )
+    let saved = readWizard(window.localStorage, wizardStorageKey(props.ownerId, props.refresh?.id))
+    if (props.initialGoalId && saved.goalId !== props.initialGoalId) {
+      // Preserve the other goal's browser work before the wizard starts saving.
+      if (saved.goalId && (saved.setup || saved.exportState || saved.text))
+        window.localStorage.setItem(
+          wizardGoalStorageKey(props.ownerId, saved.goalId),
+          JSON.stringify(saved),
+        )
+      const selected = readWizard(
+        window.localStorage,
+        wizardGoalStorageKey(props.ownerId, props.initialGoalId),
+      )
+      saved =
+        selected.goalId === props.initialGoalId
+          ? selected
+          : { ...emptyWizard, goalId: props.initialGoalId }
+    }
+    if (!props.refresh && props.approvedPlans?.some((plan) => plan.goalId === saved.goalId))
+      saved = { ...saved, step: 1 }
     return props.refresh
       ? { ...saved, goalId: props.refresh.goalId }
       : reconcileWizardGoal(
@@ -101,6 +121,7 @@ function RestoreWizard(props: PlanWizardProps) {
       return undefined
     }
   })
+  const [startingFresh, setStartingFresh] = useState(false)
   const readError = 'Your saved draft could not be read. Retry loading it before continuing.'
   useEffect(() => {
     if (!saved) notify('error', readError, 'plan-draft-read')
@@ -113,6 +134,10 @@ function RestoreWizard(props: PlanWizardProps) {
         <h1>Restore training draft</h1>
       </header>
       <Card className={styles.stack}>
+        <p>
+          We could not safely restore this browser draft. Download a copy to recover your work,
+          retry loading it, or choose to start fresh.
+        </p>
         <div className={styles.actions}>
           <Button
             onClick={() => {
@@ -125,11 +150,55 @@ function RestoreWizard(props: PlanWizardProps) {
           >
             Retry loading draft
           </Button>
-          <ButtonLink href="/app/training" variant="secondary">
-            Back to Training
+          <ButtonLink href="/app/plans" variant="secondary">
+            Back to Plans
           </ButtonLink>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              try {
+                const keys = [
+                  wizardStorageKey(props.ownerId, props.refresh?.id),
+                  ...(props.initialGoalId
+                    ? [wizardGoalStorageKey(props.ownerId, props.initialGoalId)]
+                    : []),
+                ]
+                const json = JSON.stringify(
+                  keys.map((key) => ({ key, value: window.localStorage.getItem(key) })),
+                  null,
+                  2,
+                )
+                const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+                const link = document.createElement('a')
+                link.href = url
+                link.download = 'training-draft-recovery.json'
+                link.click()
+                setTimeout(() => URL.revokeObjectURL(url), 1000)
+              } catch {
+                notify('error', readError, 'plan-draft-read')
+              }
+            }}
+          >
+            Download browser draft
+          </Button>
+          <Button variant="secondary" onClick={() => setStartingFresh(true)}>
+            Start a fresh draft
+          </Button>
         </div>
       </Card>
+      {startingFresh && (
+        <ConfirmDialog
+          open
+          title="Replace this browser draft?"
+          description="Download a copy first if you need it. Starting fresh replaces the browser copy. Saved server drafts and approved plans are preserved."
+          confirmText="Start fresh"
+          onClose={() => setStartingFresh(false)}
+          onConfirm={() => {
+            setSaved({ ...emptyWizard, goalId: props.refresh?.goalId ?? props.initialGoalId ?? '' })
+            setStartingFresh(false)
+          }}
+        />
+      )}
     </main>
   )
 }
@@ -147,6 +216,7 @@ function Wizard({
   publication,
   initialState,
   feasibilityContext,
+  approvedPlans = [],
 }: PlanWizardProps & { initialState: WizardState }) {
   const locale = useBrowserLocale()
   const notify = useToast()
@@ -178,6 +248,9 @@ function Wizard({
   }>()
   const heading = useRef<HTMLHeadingElement>(null)
   const goal = goals.find((g) => g.id === state.goalId)
+  const existingPlan = !refresh && approvedPlans.find((plan) => plan.goalId === goal?.id)
+  const [newPlanGoal, setNewPlanGoal] = useState<string>()
+  const needsPlanChoice = Boolean(existingPlan && newPlanGoal !== goal?.id)
   const assessment =
     goal && feasibilityContext
       ? evaluateGoalFeasibility(goal, {
@@ -251,6 +324,7 @@ function Wizard({
   async function open(input: { goalId: string }) {
     const result = await onOpen({
       ...input,
+      ...(newPlanGoal === input.goalId ? { createNewPlan: true } : {}),
       browserTimezone: resolveAthleteTimezone(
         null,
         Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -290,6 +364,7 @@ function Wizard({
     }
   }
   function switchGoal(next: WizardState) {
+    setNewPlanGoal(undefined)
     invalidate()
     setState({ ...next, step: 1 })
     setOpenCount((count) => count + 1)
@@ -450,8 +525,8 @@ function Wizard({
           <ButtonLink href="/app/calendar" variant="secondary">
             View training calendar
           </ButtonLink>
-          <ButtonLink href="/app/training" variant="secondary">
-            Back to Training
+          <ButtonLink href="/app/plans" variant="secondary">
+            Back to Plans
           </ButtonLink>
         </Card>
         {refresh && publication && (
@@ -468,13 +543,13 @@ function Wizard({
     <main className={styles.screen}>
       <div className={styles.topbar}>
         <ButtonLink
-          href="/app/training"
+          href="/app/plans"
           variant="secondary"
           className={styles.textAction}
           disabled={pending}
         >
           <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
-          Back to Training
+          Back to Plans
         </ButtonLink>
         <span className={styles.saveStatus} role="status">
           {locallySaved && <Check size={16} strokeWidth={2} aria-hidden="true" />}
@@ -599,7 +674,26 @@ function Wizard({
                   <CircleCheck size={20} strokeWidth={2} aria-hidden="true" />
                 </div>
               )}
-              {!state.setup && (
+              {needsPlanChoice && existingPlan && (
+                <div className={styles.stack}>
+                  <p>This goal already has an approved plan. View it or update its next weeks.</p>
+                  <div className={styles.actions}>
+                    <ButtonLink href={`/app/training/plan/${existingPlan.id}`}>
+                      View plan
+                    </ButtonLink>
+                    <ButtonLink
+                      href={`/app/training/plan/refresh?planId=${existingPlan.id}`}
+                      variant="secondary"
+                    >
+                      Update plan
+                    </ButtonLink>
+                    <Button variant="secondary" onClick={() => setNewPlanGoal(goal.id)}>
+                      Create another plan for this goal
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {!state.setup && !needsPlanChoice && (
                 <div className={styles.actions}>
                   <Button onClick={() => void start()} loading={pending}>
                     Set training schedule
@@ -654,7 +748,7 @@ function Wizard({
           }}
         />
       )}
-      {state.setup && goal && (
+      {state.setup && goal && !needsPlanChoice && (
         <div className={styles.exchangeLayout} hidden={state.step === 3}>
           {state.step === 2 && (
             <Card className={styles.stack}>
@@ -831,7 +925,7 @@ function Wizard({
           )}
         </>
       )}
-      {state.step < 3 && state.setup && goal && (
+      {state.step < 3 && state.setup && goal && !needsPlanChoice && (
         <footer className={styles.setupFooter}>
           <span>Step {state.step} of 3</span>
           <div className={styles.actions}>
@@ -847,11 +941,7 @@ function Wizard({
               </Button>
             )}
             {state.step === 1 && (
-              <ButtonLink
-                href="/app/training"
-                variant="secondary"
-                disabled={pending || !locallySaved}
-              >
+              <ButtonLink href="/app/plans" variant="secondary" disabled={pending || !locallySaved}>
                 Save &amp; exit
               </ButtonLink>
             )}

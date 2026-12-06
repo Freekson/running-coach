@@ -38,10 +38,11 @@ export const wizardGoalStorageKey = (ownerId: string, goalId: string) =>
 export function readWizard(storage: Pick<Storage, 'getItem'>, key: string): WizardState {
   // An unreadable draft must not be treated as an absent draft and overwritten.
   const text = storage.getItem(key)
+  if (text === null) return { ...emptyWizard }
   try {
-    if (!text || text.length > 1_500_000) return { ...emptyWizard }
+    if (!text || text.length > 1_500_000) throw new Error('Unreadable draft')
     const result = wizardStateSchema.safeParse(JSON.parse(text))
-    if (!result.success) return { ...emptyWizard }
+    if (!result.success) throw new Error('Unreadable draft')
     const state = result.data
     if (state.exportState) state.exportState = normalizeExportFormState(state.exportState)
     // Stored work is recoverable input, never a trusted validation or approval result.
@@ -49,7 +50,7 @@ export function readWizard(storage: Pick<Storage, 'getItem'>, key: string): Wiza
     else if (!state.exportState?.result && state.step === 3) state.step = 2
     return state
   } catch {
-    return { ...emptyWizard }
+    throw new Error('Your saved draft needs recovery before it can be replaced.')
   }
 }
 

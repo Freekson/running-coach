@@ -34,6 +34,7 @@ import {
   PlanConflictError,
   PlanStateError,
   RefreshWindowError,
+  ExistingApprovedPlanError,
 } from '../transaction'
 import { buildTrainingEvidence, readTrainingEvidence } from './evidence'
 import { createPlanExchangePackage, PLAN_EXCHANGE_OUTPUT_INSTRUCTIONS } from './package'
@@ -49,7 +50,9 @@ import {
 export async function openPlanExport(
   owner: OwnerContext,
   input: unknown,
-  options?: { initialOnly: true } | { planId: string; expectedRevisionId: string },
+  options?:
+    | { initialOnly: true; preventDuplicate?: boolean }
+    | { planId: string; expectedRevisionId: string },
 ): Promise<ExportSetup> {
   const userId = ownerId(owner)
   const { goalId, browserTimezone } = openExportSchema.parse(input)
@@ -60,6 +63,13 @@ export async function openPlanExport(
     if (!goal) throw new OwnedResourceNotFoundError()
     const profile = await tx.athleteProfile.findUnique({ where: { userId } })
     const initialOnly = options && 'initialOnly' in options
+    if (initialOnly && options.preventDuplicate) {
+      const existing = await tx.trainingPlan.findFirst({
+        where: ownedWhere(owner, { goalId, currentRevisionId: { not: null } }),
+        select: { id: true },
+      })
+      if (existing) throw new ExistingApprovedPlanError()
+    }
     const selected = options && 'planId' in options ? options : null
     const plan = initialOnly
       ? null

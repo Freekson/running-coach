@@ -26,6 +26,7 @@ const owner = getOwnerContext({ id: 'owner-a', role: 'USER', email: null })
 const other = getOwnerContext({ id: 'owner-b', role: 'ADMIN', email: null })
 const goalId = '00000000-0000-4000-8000-000000000001'
 const tx = {
+  trainingPlan: { findFirst: vi.fn() },
   goal: { findFirst: vi.fn() },
   athleteProfile: { findUnique: vi.fn() },
   planDraft: { findFirst: vi.fn(), create: vi.fn() },
@@ -50,6 +51,7 @@ beforeEach(() => {
   )
   tx.athleteProfile.findUnique.mockResolvedValue(null)
   tx.planDraft.findFirst.mockResolvedValue(null)
+  tx.trainingPlan.findFirst.mockResolvedValue(null)
   tx.planDraft.create.mockImplementation(({ data }) => ({ ...data, id: goalId, version: 0 }))
 })
 afterEach(() => vi.useRealTimers())
@@ -93,4 +95,19 @@ it('rejects a different owner and invalid browser hints without creating a draft
     openPlanExport(owner, { goalId, browserTimezone: 'invalid' }, { initialOnly: true }),
   ).rejects.toThrow()
   expect(tx.planDraft.create).not.toHaveBeenCalled()
+})
+
+it('prevents accidental duplicate creation, while allowing an explicit new-plan choice', async () => {
+  tx.trainingPlan.findFirst.mockResolvedValue({ id: 'existing' })
+  await expect(
+    openPlanExport(owner, { goalId }, { initialOnly: true, preventDuplicate: true }),
+  ).rejects.toThrow('already has an approved plan')
+  expect(tx.trainingPlan.findFirst).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: { userId: owner.userId, goalId, currentRevisionId: { not: null } },
+    }),
+  )
+  expect(tx.planDraft.create).not.toHaveBeenCalled()
+  await openPlanExport(owner, { goalId }, { initialOnly: true, preventDuplicate: false })
+  expect(tx.planDraft.create).toHaveBeenCalledOnce()
 })

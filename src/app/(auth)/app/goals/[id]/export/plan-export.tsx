@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { CalendarDays, Copy, Download, FileJson, UserRound } from 'lucide-react'
-import { Button, ButtonLink } from '@/components/ui/Button'
+import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { Checkbox } from '@/components/ui/Checkbox'
 import { DateField } from '@/components/ui/DateField'
@@ -42,7 +42,11 @@ type Props = {
   onPendingChange?: (pending: boolean) => void
   onContinue?: (setup: ExportSetup) => void
   onInvalidate?: () => void
-  onOpen: (input: { goalId: string; browserTimezone?: string }) => Promise<Result<ExportSetup>>
+  onOpen: (input: {
+    goalId: string
+    browserTimezone?: string
+    createNewPlan?: boolean
+  }) => Promise<Result<ExportSetup>>
   onPreview: (input: ExportSelection) => Promise<Result<ExportArtifact>>
   onSchedule: (input: {
     draftId: string
@@ -369,22 +373,8 @@ export function PlanExportScreen({
   return (
     <Container
       className={[styles.screen, stage !== 'all' && styles.embedded].filter(Boolean).join(' ')}
+      aria-label={`Training plan for ${goalName}`}
     >
-      {stage === 'all' && (
-        <>
-          <ButtonLink href="/app/goals" variant="secondary">
-            Back to goals
-          </ButtonLink>
-          <header>
-            <h1>Plan request</h1>
-            <p>{goalName}</p>
-            <p>
-              Prepare a request to take into ChatGPT. Review its suggestions before importing and
-              approving a plan. No API key is needed.
-            </p>
-          </header>
-        </>
-      )}
       {serverError && setup && (
         <div className={styles.paddedCard}>
           <p className={styles.hint}>

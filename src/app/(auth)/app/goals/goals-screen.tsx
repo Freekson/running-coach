@@ -217,11 +217,11 @@ export function GoalsScreen({
                   <footer className={styles.cardActions}>
                     {!goal.archived && !goal.progress?.achieved && (
                       <ButtonLink
-                        href={`/app/goals/${goal.id}/export`}
+                        href={`/app/training/plan/new?goalId=${goal.id}`}
                         variant="secondary"
                         size="compact"
                       >
-                        Plan request
+                        Create plan
                       </ButtonLink>
                     )}
                     {onDelete && (

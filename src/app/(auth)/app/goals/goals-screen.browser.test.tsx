@@ -48,6 +48,16 @@ function button(text: string) {
   return result
 }
 
+it('starts the canonical wizard with the goal selected and retires Plan request links', async () => {
+  await act(async () =>
+    root.render(<GoalsScreen goals={[goal]} onSave={vi.fn()} onArchive={vi.fn()} />),
+  )
+  const link = [...host.querySelectorAll('a')].find((item) => item.textContent === 'Create plan')
+  expect(link?.getAttribute('href')).toBe(`/app/training/plan/new?goalId=${goal.id}`)
+  expect(host.textContent).not.toContain('Plan request')
+  expect(host.querySelector('a[href$="/export"]')).toBeNull()
+})
+
 const progress: GoalProgress = {
   status: 'ACTIVE',
   timezone: 'Asia/Tokyo',

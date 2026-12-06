@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+﻿import { randomUUID } from 'node:crypto'
 import { config } from 'dotenv'
 import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -20,10 +20,29 @@ import {
   saveGeneratedPlan,
   validateGeneratedPlan,
 } from './revisions'
-import { PlanConflictError, PlanStateError } from './transaction'
+import { PlanConflictError, PlanStateError, TerminalPlanError } from './transaction'
 import { PlanValidationError, type PlanContent } from './content'
 import { constraintsFixture, contentFixture } from './fixtures'
+import { reconcilePlanCompletion } from './automatic-completion'
+import { linkActivity, unlinkActivity } from '@/server/activity/matching'
 import { getPlansOverview } from './overview'
+import { cleanupEndedPlan, deletePlanDraft, endTrainingPlan } from './lifecycle'
+import { skipCalendarWorkout } from './calendar-skip'
+import { getTrainingCalendar } from './calendar'
+import { getPlanReminders } from './reminders'
+import { listApprovedPlans } from './refresh'
+import {
+  readApprovedPlanWorkout,
+  readTerminalCleanupWorkout,
+  previewRevisionPublication,
+  sendRevisionPublication,
+} from './publication'
+import { publicationProviderFixture } from '@/server/intervals/publication.fixtures'
+import {
+  saveProviderApiKey,
+  disconnectProvider,
+  deleteAllImportedGarminData,
+} from '@/server/provider/vault'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -671,5 +690,457 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('RUN-99 deletes only a version-matched owner draft and preserves its approved parent and goal', async () => {
+    const first = await approved()
+    const draft = await createPlanRefreshDraft(owner, {
+      planId: first.planId,
+      baseRevisionId: first.id,
+    })
+    const before = await getPlanRevision(owner, first.planId, first.id)
+    const command = { draftId: draft.id, expectedVersion: draft.version, confirm: true }
+    await expect(deletePlanDraft(other, command)).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    await expect(deletePlanDraft({ userId: owner.userId }, command)).rejects.toBeInstanceOf(
+      InvalidOwnerContextError,
+    )
+    await expect(
+      deletePlanDraft(owner, { ...command, expectedVersion: draft.version + 1 }),
+    ).rejects.toBeInstanceOf(PlanConflictError)
+    await expect(deletePlanDraft(owner, { ...command, confirm: false })).rejects.toThrow()
+    await deletePlanDraft(owner, command)
+    await expect(
+      updatePlanDraftConstraints(owner, draft.id, constraintsFixture, draft.version),
+    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    expect(await getPlanRevision(owner, first.planId, first.id)).toEqual(before)
+    expect((await getTrainingPlan(owner, first.planId)).status).toBe('ACTIVE')
+    expect(await prisma.goal.findUnique({ where: { id: goalId } })).not.toBeNull()
+    await expect(
+      deletePlanDraft(owner, { draftId: first.sourceDraftId, expectedVersion: 0, confirm: true }),
+    ).rejects.toBeInstanceOf(PlanStateError)
+  })
+
+  it.each(['CANCELED'] as const)(
+    'RUN-99 ends %s once, preserves history, and permits a new plan for the same goal',
+    async (status) => {
+      const content = contentFixture()
+      const first = await approved(content)
+      const second = await approved()
+      const draft = await createPlanRefreshDraft(owner, {
+        planId: first.planId,
+        baseRevisionId: first.id,
+      })
+      const ready = await validate(draft.id, draft.version, content)
+      const goalBefore = await prisma.goal.findUniqueOrThrow({ where: { id: goalId } })
+      const snapshotBefore = await getPlanRevision(owner, first.planId, first.id)
+      const command = {
+        planId: first.planId,
+        expectedRevisionId: first.id,
+        status,
+        removeRemoteWorkouts: false,
+        confirm: true,
+      }
+      await expect(endTrainingPlan(other, command)).rejects.toBeInstanceOf(
+        OwnedResourceNotFoundError,
+      )
+      await expect(endTrainingPlan({ userId: owner.userId }, command)).rejects.toBeInstanceOf(
+        InvalidOwnerContextError,
+      )
+      await expect(
+        endTrainingPlan(owner, { ...command, expectedRevisionId: randomUUID() }),
+      ).rejects.toBeInstanceOf(PlanConflictError)
+      const results = await Promise.all([
+        endTrainingPlan(owner, command),
+        endTrainingPlan(owner, command),
+      ])
+      expect(results.filter((result) => result.changed)).toHaveLength(1)
+      const ended = await getTrainingPlan(owner, first.planId)
+      expect(ended.status).toBe(status)
+      expect(ended.endedAt).toBeInstanceOf(Date)
+      expect(ended.remoteCleanupRequested).toBe(false)
+      expect(await endTrainingPlan(owner, command)).toEqual({ changed: false })
+      expect((await getTrainingPlan(owner, first.planId)).endedAt).toEqual(ended.endedAt)
+      expect(await getPlanRevision(owner, first.planId, first.id)).toEqual(snapshotBefore)
+      expect(await prisma.goal.findUniqueOrThrow({ where: { id: goalId } })).toEqual(goalBefore)
+      expect((await getTrainingPlan(owner, second.planId)).status).toBe('ACTIVE')
+      expect((await listApprovedPlans(owner)).some((p) => p.id === first.planId)).toBe(false)
+      const overview = await getPlansOverview(owner)
+      expect(overview.plans.find((p) => p.id === first.planId)?.status).toBe(status)
+      expect(overview.drafts.find((d) => d.id === draft.id)?.resumable).toBe(false)
+      const calendar = await getTrainingCalendar(owner, { date: '2090-01-05' })
+      expect(
+        calendar.days.flatMap((day) => day.workouts).some((w) => w.planId === first.planId),
+      ).toBe(false)
+      await expect(
+        createPlanRefreshDraft(owner, { planId: first.planId, baseRevisionId: first.id }),
+      ).rejects.toBeInstanceOf(TerminalPlanError)
+      await expect(
+        saveGeneratedPlan(owner, { draftId: ready.id, expectedVersion: ready.version }, content),
+      ).rejects.toBeInstanceOf(TerminalPlanError)
+      await expect(
+        approvePlanDraft(owner, {
+          draftId: ready.id,
+          expectedVersion: ready.version,
+          expectedRevisionId: first.id,
+          approve: true,
+        }),
+      ).rejects.toBeInstanceOf(TerminalPlanError)
+      await expect(
+        previewRevisionPublication(owner, { planId: first.planId, expectedRevisionId: first.id }),
+      ).rejects.toBeInstanceOf(TerminalPlanError)
+      await expect(
+        prisma.trainingPlan.update({
+          where: { id: first.planId },
+          data: { status: 'ACTIVE', endedAt: null },
+        }),
+      ).rejects.toThrow('Terminal training plans are read-only')
+      const reminderTime = new Date('2090-01-25T12:00:00Z')
+      expect(
+        (await getPlanReminders(owner, reminderTime)).some((r) => r.planId === first.planId),
+      ).toBe(false)
+      const next = await approved()
+      expect(next.planId).not.toBe(first.planId)
+      expect((await getTrainingPlan(owner, next.planId)).goalId).toBe(goalId)
+    },
+  )
+
+  it('RUN-99 preserves past calendar prescriptions as read-only history', async () => {
+    const content = contentFixture()
+    const first = await approved(content)
+    const activity = await prisma.activity.create({
+      data: {
+        userId: owner.userId,
+        sourceProvider: 'MANUAL',
+        sportType: 'RUNNING',
+        activityTitle: 'Synthetic recorded result',
+        startedAt: new Date('2090-01-06T12:00:00Z'),
+        listStartedAt: new Date('2090-01-06T12:00:00Z'),
+        sourceTimezone: 'UTC',
+      },
+    })
+    await prisma.plannedWorkout.update({
+      where: { id: content.workouts[0].workoutId },
+      data: {
+        completedAt: activity.startedAt,
+        completionAt: activity.startedAt,
+        completionFromActivity: true,
+        completedActivityId: activity.id,
+        completedRevisionId: first.id,
+        lockedAt: activity.startedAt,
+      },
+    })
+    await endTrainingPlan(
+      owner,
+      {
+        planId: first.planId,
+        expectedRevisionId: first.id,
+        status: 'CANCELED',
+        removeRemoteWorkouts: false,
+        confirm: true,
+      },
+      new Date('2090-01-07T12:00:00Z'),
+    )
+    const history = await getTrainingCalendar(
+      owner,
+      { date: '2090-01-05' },
+      new Date('2090-01-07T12:00:00Z'),
+    )
+    expect(
+      history.days
+        .flatMap((day) => day.workouts)
+        .find((workout) => workout.planId === first.planId),
+    ).toMatchObject({ editable: false, planOutcome: 'Canceled', status: 'completed' })
+    expect(await prisma.activity.findUnique({ where: { id: activity.id } })).toEqual(activity)
+    expect(
+      history.days.flatMap((day) => day.activities).find((a) => a.id === activity.id)?.date,
+    ).toBe('2090-01-06')
+  })
+
+  it('RUN-99 cleanup protects athlete-local today on both sides of UTC midnight', async () => {
+    const plans = []
+    for (const timezone of ['Pacific/Kiritimati', 'Pacific/Honolulu']) {
+      const content = contentFixture()
+      const draft = await createPlanDraft(owner, {
+        goalId,
+        constraints: { ...constraintsFixture, timezone },
+      })
+      const ready = await validate(draft.id, draft.version, content)
+      const plan = await approvePlanDraft(owner, {
+        draftId: ready.id,
+        expectedVersion: ready.version,
+        expectedRevisionId: null,
+        approve: true,
+      })
+      await endTrainingPlan(owner, {
+        planId: plan.planId,
+        expectedRevisionId: plan.id,
+        status: 'CANCELED',
+        removeRemoteWorkouts: true,
+        confirm: true,
+      })
+      plans.push({ plan, workoutId: content.workouts[0].workoutId })
+    }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2090-01-04T12:00:00Z'))
+    try {
+      for (const [index, entry] of plans.entries()) {
+        await prisma.$transaction(async (tx) =>
+          expect(await readTerminalCleanupWorkout(tx, owner, entry.workoutId)).toMatchObject({
+            cancelled: true,
+            locked: index === 0,
+          }),
+        )
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('RUN-99 explicitly removes only its future published sessions, preserves completed history, and retries disconnect/failure safely', async () => {
+    const provider = await publicationProviderFixture()
+    const previousVersion = process.env.CREDENTIAL_ENCRYPTION_ACTIVE_VERSION
+    const previousKey = process.env.CREDENTIAL_ENCRYPTION_KEY_V1
+    const originalFetch = globalThis.fetch
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = new URL(String(input))
+      if (url.hostname === 'intervals.icu') return provider.fetcher(input, init)
+      if (url.hostname === '127.0.0.1') return originalFetch(input, init)
+      throw new Error('Unexpected external HTTP request')
+    })
+    try {
+      process.env.CREDENTIAL_ENCRYPTION_ACTIVE_VERSION = '1'
+      process.env.CREDENTIAL_ENCRYPTION_KEY_V1 = Buffer.alloc(32, 99).toString('base64')
+      const key = 'synthetic-run99-' + randomUUID()
+      await saveProviderApiKey(owner, 'INTERVALS', key)
+      const content = contentFixture()
+      content.workouts.push({
+        ...structuredClone(content.workouts[0]),
+        workoutId: randomUUID(),
+        scheduledDate: '2090-01-06',
+      })
+      const first = await approved(content)
+      const second = await approved()
+      for (const plan of [first, second]) {
+        const input = { planId: plan.planId, expectedRevisionId: plan.id }
+        const preview = await previewRevisionPublication(owner, input)
+        for (const change of preview.changes)
+          await sendRevisionPublication(owner, {
+            ...input,
+            reviewToken: change.reviewToken,
+            workoutId: change.workoutId,
+            confirm: true,
+          })
+      }
+      expect(provider.events.get(key)?.size).toBe(3)
+      await prisma.plannedWorkout.update({
+        where: { id: content.workouts[1].workoutId },
+        data: { completedAt: new Date(), lockedAt: new Date() },
+      })
+      const snapshotBefore = await getPlanRevision(owner, first.planId, first.id)
+      const callsBefore = provider.calls.length
+      await endTrainingPlan(owner, {
+        planId: first.planId,
+        expectedRevisionId: first.id,
+        status: 'CANCELED',
+        removeRemoteWorkouts: false,
+        confirm: true,
+      })
+      expect(provider.calls).toHaveLength(callsBefore)
+      const command = { planId: first.planId, expectedRevisionId: first.id, confirm: true }
+      await expect(cleanupEndedPlan(other, command)).rejects.toBeInstanceOf(
+        OwnedResourceNotFoundError,
+      )
+      await disconnectProvider(owner, 'INTERVALS')
+      expect(await cleanupEndedPlan(owner, command)).toEqual({ finished: false })
+      expect((await getTrainingPlan(owner, first.planId)).remoteCleanupFinishedAt).toBeNull()
+      await saveProviderApiKey(owner, 'INTERVALS', key)
+      provider.control.rejectNextWrite = true
+      expect(await cleanupEndedPlan(owner, command)).toEqual({ finished: false })
+      expect(provider.events.get(key)?.size).toBe(3)
+      provider.control.loseWriteResponse = true
+      expect(await cleanupEndedPlan(owner, command)).toEqual({ finished: false })
+      expect(provider.events.get(key)?.size).toBe(2)
+      const deletes = provider.calls.filter((c) => c.method === 'PUT').length
+      expect(await cleanupEndedPlan(owner, command)).toEqual({ finished: true })
+      expect(provider.calls.filter((c) => c.method === 'PUT')).toHaveLength(deletes)
+      expect(await getPlanRevision(owner, first.planId, first.id)).toEqual(snapshotBefore)
+      expect((await getTrainingPlan(owner, second.planId)).status).toBe('ACTIVE')
+      await prisma.$transaction(async (tx) => {
+        expect(await readApprovedPlanWorkout(tx, owner, content.workouts[0].workoutId)).toBeNull()
+        expect(
+          await readTerminalCleanupWorkout(tx, other, content.workouts[0].workoutId),
+        ).toBeNull()
+        expect(
+          await readTerminalCleanupWorkout(tx, owner, content.workouts[0].workoutId),
+        ).toMatchObject({ cancelled: true, locked: false })
+      })
+    } finally {
+      spy.mockRestore()
+      await provider.close()
+      if (previousVersion === undefined) delete process.env.CREDENTIAL_ENCRYPTION_ACTIVE_VERSION
+      else process.env.CREDENTIAL_ENCRYPTION_ACTIVE_VERSION = previousVersion
+      if (previousKey === undefined) delete process.env.CREDENTIAL_ENCRYPTION_KEY_V1
+      else process.env.CREDENTIAL_ENCRYPTION_KEY_V1 = previousKey
+    }
+  }, 30000)
+
+  async function finalPlan() {
+    const goal = await prisma.goal.create({
+      data: {
+        userId: owner.userId,
+        name: 'Synthetic full final plan',
+        type: 'COMPLETION',
+        distanceMeters: 12500,
+        surface: 'ANY',
+        targetDate: new Date('2090-01-28'),
+      },
+    })
+    const content = contentFixture()
+    content.macroPlan.endDate = '2090-01-28'
+    content.macroPlan.phases[0].endDate = '2090-01-28'
+    content.workouts.push({
+      ...structuredClone(content.workouts[0]),
+      workoutId: randomUUID(),
+      scheduledDate: '2090-01-06',
+    })
+    return { goal, content, revision: await approved(content, owner, goal.id) }
+  }
+  it('RUN-99 completes the whole plan automatically, reopens on corrected results, and preserves other plans and immutable history', async () => {
+    const first = await finalPlan(),
+      second = await finalPlan()
+    const before = await getPlanRevision(owner, first.revision.planId, first.revision.id)
+    const goalBefore = await prisma.goal.findUnique({ where: { id: first.goal.id } })
+    const accountId = 'synthetic-run99-' + owner.userId
+    await prisma.integrationConnection.create({
+      data: {
+        userId: owner.userId,
+        provider: 'GARMIN',
+        authMethod: 'FILE',
+        status: 'CONNECTED',
+        externalAccountId: accountId,
+      },
+    })
+    const activities: { id: string }[] = []
+    for (const day of ['05', '06'])
+      activities.push(
+        await prisma.activity.create({
+          data: {
+            userId: owner.userId,
+            sourceProvider: 'GARMIN',
+            garminAccountId: accountId,
+            sportType: 'RUNNING',
+            activityTitle: 'Synthetic completed run',
+            startedAt: new Date(`2090-01-${day}T12:00:00Z`),
+            listStartedAt: new Date(`2090-01-${day}T12:00:00Z`),
+            sourceTimezone: 'UTC',
+          },
+        }),
+      )
+    const command = (index: number) => ({
+      activityId: activities[index].id,
+      planId: first.revision.planId,
+      expectedRevisionId: first.revision.id,
+      workoutId: first.content.workouts[index].workoutId,
+      expectedWorkoutId: null,
+    })
+    await expect(linkActivity(other, command(0))).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    await expect(
+      endTrainingPlan(owner, {
+        planId: first.revision.planId,
+        expectedRevisionId: first.revision.id,
+        status: 'COMPLETED',
+        confirm: true,
+        removeRemoteWorkouts: false,
+      }),
+    ).rejects.toThrow()
+    await linkActivity(owner, command(0))
+    expect((await getTrainingPlan(owner, first.revision.planId)).status).toBe('ACTIVE')
+    const results = await Promise.allSettled([
+      linkActivity(owner, command(1)),
+      linkActivity(owner, command(1)),
+    ])
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const completed = await getTrainingPlan(owner, first.revision.planId)
+    expect(completed.status).toBe('COMPLETED')
+    expect(completed.endedAt).toBeInstanceOf(Date)
+    expect((await getTrainingPlan(owner, second.revision.planId)).status).toBe('ACTIVE')
+    expect(
+      (await getPlansOverview(owner)).plans.find((plan) => plan.id === completed.id)?.status,
+    ).toBe('COMPLETED')
+    expect((await getTrainingPlan(owner, first.revision.planId)).endedAt).toEqual(completed.endedAt)
+    expect(await getPlanRevision(owner, first.revision.planId, first.revision.id)).toEqual(before)
+    expect(await prisma.goal.findUnique({ where: { id: first.goal.id } })).toEqual(goalBefore)
+    expect(
+      await prisma.workoutPublication.count({
+        where: {
+          userId: owner.userId,
+          localWorkoutId: { in: first.content.workouts.map((w) => w.workoutId) },
+        },
+      }),
+    ).toBe(0)
+    await unlinkActivity(owner, {
+      activityId: activities[1].id,
+      expectedWorkoutId: first.content.workouts[1].workoutId,
+    })
+    expect((await getTrainingPlan(owner, first.revision.planId)).status).toBe('ACTIVE')
+    expect((await getTrainingPlan(owner, first.revision.planId)).endedAt).toBeNull()
+    expect(
+      (
+        await prisma.plannedWorkout.findUniqueOrThrow({
+          where: { id: first.content.workouts[1].workoutId },
+        })
+      ).lockedAt,
+    ).not.toBeNull()
+    await linkActivity(owner, command(1))
+    expect((await getTrainingPlan(owner, first.revision.planId)).status).toBe('COMPLETED')
+    await expect(
+      prisma.$transaction((tx) => reconcilePlanCompletion(tx, other, first.revision.planId)),
+    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    await deleteAllImportedGarminData(owner)
+    expect((await getTrainingPlan(owner, first.revision.planId)).status).toBe('ACTIVE')
+    expect(
+      await prisma.activity.count({ where: { id: { in: activities.map((a) => a.id) } } }),
+    ).toBe(0)
+    expect(await getPlanRevision(owner, first.revision.planId, first.revision.id)).toEqual(before)
+  })
+  it('RUN-99 never completes an early block, an empty plan, a skipped session, or a canceled plan', async () => {
+    const content = contentFixture(),
+      early = await approved(content)
+    await lockPlannedWorkout(owner, {
+      planId: early.planId,
+      expectedRevisionId: early.id,
+      workoutId: content.workouts[0].workoutId,
+      completed: true,
+    })
+    expect((await getTrainingPlan(owner, early.planId)).status).toBe('ACTIVE')
+    const empty = await approved({ ...contentFixture(), workouts: [] })
+    expect((await getTrainingPlan(owner, empty.planId)).status).toBe('ACTIVE')
+    const skipped = await finalPlan()
+    await skipCalendarWorkout(owner, {
+      planId: skipped.revision.planId,
+      expectedRevisionId: skipped.revision.id,
+      workoutId: skipped.content.workouts[1].workoutId,
+    })
+    const current = await getTrainingPlan(owner, skipped.revision.planId)
+    await lockPlannedWorkout(owner, {
+      planId: current.id,
+      expectedRevisionId: current.currentRevisionId,
+      workoutId: skipped.content.workouts[0].workoutId,
+      completed: true,
+    })
+    expect((await getTrainingPlan(owner, current.id)).status).toBe('ACTIVE')
+    const canceled = await finalPlan()
+    await endTrainingPlan(owner, {
+      planId: canceled.revision.planId,
+      expectedRevisionId: canceled.revision.id,
+      status: 'CANCELED',
+      confirm: true,
+      removeRemoteWorkouts: false,
+    })
+    await prisma.plannedWorkout.updateMany({
+      where: { planId: canceled.revision.planId },
+      data: { completedAt: new Date(), completionAt: new Date() },
+    })
+    expect((await getTrainingPlan(owner, canceled.revision.planId)).status).toBe('CANCELED')
   })
 })

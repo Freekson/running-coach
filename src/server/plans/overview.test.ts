@@ -1,7 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
+vi.mock('./automatic-completion', () => ({
+  reconcileOwnerPlanCompletions: async () => {},
+  reconcileOwnerPlanCompletionsInTransaction: async () => {},
+}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
 const db = vi.hoisted(() => ({
+  workoutPublication: { findMany: vi.fn() },
   trainingPlan: { findMany: vi.fn() },
   planDraft: { findMany: vi.fn() },
 }))
@@ -27,6 +32,7 @@ const draft = {
 }
 beforeEach(() => {
   vi.clearAllMocks()
+  db.workoutPublication.findMany.mockResolvedValue([])
   db.trainingPlan.findMany.mockResolvedValue([])
   db.planDraft.findMany.mockResolvedValue([])
 })
@@ -61,14 +67,14 @@ it('offers recovery without mutation for older, archived, or stale-base drafts',
       id: 'stale',
       planId: 'plan',
       baseRevisionId: 'old',
-      plan: { currentRevisionId: 'current' },
+      plan: { currentRevisionId: 'current', status: 'ACTIVE' },
     },
     {
       ...draft,
       id: 'refresh',
       planId: 'plan',
       baseRevisionId: 'current',
-      plan: { currentRevisionId: 'current' },
+      plan: { currentRevisionId: 'current', status: 'ACTIVE' },
     },
   ])
   const result = await getPlansOverview(owner)
@@ -85,7 +91,12 @@ it('keeps approved plans visible when their saved schedule cannot be parsed', as
       id: 'plan',
       goalId: 'goal',
       goal: draft.goal,
-      currentRevision: { revisionNumber: 3, snapshot: null },
+      status: 'ACTIVE',
+      currentRevisionId: 'revision',
+      endedAt: null,
+      remoteCleanupRequested: false,
+      remoteCleanupFinishedAt: null,
+      currentRevision: { revisionNumber: 3, snapshot: null, workouts: [] },
     },
   ])
   expect((await getPlansOverview(owner)).plans).toEqual([
@@ -94,6 +105,12 @@ it('keeps approved plans visible when their saved schedule cannot be parsed', as
       goalId: 'goal',
       goalName: draft.goal.name,
       archived: false,
+      status: 'ACTIVE',
+      endedAt: null,
+      revisionId: 'revision',
+      cleanup: 'kept',
+      publication: 'unsent',
+      nextSession: null,
       revisionNumber: 3,
       detailWindow: null,
     },

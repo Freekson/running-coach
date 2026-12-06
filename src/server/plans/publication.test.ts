@@ -65,7 +65,7 @@ beforeEach(() => {
   })
   tx.trainingPlan.findFirst.mockImplementation(({ where }) =>
     where.userId === owner.userId
-      ? { id: input.planId, currentRevisionId: input.expectedRevisionId }
+      ? { status: 'ACTIVE', id: input.planId, currentRevisionId: input.expectedRevisionId }
       : null,
   )
   const response = initialResponseFixture()
@@ -249,6 +249,7 @@ it('rejects foreign, forged, stale and tampered reviews before any outbox effect
     sendRevisionPublication(owner, { ...command, reviewToken: '0'.repeat(64) }),
   ).rejects.toThrow('changed')
   tx.trainingPlan.findFirst.mockResolvedValue({
+    status: 'ACTIVE',
     id: input.planId,
     currentRevisionId: fixtureId(999),
   })

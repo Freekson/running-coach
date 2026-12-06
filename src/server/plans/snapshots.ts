@@ -1,4 +1,5 @@
 import 'server-only'
+import { reconcilePlanCompletion } from './automatic-completion'
 
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
@@ -24,7 +25,11 @@ export async function appendApprovedRevision(
   const userId = ownerId(owner)
   const revisionId = randomUUID()
   const changed = await tx.trainingPlan.updateMany({
-    where: ownedWhere(owner, { id: input.planId, currentRevisionId: input.parent?.id ?? null }),
+    where: ownedWhere(owner, {
+      id: input.planId,
+      status: 'ACTIVE' as const,
+      currentRevisionId: input.parent?.id ?? null,
+    }),
     data: { currentRevisionId: revisionId },
   })
   if (changed.count !== 1) throw new PlanConflictError()
@@ -63,5 +68,6 @@ export async function appendApprovedRevision(
     where: { id: input.draftId },
     data: { state: 'APPROVED', version: { increment: 1 } },
   })
+  await reconcilePlanCompletion(tx, owner, input.planId)
   return revision
 }

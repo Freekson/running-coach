@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 vi.mock('server-only', () => ({}))
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => vi.fn() }))
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   overview: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock('@/server/auth/current-user', () => ({
 }))
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
 vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
   redirect: (path: string) => {
     throw new Error(`Redirect ${path}`)
   },
@@ -38,6 +40,7 @@ import PlansLoading from './loading'
 import NewPlanPage from '../training/plan/new/page'
 import LegacyPage from '../goals/[id]/export/page'
 import { PlanWizardRoute } from '../training/plan/new/plan-wizard-route'
+import { PlansRoute } from './plans-route'
 import { PlansScreen } from './plans-screen'
 import { wizardGoal } from '../training/plan/new/plan-wizard.fixtures'
 import { refreshChoice } from '../training/plan/refresh/plan-refresh.fixtures'
@@ -62,6 +65,12 @@ it('shows current versions, linked goals, lifecycle actions and recoverable stal
             goalId: wizardGoal.id,
             goalName: wizardGoal.name,
             archived: false,
+            status: 'ACTIVE',
+            endedAt: null,
+            revisionId: 'revision',
+            cleanup: 'kept',
+            publication: 'unsent',
+            nextSession: null,
             revisionNumber: 3,
             detailWindow: { startDate: '2026-12-07', endDate: '2027-01-03' },
           },
@@ -73,6 +82,7 @@ it('shows current versions, linked goals, lifecycle actions and recoverable stal
             goalName: wizardGoal.name,
             planId: 'saved-plan',
             state: 'GENERATED',
+            version: 0,
             resumable: false,
             recoveryJson: '{}',
           },
@@ -84,8 +94,8 @@ it('shows current versions, linked goals, lifecycle actions and recoverable stal
   expect(html).toContain(`/app/goals/${wizardGoal.id}/edit`)
   expect(html).toContain('/app/training/plan/saved-plan#plan-history')
   expect(html).toContain('/app/training/plan/refresh?planId=saved-plan')
-  expect(html).toContain('2026-12-07')
-  expect(html).toContain('Download saved draft')
+  expect(html).toContain('Dec 7, 2026')
+  expect(html).toContain('Drafts')
   expect(html).not.toContain('Continue draft')
 })
 it('authenticates Plans, loading, wizard and legacy links before any private reads', async () => {
@@ -100,9 +110,9 @@ it.each(['USER', 'ADMIN'])('loads the same owner-scoped overview for %s', async 
   mocks.user.mockResolvedValue({ id: 'different-owner', role, email: null })
   const page = await PlansPage()
   expect(mocks.overview).toHaveBeenCalledWith({ userId: 'different-owner' })
-  expect(page.props.children.type).toBe(PlansScreen)
+  expect(page.props.children.type).toBe(PlansRoute)
   const html = renderToStaticMarkup(page.props.children)
-  expect(html).toContain('No plans yet')
+  expect(html).toContain('No active plans')
   expect(html).toContain('href="/app/training/plan/new"')
 })
 it('has a protected loading state and a safe retry state without exposing storage errors', async () => {
@@ -116,7 +126,7 @@ it('has a protected loading state and a safe retry state without exposing storag
   expect(html).toContain('Try again')
   expect(html).not.toContain('PRIVATE SQL')
 })
-it('uses the same canonical wizard from Plans and Goals, with approved plan choices and owner-validated goal context', async () => {
+it('uses the canonical Plans wizard with approved plan choices and owner-validated draft goal context', async () => {
   mocks.approved.mockResolvedValue([refreshChoice])
   const plans = await NewPlanPage()
   const goal = await NewPlanPage({ searchParams: Promise.resolve({ goalId: wizardGoal.id }) })
@@ -130,8 +140,8 @@ it('uses the same canonical wizard from Plans and Goals, with approved plan choi
   })
   expect(renderToStaticMarkup(unavailable.props.children)).toContain('Goal unavailable')
 })
-it('redirects an owned legacy request to the canonical wizard without creating a draft', async () => {
-  await expect(legacy()).rejects.toThrow(`Redirect /app/training/plan/new?goalId=${wizardGoal.id}`)
+it('redirects an owned legacy goal request to Plans without starting plan creation', async () => {
+  await expect(legacy()).rejects.toThrow('Redirect /app/plans')
   expect(mocks.goal).toHaveBeenCalledWith({ userId: 'owner' }, wizardGoal.id)
 })
 it('rejects malformed, foreign and archived goal links without leaking private context', async () => {

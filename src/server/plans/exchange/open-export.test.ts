@@ -104,7 +104,7 @@ it('prevents accidental duplicate creation, while allowing an explicit new-plan 
   ).rejects.toThrow('already has an approved plan')
   expect(tx.trainingPlan.findFirst).toHaveBeenCalledWith(
     expect.objectContaining({
-      where: { userId: owner.userId, goalId, currentRevisionId: { not: null } },
+      where: { userId: owner.userId, goalId, status: 'ACTIVE', currentRevisionId: { not: null } },
     }),
   )
   expect(tx.planDraft.create).not.toHaveBeenCalled()

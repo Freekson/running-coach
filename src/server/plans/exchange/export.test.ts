@@ -162,6 +162,7 @@ function mockRefresh() {
     planId: base.planId,
   })
   tx.trainingPlan.findFirst.mockResolvedValue({
+    status: 'ACTIVE',
     id: base.planId,
     currentRevisionId: base.revisionId,
   })
@@ -751,6 +752,7 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
       planId: base.planId,
     })
     tx.trainingPlan.findFirst.mockResolvedValue({
+      status: 'ACTIVE',
       id: base.planId,
       currentRevisionId: base.revisionId,
     })
@@ -836,6 +838,7 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
       planId: base.planId,
     })
     tx.trainingPlan.findFirst.mockResolvedValue({
+      status: 'ACTIVE',
       id: base.planId,
       currentRevisionId: base.revisionId,
     })

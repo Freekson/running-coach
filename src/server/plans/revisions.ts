@@ -1,4 +1,5 @@
 import 'server-only'
+import { reconcilePlanCompletion } from './automatic-completion'
 import { skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import type { Prisma } from '@prisma/client'
@@ -33,6 +34,7 @@ import {
   requireDraftVersion,
   PlanConflictError,
   PlanStateError,
+  assertActivePlan,
 } from './transaction'
 
 const draftCommandSchema = z.strictObject({
@@ -47,6 +49,7 @@ const approvalSchema = draftCommandSchema.extend({
 async function requirePlan(tx: Prisma.TransactionClient, owner: OwnerContext, planId: string) {
   const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, planId) })
   if (!plan) throw new OwnedResourceNotFoundError()
+  assertActivePlan(plan)
   return plan
 }
 
@@ -247,6 +250,7 @@ export async function getPlanRevision(owner: OwnerContext, planId: string, revis
 
 export async function getTrainingPlan(owner: OwnerContext, planId: string) {
   const where = ownedIdWhere(owner, planUuidSchema.parse(planId))
+  await planTransaction((tx) => reconcilePlanCompletion(tx, owner, planId))
   const prisma = await getPrismaClient()
   const plan = await prisma.trainingPlan.findFirst({
     where,
@@ -295,7 +299,7 @@ export async function lockPlannedWorkout(owner: OwnerContext, input: unknown) {
     const manualCompletionAt =
       (!workout.completionFromActivity ? (workout.completionAt ?? workout.completedAt) : null) ??
       new Date()
-    return tx.plannedWorkout.update({
+    const updated = await tx.plannedWorkout.update({
       where: { id: workout.id },
       data: {
         lockedAt: workout.lockedAt ?? new Date(),
@@ -305,5 +309,7 @@ export async function lockPlannedWorkout(owner: OwnerContext, input: unknown) {
           : {}),
       },
     })
+    await reconcilePlanCompletion(tx, owner, plan.id)
+    return updated
   })
 }

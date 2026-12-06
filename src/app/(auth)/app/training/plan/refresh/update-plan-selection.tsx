@@ -1,5 +1,7 @@
 'use client'
 
+import { BackLink } from '@/components/ui/BackLink'
+
 import { useState } from 'react'
 import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -20,9 +22,7 @@ export function UpdatePlanSelection({
   return (
     <main className={styles.screen}>
       <div className={styles.actions}>
-        <ButtonLink href="/app/plans" variant="secondary">
-          Back to Plans
-        </ButtonLink>
+        <BackLink href="/app/plans">Back to Plans</BackLink>
       </div>
       <header>
         <h1>Update training plan</h1>
@@ -47,7 +47,7 @@ export function UpdatePlanSelection({
           <EmptyState
             title="No approved plans yet"
             description="Save a training plan before updating its next weeks."
-            action={<ButtonLink href="/app/training/plan/new">Create plan</ButtonLink>}
+            action={<BackLink href="/app/plans">Go to Plans</BackLink>}
           />
         ) : (
           <>

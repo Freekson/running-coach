@@ -1,4 +1,5 @@
 import 'server-only'
+import { reconcileOwnerPlanCompletionsInTransaction } from './automatic-completion'
 
 import {
   ownedIdWhere,
@@ -17,10 +18,16 @@ export async function getPlanReminders(
 ): Promise<PlanReminder[]> {
   const userId = ownerId(owner)
   return planTransaction(async (tx) => {
+    await reconcileOwnerPlanCompletionsInTransaction(tx, owner, now)
     const plans = await tx.trainingPlan.findMany({
-      where: ownedWhere(owner, { currentRevisionId: { not: null }, goal: { archived: false } }),
+      where: ownedWhere(owner, {
+        status: 'ACTIVE' as const,
+        currentRevisionId: { not: null },
+        goal: { archived: false },
+      }),
       select: {
         id: true,
+        status: true,
         goal: { select: { name: true, targetDate: true } },
         currentRevision: { select: { id: true, snapshot: true } },
       },
@@ -67,13 +74,14 @@ export async function respondToPlanReminder(owner: OwnerContext, input: unknown,
       where: ownedIdWhere(owner, command.planId),
       select: {
         id: true,
+        status: true,
         goal: { select: { name: true, archived: true, targetDate: true } },
         currentRevision: { select: { id: true, snapshot: true } },
       },
     })
     if (!plan) throw new OwnedResourceNotFoundError()
     const event =
-      !plan.goal.archived && plan.currentRevision
+      plan.status === 'ACTIVE' && !plan.goal.archived && plan.currentRevision
         ? planReminderEvent(
             {
               id: plan.id,

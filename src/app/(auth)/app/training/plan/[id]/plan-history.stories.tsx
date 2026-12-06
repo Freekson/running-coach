@@ -23,6 +23,12 @@ type Story = StoryObj<typeof meta>
 export const Current: Story = {}
 export const Historical: Story = { args: { data: historicalFixture } }
 export const ReadOnlyPlan: Story = { args: { data: { ...historyFixture, canUpdate: false } } }
+export const CompletedPlan: Story = {
+  args: { data: { ...historyFixture, canUpdate: false, outcome: 'Completed' } },
+}
+export const CanceledPlan: Story = {
+  args: { data: { ...historyFixture, canUpdate: false, outcome: 'Canceled' } },
+}
 export const VersionSelection: Story = {
   render: () => <BrowsableHistory />,
   play: async ({ canvasElement }) => {

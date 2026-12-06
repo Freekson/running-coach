@@ -115,6 +115,7 @@ function setupRefresh() {
     baseRevisionId: revision.revisionId,
   })
   tx.trainingPlan.findFirst.mockResolvedValue({
+    status: 'ACTIVE',
     id: revision.planId,
     currentRevisionId: revision.revisionId,
   })
@@ -224,6 +225,7 @@ describe('RUN-36 live owner-bound preview', () => {
   it('rechecks revision identity against the current plan pointer', async () => {
     setupRefresh()
     tx.trainingPlan.findFirst.mockResolvedValue({
+      status: 'ACTIVE',
       id: fixtureId(300),
       currentRevisionId: fixtureId(999),
     })

@@ -1,5 +1,7 @@
 'use client'
 
+import { BackLink } from '@/components/ui/BackLink'
+
 import type { ReactNode } from 'react'
 import { CalendarDays, Flag, Layers } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
@@ -23,6 +25,7 @@ export type PlanHistoryData = {
   planId: string
   currentRevisionId: string | null
   canUpdate: boolean
+  outcome?: 'Completed' | 'Canceled'
   versions: { id: string; number: number }[]
   revision: {
     id: string
@@ -72,9 +75,7 @@ export function PlanHistoryScreen({
   return (
     <main className={`${styles.screen} ${review.review}`} aria-busy={pending || undefined}>
       <div className={styles.actions}>
-        <ButtonLink href="/app/plans" variant="secondary">
-          Back to Plans
-        </ButtonLink>
+        <BackLink href="/app/plans">Back to Plans</BackLink>
       </div>
       <header>
         <h1 id="plan-history">Plan history</h1>
@@ -95,12 +96,13 @@ export function PlanHistoryScreen({
               onChange={onSelectVersion}
             />
           </div>
-          <Badge tone={current ? 'success' : 'neutral'}>
+          {data.outcome && <Badge>{data.outcome} plan</Badge>}
+          <Badge tone={current && !data.outcome ? 'success' : 'neutral'}>
             {current ? 'Current version' : 'Historical version'}
           </Badge>
         </div>
         <div className={styles.actions}>
-          {current && data.canUpdate && (
+          {current && data.canUpdate && !data.outcome && (
             <ButtonLink
               href={`/app/training/plan/refresh?planId=${data.planId}`}
               disabled={pending}
@@ -123,10 +125,17 @@ export function PlanHistoryScreen({
             disabled={pending}
           />
         </div>
-        {!current && (
+        {data.outcome ? (
           <p>
-            This is a read-only saved version. Updates and publication belong to the current plan.
+            This {data.outcome.toLowerCase()} plan is read-only. Saved versions and recorded
+            progress are preserved. Plan completion does not mark the goal as achieved.
           </p>
+        ) : (
+          !current && (
+            <p>
+              This is a read-only saved version. Updates and publication belong to the current plan.
+            </p>
+          )
         )}
       </Card>
       <Card as="section" className={styles.card} aria-labelledby="saved-plan-summary">
@@ -216,7 +225,7 @@ export function PlanHistoryScreen({
           today={revision.today}
         />
       </Card>
-      {current && data.canUpdate && publication}
+      {current && data.canUpdate && !data.outcome && publication}
     </main>
   )
 }

@@ -1,8 +1,10 @@
 'use client'
 
+import { BackLink } from '@/components/ui/BackLink'
+
 import { useState } from 'react'
 import { Link2 } from 'lucide-react'
-import { Button, ButtonLink } from '@/components/ui/Button'
+import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { DateField } from '@/components/ui/DateField'
 import { SectionHeading } from '@/components/ui/SectionHeading'
@@ -175,9 +177,7 @@ export function ActivityMatching({
   return (
     <main className={styles.page} aria-busy={pending || refreshing || undefined}>
       <header>
-        <ButtonLink href={`/app/training/${data.activityId}`} variant="secondary">
-          Back to activity
-        </ButtonLink>
+        <BackLink href={`/app/training/${data.activityId}`}>Back to activity</BackLink>
         <h1>Match completed activity</h1>
         <p>
           {data.title} · {data.sport.toLowerCase()}

@@ -1,5 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
+vi.mock('./automatic-completion', () => ({
+  reconcileOwnerPlanCompletions: async () => {},
+  reconcileOwnerPlanCompletionsInTransaction: async () => {},
+}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
 const { transact, append } = vi.hoisted(() => ({ transact: vi.fn(), append: vi.fn() }))
 vi.mock('./transaction', async (original) => ({
@@ -73,14 +77,16 @@ beforeEach(() => {
   transact.mockImplementation((fn) => fn(tx))
   tx.trainingPlan.findFirst.mockImplementation(({ where }) =>
     where.userId === owner.userId
-      ? { id: ids.planId, goalId: ids.planId, currentRevisionId: ids.revisionId }
+      ? { status: 'ACTIVE', id: ids.planId, goalId: ids.planId, currentRevisionId: ids.revisionId }
       : null,
   )
   tx.planRevision.findFirst.mockImplementation(revision)
   tx.athleteProfile.findUnique.mockResolvedValue(null)
   tx.planDraft.create.mockResolvedValue({ id: 'source-draft' })
   append.mockResolvedValue({ id: 'next-revision' })
-  tx.trainingPlan.findMany.mockResolvedValue([{ id: ids.planId, currentRevision: revision() }])
+  tx.trainingPlan.findMany.mockResolvedValue([
+    { status: 'ACTIVE', id: ids.planId, currentRevision: revision() },
+  ])
   tx.activity.findMany.mockResolvedValue([])
   tx.planRevisionWorkout.findMany.mockResolvedValue([])
   tx.workoutPublication.findMany.mockResolvedValue([])
@@ -134,7 +140,9 @@ it.each(['profile', 'browser'] as const)(
     const current = structuredClone(saved)
     current.workouts[0].scheduledDate = new Date(`${moved.scheduledDate}T00:00:00Z`)
     current.workouts[0].timezone = moved.timezone
-    tx.trainingPlan.findMany.mockResolvedValue([{ id: ids.planId, currentRevision: current }])
+    tx.trainingPlan.findMany.mockResolvedValue([
+      { status: 'ACTIVE', id: ids.planId, currentRevision: current },
+    ])
     const calendar = await getTrainingCalendar(
       owner,
       { date: '2026-03-07' },
@@ -269,7 +277,9 @@ it('skips one workout through a new immutable revision and exposes a distinct ca
     snapshot: next.snapshot,
     workouts: [{ ...saved.workouts[0], cancelled: true }],
   }
-  tx.trainingPlan.findMany.mockResolvedValue([{ id: ids.planId, currentRevision: current }])
+  tx.trainingPlan.findMany.mockResolvedValue([
+    { status: 'ACTIVE', id: ids.planId, currentRevision: current },
+  ])
   const calendar = await getTrainingCalendar(
     owner,
     { date: '2026-03-09' },

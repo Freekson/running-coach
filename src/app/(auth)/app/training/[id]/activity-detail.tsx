@@ -1,9 +1,8 @@
 'use client'
 import { useState, type KeyboardEvent } from 'react'
-import Link from 'next/link'
+import { BackLink } from '@/components/ui/BackLink'
 import {
   Activity,
-  ArrowLeft,
   Bike,
   CalendarDays,
   ExternalLink,
@@ -221,10 +220,7 @@ export function ActivityDetailView({
     <main className={styles.page}>
       <header className={styles.header}>
         <div>
-          <Link href={backHref} className={styles.backLink}>
-            <ArrowLeft size={16} aria-hidden="true" />
-            Training History
-          </Link>
+          <BackLink href={backHref}>Training History</BackLink>
           <h1>Activity details</h1>
         </div>
         <div className={styles.headerActions} aria-busy={fit.pending || undefined}>

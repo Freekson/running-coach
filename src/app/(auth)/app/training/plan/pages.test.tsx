@@ -48,6 +48,7 @@ beforeEach(() => {
   mocks.goals.mockResolvedValue([wizardGoal])
   mocks.measurement.mockResolvedValue('METRIC')
   mocks.plan.mockResolvedValue({
+    status: 'ACTIVE',
     id: refreshChoice.id,
     goal: { archived: false },
     currentRevisionId: refreshChoice.revisionId,
@@ -178,6 +179,7 @@ it('reads the exact owned historical revision and offers a recoverable snapshot'
 it('selects the exact immutable version and only offers publication for the current editable plan', async () => {
   const currentId = '00000000-0000-4000-8000-000000000777'
   mocks.plan.mockResolvedValue({
+    status: 'ACTIVE',
     id: refreshChoice.id,
     currentRevisionId: currentId,
     goal: { archived: false },
@@ -193,6 +195,7 @@ it('selects the exact immutable version and only offers publication for the curr
     workouts: [{ workoutId: 'historical-session', timezone: 'Pacific/Honolulu' }],
   })
   mocks.plan.mockResolvedValue({
+    status: 'ACTIVE',
     id: refreshChoice.id,
     currentRevisionId: refreshChoice.revisionId,
     goal: { archived: true },
@@ -222,3 +225,20 @@ it('denies another owner and malformed version selection without falling back to
   expect(renderToStaticMarkup(invalid.props.children)).toContain('plan or version is unavailable')
   expect(mocks.revision).not.toHaveBeenCalled()
 })
+
+it.each(['CANCELED', 'COMPLETED'])(
+  'keeps the current %s plan readable without Update or publication',
+  async (status) => {
+    mocks.plan.mockResolvedValue({
+      id: refreshChoice.id,
+      currentRevisionId: refreshChoice.revisionId,
+      status,
+      goal: { archived: false },
+    })
+    const screen = (await history()).props.children.props
+    expect(screen.data.canUpdate).toBe(false)
+    expect(screen.data.outcome).toBe(status === 'COMPLETED' ? 'Completed' : 'Canceled')
+    expect(screen.publication).toBeUndefined()
+    expect(screen.data.revision.downloadJson).toContain(refreshChoice.revisionId)
+  },
+)

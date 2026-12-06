@@ -1,4 +1,5 @@
 import 'server-only'
+import { reconcileOwnerPlanCompletionsInTransaction } from '@/server/plans/automatic-completion'
 
 import { randomUUID } from 'node:crypto'
 import { Prisma, type IntegrationProvider } from '@prisma/client'
@@ -433,6 +434,7 @@ export async function deleteAllImportedGarminData(owner: OwnerContext): Promise<
       where: { userId, completedActivity: { sourceProvider: 'GARMIN' } },
       data: { completedActivityId: null, completedRevisionId: null },
     })
+    await reconcileOwnerPlanCompletionsInTransaction(tx, owner)
     await tx.activity.deleteMany({ where: { userId, sourceProvider: 'GARMIN' } })
     await tx.dailyHealthMetric.deleteMany({ where: { userId, sourceProvider: 'GARMIN' } })
     await tx.garminImportRateLimit.deleteMany({ where: { userId } })

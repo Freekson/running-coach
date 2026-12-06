@@ -1,4 +1,5 @@
 import 'server-only'
+import { reconcilePlanCompletion } from './automatic-completion'
 
 import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
@@ -29,7 +30,7 @@ import {
   PublicationError,
   type ApprovedWorkoutReader,
 } from '@/server/intervals/publication-contract'
-import { planTransaction, PlanConflictError } from './transaction'
+import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
 
 function protectedPublicationDate(date: string, timezone: string, cancelled: boolean) {
   // Approved cancellation tombstones remain actionable after their scheduled day.
@@ -40,7 +41,12 @@ function protectedPublicationDate(date: string, timezone: string, cancelled: boo
 }
 
 /** Lock the current-revision pointer for the outbox's supplied transaction. */
-export const readApprovedPlanWorkout: ApprovedWorkoutReader = async (tx, owner, workoutId) => {
+async function readPlanWorkout(
+  tx: Prisma.TransactionClient,
+  owner: OwnerContext,
+  workoutId: string,
+  cleanup: boolean,
+) {
   const userId = ownerId(owner)
   const id = planUuidSchema.parse(workoutId)
   const plans = await tx.$queryRaw<{ id: string }[]>`
@@ -50,8 +56,11 @@ export const readApprovedPlanWorkout: ApprovedWorkoutReader = async (tx, owner, 
     FOR UPDATE OF p
   `
   if (!plans.length) return null
+  await reconcilePlanCompletion(tx, owner, plans[0].id)
   const plan = await tx.trainingPlan.findFirst({ where: ownedWhere(owner, { id: plans[0].id }) })
   if (!plan?.currentRevisionId) return null
+  if (cleanup ? plan.status === 'ACTIVE' || !plan.remoteCleanupRequested : plan.status !== 'ACTIVE')
+    return null
   const row = await tx.planRevisionWorkout.findFirst({
     where: ownedWhere(owner, {
       planId: plan.id,
@@ -66,19 +75,24 @@ export const readApprovedPlanWorkout: ApprovedWorkoutReader = async (tx, owner, 
     localWorkoutId: row.workoutId,
     revisionId: plan.currentRevisionId,
     approved: true,
-    cancelled: row.cancelled,
+    cancelled: cleanup || row.cancelled,
     locked:
       !!row.workout.completedAt ||
       !!row.workout.lockedAt ||
       protectedPublicationDate(
         row.scheduledDate.toISOString().slice(0, 10),
         row.timezone,
-        row.cancelled,
+        cleanup ? false : row.cancelled,
       ),
     workout: row.definition,
     schedule: { localDate: row.scheduledDate.toISOString().slice(0, 10), timeZone: row.timezone },
   })
 }
+
+export const readApprovedPlanWorkout: ApprovedWorkoutReader = (tx, owner, id) =>
+  readPlanWorkout(tx, owner, id, false)
+export const readTerminalCleanupWorkout: ApprovedWorkoutReader = (tx, owner, id) =>
+  readPlanWorkout(tx, owner, id, true)
 
 const publication = createIntervalsPublicationService(readApprovedPlanWorkout)
 
@@ -101,6 +115,7 @@ async function inspect(
 ): Promise<RevisionPublicationPreview> {
   const plan = await tx.trainingPlan.findFirst({ where: ownedWhere(owner, { id: input.planId }) })
   if (!plan) throw new OwnedResourceNotFoundError()
+  assertActivePlan(plan)
   if (plan.currentRevisionId !== input.expectedRevisionId) throw new PlanConflictError()
   const rows = await tx.planRevisionWorkout.findMany({
     where: ownedWhere(owner, { planId: plan.id, revisionId: input.expectedRevisionId }),

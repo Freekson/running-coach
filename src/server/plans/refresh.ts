@@ -1,11 +1,17 @@
 import 'server-only'
+import { reconcileOwnerPlanCompletions } from './automatic-completion'
 
 import type { ApprovedPlanChoice } from '@/lib/plan-refresh'
 import { ownedWhere, type OwnerContext } from '@/server/authorization/ownership'
 import { getPrismaClient } from '@/server/db/client'
 
 export async function listApprovedPlans(owner: OwnerContext): Promise<ApprovedPlanChoice[]> {
-  const where = ownedWhere(owner, { currentRevisionId: { not: null }, goal: { archived: false } })
+  const where = ownedWhere(owner, {
+    status: 'ACTIVE' as const,
+    currentRevisionId: { not: null },
+    goal: { archived: false },
+  })
+  await reconcileOwnerPlanCompletions(owner)
   const prisma = await getPrismaClient()
   const plans = await prisma.trainingPlan.findMany({
     where,

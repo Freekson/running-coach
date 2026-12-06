@@ -1,5 +1,7 @@
 'use client'
 
+import { BackLink, BackButton } from '@/components/ui/BackLink'
+
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -8,7 +10,7 @@ import { Select } from '@/components/ui/Select'
 import { useToast } from '@/components/ui/Toast'
 import { PlanWizardSkeleton } from './plan-wizard-skeleton'
 import { SectionHeading } from '@/components/ui/SectionHeading'
-import { ArrowLeft, ArrowRight, Check, CircleCheck, Flag, Plus } from 'lucide-react'
+import { ArrowRight, Check, CircleCheck, Flag, Plus } from 'lucide-react'
 import { ConfirmDialog } from '@/components/ui/Dialog'
 import type { GoalRecord } from '@/lib/goals'
 import { evaluateGoalFeasibility, type FeasibilityContext } from '@/lib/goal-feasibility'
@@ -34,6 +36,7 @@ import {
   type WizardState,
 } from './wizard-state'
 import styles from './plan-wizard.module.scss'
+import { deletedDraftKey } from '../../../plans/browser-drafts'
 import { RevisionPublication, type PublicationActions } from '../revision-publication'
 
 type Result<T> = { success: true; value: T } | { success: false; error: string }
@@ -150,9 +153,7 @@ function RestoreWizard(props: PlanWizardProps) {
           >
             Retry loading draft
           </Button>
-          <ButtonLink href="/app/plans" variant="secondary">
-            Back to Plans
-          </ButtonLink>
+          <BackLink href="/app/plans">Back to Plans</BackLink>
           <Button
             variant="secondary"
             onClick={() => {
@@ -276,6 +277,8 @@ function Wizard({
   useEffect(() => {
     if (approved) return
     try {
+      if (state.setup && window.localStorage.getItem(deletedDraftKey(ownerId, state.setup.draftId)))
+        throw new Error('Draft deleted')
       window.localStorage.setItem(key, JSON.stringify(state))
       if (!refresh && state.setup && state.goalId)
         window.localStorage.setItem(
@@ -525,9 +528,7 @@ function Wizard({
           <ButtonLink href="/app/calendar" variant="secondary">
             View training calendar
           </ButtonLink>
-          <ButtonLink href="/app/plans" variant="secondary">
-            Back to Plans
-          </ButtonLink>
+          <BackLink href="/app/plans">Back to Plans</BackLink>
         </Card>
         {refresh && publication && (
           <RevisionPublication
@@ -542,15 +543,9 @@ function Wizard({
   return (
     <main className={styles.screen}>
       <div className={styles.topbar}>
-        <ButtonLink
-          href="/app/plans"
-          variant="secondary"
-          className={styles.textAction}
-          disabled={pending}
-        >
-          <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
+        <BackLink href="/app/plans" disabled={pending}>
           Back to Plans
-        </ButtonLink>
+        </BackLink>
         <span className={styles.saveStatus} role="status">
           {locallySaved && <Check size={16} strokeWidth={2} aria-hidden="true" />}
           {storageFailed
@@ -936,15 +931,15 @@ function Wizard({
           <span>Step {state.step} of 3</span>
           <div className={styles.actions}>
             {state.step === 2 && (
-              <Button
-                variant="secondary"
+              <BackButton
+                className={styles.backAction}
                 disabled={pending}
                 onClick={() => {
                   setState((previous) => ({ ...previous, step: 1 }))
                 }}
               >
                 Back to Goal &amp; Schedule
-              </Button>
+              </BackButton>
             )}
             {state.step === 1 && (
               <ButtonLink href="/app/plans" variant="secondary" disabled={pending || !locallySaved}>
@@ -981,13 +976,13 @@ function Wizard({
                 Keep current plan
               </ButtonLink>
             )}
-            <Button
-              variant="secondary"
+            <BackButton
+              className={styles.backAction}
               disabled={pending}
               onClick={() => setState((previous) => ({ ...previous, step: 2 }))}
             >
               Back to ChatGPT
-            </Button>
+            </BackButton>
             {validation?.valid && (
               <Button
                 aria-describedby="plan-save-advisory"

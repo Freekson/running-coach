@@ -167,9 +167,17 @@ export function TrainingCalendar({
           const reviewNeeded =
             (workout.status === 'skipped' && workout.providerCancellationRequired) ||
             workout.providerRecoveryRequired
-          if (!moveAllowed && !skipAllowed && !reviewNeeded) return null
+          if (!moveAllowed && !skipAllowed && !reviewNeeded && !workout.planOutcome) return null
           return (
             <>
+              {workout.planOutcome && (
+                <p>
+                  From a {workout.planOutcome.toLowerCase()} plan.{' '}
+                  <ButtonLink variant="secondary" href={`/app/training/plan/${workout.planId}`}>
+                    View plan history
+                  </ButtonLink>
+                </p>
+              )}
               {moveAllowed && (
                 <Button
                   variant="secondary"

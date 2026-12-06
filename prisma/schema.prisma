@@ -306,13 +306,24 @@ model PlanExchangeRequest {
   @@map("plan_exchange_requests")
 }
 
+enum PlanStatus {
+  ACTIVE
+  COMPLETED
+  CANCELED
+}
+
 model TrainingPlan {
-  id                String   @id @default(uuid()) @db.Uuid
-  userId            String   @map("user_id") @db.Uuid
-  goalId            String   @map("goal_id") @db.Uuid
-  currentRevisionId String?  @map("current_revision_id") @db.Uuid
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                      String     @id @default(uuid()) @db.Uuid
+  userId                  String     @map("user_id") @db.Uuid
+  goalId                  String     @map("goal_id") @db.Uuid
+  currentRevisionId       String?    @map("current_revision_id") @db.Uuid
+  status                  PlanStatus @default(ACTIVE)
+  endedAt                 DateTime?  @map("ended_at") @db.Timestamptz(6)
+  remoteCleanupRequested  Boolean    @default(false) @map("remote_cleanup_requested")
+  remoteCleanupFinishedAt DateTime?  @map("remote_cleanup_finished_at") @db.Timestamptz(6)
+  remoteCleanupErrorCode  String?    @map("remote_cleanup_error_code") @db.VarChar(64)
+  createdAt               DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   goal            Goal                @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
@@ -325,6 +336,7 @@ model TrainingPlan {
   @@unique([userId, goalId, id])
   @@unique([userId, id])
   @@index([userId, updatedAt(sort: Desc)])
+  @@index([userId, status, endedAt(sort: Desc)], map: "training_plans_user_status_ended_idx")
   @@map("training_plans")
 }
 

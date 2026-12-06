@@ -160,6 +160,7 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
     await prisma.authInvitation.deleteMany({ where: { tokenHash: { in: hashes } } })
     await prisma.$disconnect()
   }, 30_000)
+  // Real HTTP routes may need cold compilation in CI before answering requests.
   it('preserves anonymous revision state through legacy redirect and sign-in', async () => {
     const path = `/training/plan/${canceledId}?revisionId=${revisionId}`
     const legacy = await request(`/app${path}`)
@@ -171,7 +172,7 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
     const canonical = await request(path)
     expect(canonical.status).toBe(307)
     expect(new URL(canonical.headers.get('location')!, origin).searchParams.get('next')).toBe(path)
-  })
+  }, 60_000)
   it('renders Dashboard and canonical pages with a real authenticated session', async () => {
     for (const path of [
       '/',
@@ -246,9 +247,9 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
       body: '{}',
     })
     expect(signup.status).toBe(403)
-  })
+  }, 60_000)
   it('rejects a revoked session at the authenticated root', async () => {
     await prisma.authSession.deleteMany({ where: { userId: authIds[0] } })
     expect((await request('/', athlete.cookie)).status).toBe(307)
-  })
+  }, 60_000)
 })

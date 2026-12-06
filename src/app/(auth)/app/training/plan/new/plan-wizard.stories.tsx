@@ -292,3 +292,14 @@ export const ReviewAndSave: Story = {
 }
 
 export const Loading: Story = { render: () => <PlanWizardSkeleton /> }
+
+export const ExistingApprovedPlan: Story = {
+  args: {
+    ownerId: 'storybook-run96-existing',
+    initialGoalId: wizardGoal.id,
+    approvedPlans: [{ ...refreshChoice, goalId: wizardGoal.id }],
+  },
+}
+export const GoalEntry: Story = {
+  args: { ownerId: 'storybook-run96-goal', initialGoalId: wizardGoal.id },
+}

@@ -85,6 +85,76 @@ async function remount() {
   await act(async () => root.render(<PlanWizard {...props} />))
 }
 
+it('opens a goal entry in the canonical wizard and preserves work for the previous goal', async () => {
+  const selected = {
+    ...wizardGoal,
+    id: '00000000-0000-4000-8000-000000000099',
+    name: 'Selected goal',
+  }
+  props.goals.push(selected)
+  props.initialGoalId = selected.id
+  await render()
+  expect(host.querySelector('[aria-label="Selected training goal"] h3')?.textContent).toBe(
+    selected.name,
+  )
+  expect(
+    JSON.parse(localStorage.getItem(wizardGoalStorageKey(wizardOwner, wizardGoal.id))!).text,
+  ).toBe(wizardSaved.text)
+  expect(props.onOpen).not.toHaveBeenCalled()
+  await click(button('Set training schedule'))
+  expect(props.onOpen).toHaveBeenCalledWith(expect.objectContaining({ goalId: selected.id }))
+})
+
+it('preserves an unreadable legacy browser draft and offers recovery without opening server data', async () => {
+  const key = wizardStorageKey(wizardOwner)
+  localStorage.setItem(key, '{unreadable')
+  await act(async () => root.render(<PlanWizard {...props} />))
+  expect(host.textContent).toContain('Restore training draft')
+  expect(button('Download browser draft')).toBeDefined()
+  expect(localStorage.getItem(key)).toBe('{unreadable')
+  expect(props.onOpen).not.toHaveBeenCalled()
+  await click(button('Start a fresh draft'))
+  expect(localStorage.getItem(key)).toBe('{unreadable')
+  await click(button('Cancel'))
+  expect(localStorage.getItem(key)).toBe('{unreadable')
+  await click(button('Start a fresh draft'))
+  await click(button('Start fresh'))
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ goalId: '', step: 1 })
+  expect(props.onOpen).not.toHaveBeenCalled()
+})
+
+it('restores the selected goal schedule and response instead of duplicating form state', async () => {
+  props.initialGoalId = wizardGoal.id
+  localStorage.setItem(
+    wizardGoalStorageKey(wizardOwner, wizardGoal.id),
+    JSON.stringify(wizardSaved),
+  )
+  await render({ ...wizardSaved, goalId: '', setup: undefined, exportState: undefined, text: '' })
+  expect(host.textContent).toContain('Import the ChatGPT response')
+  expect(localStorage.getItem(wizardStorageKey(wizardOwner))).toContain(wizardSaved.setup!.draftId)
+  expect(props.onOpen).not.toHaveBeenCalled()
+})
+
+it('offers view and update before an intentional second plan, with no automatic mutations', async () => {
+  props.approvedPlans = [{ ...refreshChoice, goalId: wizardGoal.id }]
+  await render({ ...wizardSaved, step: 1, setup: undefined, exportState: undefined })
+  expect(
+    host.querySelector('a[href="/app/training/plan/' + refreshChoice.id + '"]')?.textContent,
+  ).toBe('View plan')
+  expect(
+    host.querySelector('a[href="/app/training/plan/refresh?planId=' + refreshChoice.id + '"]')
+      ?.textContent,
+  ).toBe('Update plan')
+  expect(button('Set training schedule')).toBeUndefined()
+  expect(props.onOpen).not.toHaveBeenCalled()
+  expect(props.onApprove).not.toHaveBeenCalled()
+  await click(button('Create another plan for this goal'))
+  await click(button('Set training schedule'))
+  expect(props.onOpen).toHaveBeenCalledWith(
+    expect.objectContaining({ goalId: wizardGoal.id, createNewPlan: true }),
+  )
+})
+
 it('shows a selected goal, compact navigation and one footer Continue associated with the setup form', async () => {
   await render({ ...wizardSaved, step: 1 })
   expect(host.querySelector('[aria-label="Selected training goal"] h3')?.textContent).toBe(
@@ -1007,7 +1077,7 @@ it('keeps navigation and import disabled while issuing the request', async () =>
   await submit()
   expect(button('Back to Goal & Schedule').disabled).toBe(true)
   expect(button('Continue').disabled).toBe(true)
-  expect(host.querySelector('[aria-disabled="true"]')?.textContent).toBe('Back to Training')
+  expect(host.querySelector('[aria-disabled="true"]')?.textContent).toBe('Back to Plans')
   await act(async () => finish({ success: true, value: wizardArtifact }))
   expect(button('Back to Goal & Schedule').disabled).toBe(false)
 })

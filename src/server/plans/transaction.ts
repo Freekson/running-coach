@@ -36,6 +36,14 @@ export class PlanStateError extends Error {
   }
 }
 
+export class ExistingApprovedPlanError extends Error {
+  constructor() {
+    super(
+      'This goal already has an approved plan. View or update it in Plans, or explicitly choose to create another plan.',
+    )
+  }
+}
+
 export async function planTransaction<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) {
   const prisma = await getPrismaClient()
   // Only aborted DB work is retried. Every retry rechecks the caller's versions;

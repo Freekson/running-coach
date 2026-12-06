@@ -23,6 +23,7 @@ import {
 import { PlanConflictError, PlanStateError } from './transaction'
 import { PlanValidationError, type PlanContent } from './content'
 import { constraintsFixture, contentFixture } from './fixtures'
+import { getPlansOverview } from './overview'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -81,6 +82,17 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       approve: true,
     })
   }
+
+  it('lists only the current owner plans and recoverable drafts, including a different admin', async () => {
+    const saved = await approved()
+    const foreign = await initial(contentFixture(), other, otherGoalId)
+    const ownedList = await getPlansOverview(owner)
+    const adminList = await getPlansOverview(other)
+    expect(ownedList.plans.some((plan) => plan.id === saved.planId)).toBe(true)
+    expect(ownedList.drafts.some((draft) => draft.id === foreign.id)).toBe(false)
+    expect(adminList.plans.some((plan) => plan.id === saved.planId)).toBe(false)
+    expect(adminList.drafts.some((draft) => draft.id === foreign.id)).toBe(true)
+  })
 
   it('maintains independent constraints and never writes profile defaults', async () => {
     const profileBefore = await prisma.athleteProfile.findUnique({

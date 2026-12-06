@@ -17,9 +17,10 @@ const meta = {
       </ToastProvider>
     ),
   ],
-  title: 'Goals/Plan request',
+  title: 'Training/Plan Wizard/Export',
   component: PlanExportScreen,
   args: {
+    stage: 'exchange',
     goalId: '00000000-0000-4000-8000-000000000001',
     goalName: 'First trail event',
     initialSetup: {

@@ -48,8 +48,8 @@ export default async function PlanHistoryPage({
     >
       <main className={styles.screen}>
         <h1>Saved plan revisions</h1>
-        <ButtonLink href="/app/training/plan/refresh" variant="secondary">
-          Back to approved plans
+        <ButtonLink href="/app/plans" variant="secondary">
+          Back to Plans
         </ButtonLink>
         {!data ? (
           <Card>
@@ -60,7 +60,7 @@ export default async function PlanHistoryPage({
         ) : (
           <>
             <Card className={styles.stack}>
-              <h2>Revision history</h2>
+              <h2 id="plan-history">Revision history</h2>
               <p>
                 Each approved version is retained unchanged. Inspect or download a snapshot to
                 recover its original schedule. Historical snapshots do not replace the current

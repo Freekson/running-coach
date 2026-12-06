@@ -265,6 +265,9 @@ describe('authenticated /app routes', () => {
     getCurrentUser.mockResolvedValue({ id: 'user-a', role: 'USER', email: 'a@example.test' })
     const training = await TrainingPage()
     expect(training.type).toBe(AppShell)
+    const header = JSON.stringify(training.props.children.props.children[0])
+    expect(header).not.toContain('/app/training/plan/new')
+    expect(header).not.toContain('/app/training/plan/refresh')
     expect(training.props.children.props.children[1].type).toBe(ActivityHistory)
     expect(getActivityHistory).toHaveBeenCalledWith(
       { userId: 'user-a' },

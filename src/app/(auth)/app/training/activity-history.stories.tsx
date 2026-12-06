@@ -6,7 +6,6 @@ import { MeasurementSystemProvider } from '../measurement-system-provider'
 import { ActivityHistory } from './activity-history'
 import { ActivityHistorySkeleton } from './activity-history-skeleton'
 import { ActivitySyncPanel } from './activity-sync-panel'
-import { TrainingPlanActions } from './training-plan-actions'
 import { defaultActivityHistoryQuery, type ActivityHistoryPage } from '@/lib/activity-history'
 import type { GarminSyncState } from '@/lib/garmin-sync-state'
 import styles from './training.module.scss'
@@ -70,7 +69,6 @@ const meta = {
                 <div>
                   <h1>Activity History</h1>
                   <p>Browse and filter your imported workouts.</p>
-                  <TrainingPlanActions />
                 </div>
                 <ActivitySyncPanel initial={sync} />
               </header>

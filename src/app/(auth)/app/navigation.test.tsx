@@ -28,8 +28,8 @@ describe('app navigation', () => {
     expect([...markup.matchAll(/href="([^"]+)"/g)].map((match) => match[1])).toEqual([
       '/app/dashboard',
       '/app/goals',
+      '/app/plans',
       '/app/calendar',
-      '/app/workouts',
       '/app/training',
       '/app/health',
       '/app/settings',
@@ -47,8 +47,8 @@ describe('app navigation', () => {
     expect([...markup.matchAll(/href="([^"]+)"/g)].map((match) => match[1])).toEqual([
       '/app/dashboard',
       '/app/goals',
+      '/app/plans',
       '/app/calendar',
-      '/app/workouts',
       '/app/training',
       '/app/health',
       '/app/settings',
@@ -68,10 +68,17 @@ describe('app navigation', () => {
     },
   )
 
-  it('highlights Workouts and expands Training for the builder', () => {
-    usePathname.mockReturnValue('/app/workouts')
+  it.each([
+    '/app/plans',
+    '/app/training/plan/new',
+    '/app/training/plan/refresh',
+    '/app/training/plan/owned',
+  ])('highlights Plans and expands Training for %s', (path) => {
+    usePathname.mockReturnValue(path)
     const markup = renderToStaticMarkup(<AppNavigation role="USER" />)
-    expect(markup).toMatch(/href="\/app\/workouts"[^>]*aria-current="page"/)
+    expect(markup).toMatch(/href="\/app\/plans"[^>]*aria-current="page"/)
+    expect(markup).not.toContain('/app/workouts')
+    expect(markup).not.toMatch(/href="\/app\/training"[^>]*aria-current="page"/)
     expect(markup).toContain('aria-expanded="true"')
   })
 

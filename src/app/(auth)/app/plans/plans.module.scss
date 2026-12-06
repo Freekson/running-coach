@@ -1,0 +1,57 @@
+.screen {
+  display: grid;
+  gap: 1.5rem;
+  min-width: 0;
+}
+
+.header,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
+}
+
+.header {
+  justify-content: space-between;
+}
+
+.list,
+.card {
+  display: grid;
+  gap: var(--card-gap);
+  min-width: 0;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.card {
+  padding: var(--card-padding);
+  overflow-wrap: anywhere;
+}
+
+.card h2,
+.card h3,
+.card p {
+  margin: 0;
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 30rem) {
+  .header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .actions > * {
+    max-width: 100%;
+    white-space: normal;
+  }
+}

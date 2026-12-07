@@ -40,6 +40,10 @@ import { buildTrainingEvidence, readTrainingEvidence } from './evidence'
 import { createPlanExchangePackage, PLAN_EXCHANGE_OUTPUT_INSTRUCTIONS } from './package'
 import { readStoredActivityCoverage, readStoredRecovery } from './stored-context'
 import { PlanExportValidationError } from './export-errors'
+import { planSnapshotSchema } from '@/lib/plan-snapshot'
+import { initialAssessmentPrescription } from '../assessment/policy'
+import { workoutCompletionAt } from '../completion'
+import { planCalibrationForExport } from '../assessment/service'
 import {
   assertRefreshGoalHorizon,
   projectCommitment,
@@ -382,12 +386,16 @@ export async function issuePlanExport(
             .filter((date) => date >= window.startDate && date <= window.endDate),
         ),
       ]
+      const calibration = planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment
+        ? await planCalibrationForExport(tx, owner, plan.id, consent, now)
+        : undefined
       request = exchangeRequestSchema.parse({
         ...common,
         mode: 'refresh',
         lockedDates,
         trainingContext: {
           ...common.trainingContext,
+          ...(calibration ? { planCalibration: calibration } : {}),
           lifecycle: { firstPlanForAthlete: false, firstWorkoutInPlan: false },
         },
         currentApprovedRevision: {
@@ -455,7 +463,47 @@ export async function issuePlanExport(
         }
         request = candidate
       }
-    } else request = exchangeRequestSchema.parse({ ...common, mode: 'initial' })
+    } else {
+      if (
+        selection.initialAssessment &&
+        feasibility.assessment.assessmentRecommendation !== 'optional_easy_session'
+      )
+        throw new PlanExportValidationError('assessment_not_indicated')
+      if (selection.initialAssessment) {
+        const existing = await tx.trainingPlan.findMany({
+          where: ownedWhere(owner, { status: 'ACTIVE' as const }),
+          include: { currentRevision: { include: { workouts: { include: { workout: true } } } } },
+        })
+        const pending = existing.some((plan) => {
+          const snapshot = planSnapshotSchema.safeParse(plan.currentRevision?.snapshot).data
+          const id = snapshot?.initialAssessment?.workoutId
+          return (
+            id &&
+            !snapshot?.skippedWorkoutIds?.includes(id) &&
+            plan.currentRevision?.workouts.some(
+              (row) => row.workoutId === id && !row.cancelled && !workoutCompletionAt(row.workout),
+            )
+          )
+        })
+        if (pending) throw new PlanExportValidationError('assessment_already_planned')
+      }
+      request = exchangeRequestSchema.parse({
+        ...common,
+        mode: 'initial',
+        ...(selection.initialAssessment !== undefined
+          ? { assessmentChoice: selection.initialAssessment ? 'included' : 'skipped' }
+          : {}),
+        ...(selection.initialAssessment
+          ? {
+              initialAssessment: initialAssessmentPrescription(
+                randomUUID(),
+                window.startDate,
+                constraints,
+              ),
+            }
+          : {}),
+      })
+    }
     exportArtifact(request)
     const saved = await tx.planExchangeRequest.create({
       data: {

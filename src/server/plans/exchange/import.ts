@@ -32,6 +32,14 @@ import {
   GoalFeasibilityError,
 } from '@/server/goals/feasibility'
 import { assertRefreshGoalHorizon } from './refresh-context'
+import { planSnapshotSchema } from '@/lib/plan-snapshot'
+import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
+import {
+  validateInitialAssessment,
+  assertConservativeCalibration,
+  AssessmentValidationError,
+} from '../assessment/policy'
+import { calibrationMustStayConservative, planCalibrationForExport } from '../assessment/service'
 
 /** One serializable read view. Validation never writes drafts, revisions, outboxes or provider state. */
 export async function previewPlanImport(
@@ -172,6 +180,11 @@ export async function previewPlanImport(
       const result = validatePlanResponse(request, text, input, today)
       if (!result.valid) return result
       const response = result.preview.response
+      if (request.mode === 'initial' && request.initialAssessment && response.mode === 'initial')
+        validateInitialAssessment(
+          request.initialAssessment,
+          response.workouts.map((workout) => ({ ...workout, cancelled: false })),
+        )
       const errors: ImportError[] = []
       const entries = response.mode === 'initial' ? response.workouts : response.operations
       const key = response.mode === 'initial' ? 'workouts' : 'operations'
@@ -234,6 +247,30 @@ export async function previewPlanImport(
         base ? z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan : undefined,
         currentGoal.targetDate,
       )
+      if (base && planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment) {
+        if (request.trainingContext.planCalibration) {
+          const current = await planCalibrationForExport(
+            tx,
+            owner,
+            base.planId,
+            request.consent,
+            now,
+          )
+          if (current?.evidenceKey !== request.trainingContext.planCalibration.evidenceKey)
+            throw new PlanConflictError()
+        }
+        assertConservativeCalibration(
+          rows.map((row) => ({
+            workoutId: row.workoutId,
+            scheduledDate: row.scheduledDate.toISOString().slice(0, 10),
+            cancelled: row.cancelled,
+            definition: workoutDefinitionSchema.parse(row.definition),
+          })),
+          proposal.workouts,
+          response.detailWindow,
+          await calibrationMustStayConservative(tx, owner, base.planId, now),
+        )
+      }
       assertFeasibleProgression(feasibility, proposal.workouts, {
         includeToday: response.mode === 'initial',
       })
@@ -242,6 +279,11 @@ export async function previewPlanImport(
     }
     return await (transaction ? inspect(transaction) : planTransaction(inspect))
   } catch (error) {
+    if (error instanceof AssessmentValidationError)
+      return invalidImport(
+        [importError('assessment_progression', ['workouts'], error.message)],
+        true,
+      )
     if (error instanceof GoalFeasibilityError) {
       const progression = error.assessment.reasons.includes('beginner_plan_load')
       return invalidImport(

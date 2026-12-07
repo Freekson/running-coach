@@ -133,6 +133,13 @@ export async function readGoalFeasibilityContext(
     evidence: {
       coverage: coverage.status,
       recentRuns: capacity.length,
+      recentWeeksWithRuns: new Set(
+        capacity.map((run) => {
+          const date = new Date(`${run.localDate}T00:00:00Z`)
+          return addHealthDays(run.localDate, -((date.getUTCDay() + 6) % 7))
+        }),
+      ).size,
+      daysSinceLastRecordedRun: evidence.daysSinceLastRecordedRun.value,
       longestRunMeters: capacity.length
         ? Math.max(...capacity.map((run) => run.distance.value ?? 0))
         : null,

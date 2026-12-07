@@ -31,6 +31,8 @@ export type FeasibilityContext = {
     pairedHeartRateBpm: number | null
     lapCount: number
     recentToOlderDistanceRatio: number | null
+    recentWeeksWithRuns?: number
+    daysSinceLastRecordedRun?: number | null
   }
   constraints?: {
     sessionsPerWeek: number
@@ -367,11 +369,17 @@ export function evaluateGoalFeasibility(
         : 'Recent running evidence is limited. Use your reported background to start conservatively and review progress as records become available.'
     result.reasons.push('limited_history')
   }
-  if (
-    e.recentRuns < 3 ||
-    context.background === 'returning_runner' ||
-    (novice && !relevantCapacity)
-  ) {
+  const adequateRecentTraining =
+    e.recentRuns >= 3 &&
+    e.coverage === 'sufficient' &&
+    (e.weeklyRuns ?? 0) >= 1 &&
+    (e.recentWeeksWithRuns === undefined || e.recentWeeksWithRuns >= 2) &&
+    (e.daysSinceLastRecordedRun === undefined ||
+      (e.daysSinceLastRecordedRun !== null && e.daysSinceLastRecordedRun <= 14)) &&
+    (context.background !== 'returning_runner' ||
+      e.recentToOlderDistanceRatio === null ||
+      e.recentToOlderDistanceRatio >= 0.5)
+  if (!adequateRecentTraining) {
     result.assessmentRecommendation = 'optional_easy_session'
     result.progression.push(
       'Consider an optional short, controlled easy run or run–walk assessment, not an all-out test. A single result cannot waive hard goal restrictions or justify rapid progression. Re-evaluate later revisions with additional recorded evidence.',

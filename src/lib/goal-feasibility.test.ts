@@ -45,6 +45,42 @@ const marathon: FeasibilityGoal = {
   targetDate: '2026-12-12',
 }
 describe('RUN-97 shared goal feasibility', () => {
+  it('RUN-98 skips assessment for adequate current evidence, including returning and unknown backgrounds', () => {
+    for (const background of ['unknown', 'returning_runner', 'currently_training'] as const) {
+      const current = {
+        ...experienced,
+        background,
+        evidence: {
+          ...experienced.evidence,
+          recentWeeksWithRuns: 3,
+          daysSinceLastRecordedRun: 5,
+          recentToOlderDistanceRatio: 0.8,
+        },
+      }
+      expect(evaluateGoalFeasibility(marathon, current).assessmentRecommendation).toBe(
+        'not_indicated',
+      )
+    }
+  })
+  it('RUN-98 considers consistency and falling load as well as recency; one recent run does not prove readiness', () => {
+    const current = { ...experienced, background: 'returning_runner' as const }
+    expect(
+      evaluateGoalFeasibility(marathon, {
+        ...current,
+        evidence: { ...current.evidence, daysSinceLastRecordedRun: 1, recentWeeksWithRuns: 1 },
+      }).assessmentRecommendation,
+    ).toBe('optional_easy_session')
+    expect(
+      evaluateGoalFeasibility(marathon, {
+        ...current,
+        evidence: {
+          ...current.evidence,
+          daysSinceLastRecordedRun: 1,
+          recentToOlderDistanceRatio: 0.2,
+        },
+      }).assessmentRecommendation,
+    ).toBe('optional_easy_session')
+  })
   it('blocks next-week marathon only for a confirmed novice and offers optional staged/later targets', () => {
     const result = evaluateGoalFeasibility(marathon, novice)
     expect(result.status).toBe('blocked')

@@ -19,6 +19,7 @@ import { summarizeTrainingChecks } from './plan-review-summary'
 import styles from './plan-wizard.module.scss'
 import reviewStyles from './plan-review.module.scss'
 import detailStyles from '../plan-detail.module.scss'
+import { TrainingPhases } from '../training-phases'
 
 type Preview = Extract<PlanImportResult, { valid: true }>['preview']
 const trainingNotes: Record<string, string> = {
@@ -144,36 +145,16 @@ export function PlanReview({
         </dl>
       </Card>
       <Card as="section" className={styles.stack} aria-labelledby="plan-phases-heading">
-        <SectionHeading
-          icon={Layers}
-          title="Training phases"
-          id="plan-phases-heading"
-          iconVariant="plain"
+        <TrainingPhases
+          phases={macro.phases}
+          today={calendarToday(timezone)}
+          headingId="plan-phases-heading"
+          description={
+            preview.refresh
+              ? 'Your approved strategy stays the same. This update changes upcoming workouts.'
+              : undefined
+          }
         />
-        {preview.refresh && (
-          <p>Your approved strategy stays the same. This update changes upcoming workouts.</p>
-        )}
-        <ol className={reviewStyles.phases}>
-          {macro.phases.map((phase, index) => (
-            <li key={index}>
-              <span className={reviewStyles.phaseNumber} aria-hidden="true">
-                {index + 1}
-              </span>
-              <div>
-                <h3>{phase.label}</h3>
-                <p>
-                  {date(phase.startDate)} – {date(phase.endDate)}
-                </p>
-                {phase.notes && (
-                  <details>
-                    <summary>Phase details</summary>
-                    <p>{phase.notes}</p>
-                  </details>
-                )}
-              </div>
-            </li>
-          ))}
-        </ol>
         {macro.strategy && (
           <details className={reviewStyles.prose}>
             <summary>Read training strategy</summary>

@@ -15,6 +15,7 @@ export const exportConsentSchema = z.strictObject({
   athleteReport: z.boolean(),
   limitationsOrFatigue: z.boolean(),
   recovery: z.boolean(),
+  assessmentFeedback: z.boolean().optional(),
 })
 export const defaultExportConsent: ExportConsent = {
   recordedActivityMetrics: true,
@@ -23,6 +24,7 @@ export const defaultExportConsent: ExportConsent = {
   athleteReport: true,
   limitationsOrFatigue: false,
   recovery: false,
+  assessmentFeedback: false,
 }
 const optionalText = z.string().trim().max(1000).optional()
 export const exportBackgroundSchema = z.strictObject({
@@ -53,6 +55,7 @@ export const exportSelectionSchema = z.strictObject({
   background: exportBackgroundSchema.optional(),
   // Internal self-report metadata is independent of consent to include it in AI JSON.
   runningBackground: runningBackgroundSchema.optional(),
+  initialAssessment: z.boolean().optional(),
 })
 export const openExportSchema = z.strictObject({
   goalId: planUuidSchema,

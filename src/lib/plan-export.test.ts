@@ -9,6 +9,7 @@ it('defaults fresh exports to core running data while keeping sensitive health o
     athleteReport: true,
     limitationsOrFatigue: false,
     recovery: false,
+    assessmentFeedback: false,
   })
 })
 

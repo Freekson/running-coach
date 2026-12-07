@@ -147,6 +147,29 @@ export async function exportAccount(owner: OwnerContext) {
           },
           orderBy: { id: 'asc' },
         }),
+        workoutFeedback: await tx.workoutFeedback.findMany({
+          where,
+          select: {
+            planId: true,
+            workoutId: true,
+            activityId: true,
+            effort: true,
+            discomfort: true,
+            stoppedEarly: true,
+            updatedAt: true,
+          },
+          orderBy: [{ workoutId: 'asc' }, { activityId: 'asc' }],
+        }),
+        planRefinementStates: await tx.planRefinementState.findMany({
+          where,
+          select: {
+            planId: true,
+            evidenceKey: true,
+            acknowledgedActivityIds: true,
+            updatedAt: true,
+          },
+          orderBy: { planId: 'asc' },
+        }),
         revisions: await tx.planRevision.findMany({
           where,
           select: {

@@ -8,9 +8,11 @@ import { PlanHistoryScreen, type PlanHistoryData } from './plan-history-screen'
 export function PlanHistoryRoute({
   data,
   publication,
+  assessment,
 }: {
   data: PlanHistoryData
   publication?: ReactNode
+  assessment?: ReactNode
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -18,6 +20,7 @@ export function PlanHistoryRoute({
     <PlanHistoryScreen
       data={data}
       publication={publication}
+      assessment={assessment}
       pending={pending}
       onSelectVersion={(id) => {
         if (id !== data.revision.id)

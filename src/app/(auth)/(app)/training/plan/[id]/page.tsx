@@ -14,6 +14,8 @@ import { RevisionPublicationRoute } from '../revision-publication-route'
 import { PlanHistoryRoute } from './plan-history-route'
 import type { PlanHistoryData } from './plan-history-screen'
 import styles from '../plan-detail.module.scss'
+import { getPlanAssessment } from '@/server/plans/assessment/service'
+import { PlanAssessmentRoute } from '../assessment/assessment-route'
 
 async function load(
   owner: ReturnType<typeof getOwnerContext>,
@@ -58,6 +60,7 @@ async function load(
       constraints: snapshot.constraints,
       workouts,
       today: calendarToday(snapshot.constraints.timezone),
+      hasAssessment: !!snapshot.initialAssessment,
       downloadJson: JSON.stringify(
         {
           revisionId: revision.id,
@@ -95,6 +98,22 @@ export default async function PlanHistoryPage({
     getMeasurementSystem(owner),
   ])
   const data = result.status === 'fulfilled' ? result.value : null
+  const assessmentResult = data?.revision.hasAssessment
+    ? await getPlanAssessment(owner, data.planId, new Date(), data.revision.id).then(
+        (view) => ({ view, failed: false }),
+        () => ({ view: null, failed: true }),
+      )
+    : undefined
+  const assessment = assessmentResult?.failed ? (
+    <Card className={styles.card}>
+      <p role="status">
+        Assessment results could not be loaded. Reload this plan to retry; its saved versions are
+        preserved.
+      </p>
+    </Card>
+  ) : assessmentResult?.view ? (
+    <PlanAssessmentRoute data={assessmentResult.view} />
+  ) : undefined
   return (
     <AppShell
       user={user}
@@ -103,6 +122,7 @@ export default async function PlanHistoryPage({
       {data ? (
         <PlanHistoryRoute
           data={data}
+          assessment={assessment}
           publication={
             data.canUpdate && data.revision.id === data.currentRevisionId ? (
               <RevisionPublicationRoute planId={data.planId} revisionId={data.revision.id} />

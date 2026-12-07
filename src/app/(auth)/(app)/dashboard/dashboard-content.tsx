@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import { Activity, ArrowRight, CalendarDays, Footprints } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { SectionHeading } from '@/components/ui/SectionHeading'
@@ -17,6 +18,7 @@ import { GarminSyncPanel } from './garmin-sync-panel'
 import styles from './dashboard.module.scss'
 
 export type DashboardContentProps = {
+  assessmentRefinements?: ReactNode
   asOfInstant: string
   timezone: string
   name?: string
@@ -46,6 +48,7 @@ export function DashboardContent({
   recent,
   health,
   sync,
+  assessmentRefinements,
 }: DashboardContentProps) {
   const date = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
@@ -63,6 +66,7 @@ export function DashboardContent({
         </h1>
         <p>Here&apos;s your training overview.</p>
       </header>
+      {assessmentRefinements}
       <div className={styles.overviewGrid}>
         {overview ? (
           <TrainingOverview data={overview} system={system} />

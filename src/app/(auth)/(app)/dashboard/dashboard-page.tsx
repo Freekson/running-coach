@@ -12,6 +12,8 @@ import {
 } from '@/server/activity/history'
 import { activityTimezoneCookie, activityTimezoneSchema } from '@/lib/activity-history'
 import { DashboardContent } from './dashboard-content'
+import { Suspense } from 'react'
+import { AssessmentRefinementRegion } from '../training/plan/assessment/assessment-region'
 
 export default async function DashboardPage() {
   const user = await getAppUser()
@@ -35,6 +37,11 @@ export default async function DashboardPage() {
   return (
     <AppShell user={user} measurementSystem={measurementSystem}>
       <DashboardContent
+        assessmentRefinements={
+          <Suspense fallback={null}>
+            <AssessmentRefinementRegion owner={owner} />
+          </Suspense>
+        }
         asOfInstant={now.toISOString()}
         timezone={timezone}
         name={user.displayName ?? user.name}

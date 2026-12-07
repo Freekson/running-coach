@@ -4,6 +4,7 @@ import { planConstraintsSchema, timezoneSchema } from '@/lib/plan-constraints'
 import { dateWindowSchema, macroPlanSchema, planUuidSchema } from './plan-content.v1'
 import { trainingContextSchema } from './training-context.v1'
 import { workoutDefinitionSchema } from './workout-definition.v1'
+import { assessmentPrescriptionSchema } from '@/lib/plan-assessment'
 
 export const EXCHANGE_SCHEMA_VERSION = 1
 export const EXCHANGE_LIMITS = {
@@ -60,9 +61,15 @@ const requestFields = {
     athleteReport: z.boolean(),
     limitationsOrFatigue: z.boolean(),
     recovery: z.boolean(),
+    assessmentFeedback: z.boolean().optional(),
   }),
 }
-export const initialRequestSchema = z.strictObject({ ...requestFields, mode: z.literal('initial') })
+export const initialRequestSchema = z.strictObject({
+  ...requestFields,
+  mode: z.literal('initial'),
+  assessmentChoice: z.enum(['included', 'skipped']).optional(),
+  initialAssessment: assessmentPrescriptionSchema.optional(),
+})
 export const refreshRequestSchema = z.strictObject({
   ...requestFields,
   mode: z.literal('refresh'),
@@ -101,6 +108,33 @@ export const exchangeRequestSchema = z
     if (localDateAt(request.generatedAt, request.timezone) !== request.athleteLocalDate)
       issue(['athleteLocalDate'], 'Local date must match generation instant and timezone')
     const context = request.trainingContext
+    if (context.planCalibration) {
+      if (!request.consent.recordedActivityMetrics)
+        issue(['trainingContext', 'planCalibration'], 'Calibration observations were not selected')
+      if (!request.consent.assessmentFeedback && context.planCalibration.feedback?.length)
+        issue(
+          ['trainingContext', 'planCalibration', 'feedback'],
+          'Workout feedback was not selected',
+        )
+      for (const observation of context.planCalibration.observations) {
+        if (
+          !request.consent.activityHeartRate &&
+          [
+            observation.averageHrBpm,
+            observation.maxHrBpm,
+            ...observation.splits.map((lap) => lap.averageHrBpm),
+          ].some((value) => value !== null)
+        )
+          issue(['trainingContext', 'planCalibration'], 'Assessment heart rate was not selected')
+        if (!request.consent.recordedLaps && observation.splits.length)
+          issue(['trainingContext', 'planCalibration'], 'Assessment splits were not selected')
+      }
+    }
+    if (
+      request.mode === 'initial' &&
+      (request.assessmentChoice === 'included') !== !!request.initialAssessment
+    )
+      issue(['initialAssessment'], 'An included assessment needs its issued canonical prescription')
     if (
       !request.consent.recordedActivityMetrics &&
       (context.recentRunSamples.length ||

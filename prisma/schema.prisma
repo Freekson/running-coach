@@ -274,11 +274,11 @@ model PlanDraft {
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  goal             Goal          @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
-  plan             TrainingPlan? @relation(fields: [userId, goalId, planId], references: [userId, goalId, id], onDelete: NoAction)
-  baseRevision     PlanRevision? @relation("DraftBase", fields: [userId, planId, baseRevisionId], references: [userId, planId, id], onDelete: NoAction)
-  approvedRevision PlanRevision? @relation("RevisionSource")
+  user             User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal             Goal                  @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  plan             TrainingPlan?         @relation(fields: [userId, goalId, planId], references: [userId, goalId, id], onDelete: NoAction)
+  baseRevision     PlanRevision?         @relation("DraftBase", fields: [userId, planId, baseRevisionId], references: [userId, planId, id], onDelete: NoAction)
+  approvedRevision PlanRevision?         @relation("RevisionSource")
   exchangeRequests PlanExchangeRequest[]
 
   @@unique([userId, goalId, id])
@@ -290,15 +290,15 @@ model PlanDraft {
 
 // Issued consent-filtered snapshots bind later manual AI responses to a draft.
 model PlanExchangeRequest {
-  id            String   @id @db.Uuid
-  issuanceSequence BigInt @unique @default(autoincrement()) @map("issuance_sequence")
-  userId        String   @map("user_id") @db.Uuid
-  goalId        String   @map("goal_id") @db.Uuid
-  draftId       String   @map("draft_id") @db.Uuid
-  draftVersion  Int      @map("draft_version")
-  schemaVersion Int      @map("schema_version")
-  generatedAt   DateTime @map("generated_at") @db.Timestamptz(6)
-  snapshot      Json
+  id               String   @id @db.Uuid
+  issuanceSequence BigInt   @unique @default(autoincrement()) @map("issuance_sequence")
+  userId           String   @map("user_id") @db.Uuid
+  goalId           String   @map("goal_id") @db.Uuid
+  draftId          String   @map("draft_id") @db.Uuid
+  draftVersion     Int      @map("draft_version")
+  schemaVersion    Int      @map("schema_version")
+  generatedAt      DateTime @map("generated_at") @db.Timestamptz(6)
+  snapshot         Json
 
   draft PlanDraft @relation(fields: [userId, goalId, draftId], references: [userId, goalId, id], onDelete: Cascade, map: "plan_exchange_requests_draft_owner_fkey")
 
@@ -325,13 +325,14 @@ model TrainingPlan {
   createdAt               DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  goal            Goal                @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
-  currentRevision PlanRevision?       @relation("CurrentRevision", fields: [userId, id, currentRevisionId], references: [userId, planId, id], onDelete: NoAction)
-  revisions       PlanRevision[]      @relation("PlanRevisions")
+  user            User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal            Goal                 @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  currentRevision PlanRevision?        @relation("CurrentRevision", fields: [userId, id, currentRevisionId], references: [userId, planId, id], onDelete: NoAction)
+  revisions       PlanRevision[]       @relation("PlanRevisions")
   drafts          PlanDraft[]
   workouts        PlannedWorkout[]
   reminderStates  PlanReminderState[]
+  refinementState PlanRefinementState?
 
   @@unique([userId, goalId, id])
   @@unique([userId, id])
@@ -383,20 +384,21 @@ model PlanRevision {
 }
 
 model PlannedWorkout {
-  id                  String    @id @default(uuid()) @db.Uuid
-  userId              String    @map("user_id") @db.Uuid
-  planId              String    @map("plan_id") @db.Uuid
-  completedAt         DateTime? @map("completed_at") @db.Timestamptz(6)
-  lockedAt            DateTime? @map("locked_at") @db.Timestamptz(6)
-  completedActivityId String?   @map("completed_activity_id") @db.Uuid
-  completedRevisionId String?   @map("completed_revision_id") @db.Uuid
-  completionAt        DateTime? @map("completion_at") @db.Timestamptz(6)
-  completionFromActivity Boolean @default(false) @map("completion_from_activity")
+  id                     String    @id @default(uuid()) @db.Uuid
+  userId                 String    @map("user_id") @db.Uuid
+  planId                 String    @map("plan_id") @db.Uuid
+  completedAt            DateTime? @map("completed_at") @db.Timestamptz(6)
+  lockedAt               DateTime? @map("locked_at") @db.Timestamptz(6)
+  completedActivityId    String?   @map("completed_activity_id") @db.Uuid
+  completedRevisionId    String?   @map("completed_revision_id") @db.Uuid
+  completionAt           DateTime? @map("completion_at") @db.Timestamptz(6)
+  completionFromActivity Boolean   @default(false) @map("completion_from_activity")
 
   plan              TrainingPlan          @relation(fields: [userId, planId], references: [userId, id], onDelete: Cascade)
   revisions         PlanRevisionWorkout[]
   completedActivity Activity?             @relation(fields: [userId, completedActivityId], references: [userId, id], onDelete: NoAction, map: "planned_workouts_completed_activity_owner_fkey")
   completedRevision PlanRevision?         @relation("MatchedRevision", fields: [userId, planId, completedRevisionId], references: [userId, planId, id], onDelete: NoAction, map: "planned_workouts_completed_revision_owner_fkey")
+  feedback          WorkoutFeedback[]
 
   @@unique([userId, planId, id])
   @@unique([userId, completedActivityId])
@@ -423,30 +425,30 @@ model PlanRevisionWorkout {
 
 // Publication intent only: never a second approved-plan/workout store.
 model WorkoutPublication {
-  id                 String              @id @default(uuid()) @db.Uuid
-  userId             String              @map("user_id") @db.Uuid
-  provider           IntegrationProvider @default(INTERVALS)
-  localWorkoutId     String              @map("local_workout_id") @db.Uuid
-  approvedRevisionId String              @map("approved_revision_id") @db.Uuid
-  publishRevision    Int                 @map("publish_revision")
-  operation          String              @db.VarChar(16)
-  status             String              @default("QUEUED") @db.VarChar(24)
-  externalId         String              @map("external_id") @db.VarChar(128)
-  remoteEventId      Int?                @map("remote_event_id")
+  id                   String              @id @default(uuid()) @db.Uuid
+  userId               String              @map("user_id") @db.Uuid
+  provider             IntegrationProvider @default(INTERVALS)
+  localWorkoutId       String              @map("local_workout_id") @db.Uuid
+  approvedRevisionId   String              @map("approved_revision_id") @db.Uuid
+  publishRevision      Int                 @map("publish_revision")
+  operation            String              @db.VarChar(16)
+  status               String              @default("QUEUED") @db.VarChar(24)
+  externalId           String              @map("external_id") @db.VarChar(128)
+  remoteEventId        Int?                @map("remote_event_id")
   // Bind remote identity to the authenticated athlete, surviving same-account key rotation.
-  remoteAthleteId    String?             @map("remote_athlete_id") @db.VarChar(64)
-  payloadHash        String              @map("payload_hash") @db.Char(64)
-  payload            Json
+  remoteAthleteId      String?             @map("remote_athlete_id") @db.VarChar(64)
+  payloadHash          String              @map("payload_hash") @db.Char(64)
+  payload              Json
   // Last provider-confirmed prescription, retained independently of queued intent.
-  lastConfirmedPayload Json?            @map("last_confirmed_payload")
-  pendingWrite       Json?               @map("pending_write")
-  leaseToken         String?             @map("lease_token") @db.Uuid
-  leaseExpiresAt     DateTime?           @map("lease_expires_at") @db.Timestamptz(6)
-  attemptCount       Int                 @default(0) @map("attempt_count")
-  errorCode          String?             @map("error_code") @db.VarChar(48)
-  publishedAt        DateTime?           @map("published_at") @db.Timestamptz(6)
-  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastConfirmedPayload Json?               @map("last_confirmed_payload")
+  pendingWrite         Json?               @map("pending_write")
+  leaseToken           String?             @map("lease_token") @db.Uuid
+  leaseExpiresAt       DateTime?           @map("lease_expires_at") @db.Timestamptz(6)
+  attemptCount         Int                 @default(0) @map("attempt_count")
+  errorCode            String?             @map("error_code") @db.VarChar(48)
+  publishedAt          DateTime?           @map("published_at") @db.Timestamptz(6)
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user     User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
   attempts WorkoutPublicationAttempt[]
@@ -625,6 +627,7 @@ model Activity {
   duplicateCandidatesAsFirst  ActivityDuplicateCandidate[] @relation("DuplicateFirst")
   duplicateCandidatesAsSecond ActivityDuplicateCandidate[] @relation("DuplicateSecond")
   plannedWorkout              PlannedWorkout?
+  workoutFeedback             WorkoutFeedback[]
 
   @@unique([userId, id])
   @@unique([userId, sourceProvider, externalActivityId, garminAccountId], map: "activities_owner_provider_external_account_key")
@@ -717,4 +720,37 @@ model DailyHealthMetric {
   @@unique([userId, sourceProvider, localDate, garminAccountId], map: "daily_health_metrics_owner_provider_date_account_key")
   @@index([userId, localDate(sort: Desc)])
   @@map("daily_health_metrics")
+}
+
+// Minimal sensitive feedback is tied to one owned workout/activity association.
+model WorkoutFeedback {
+  userId       String   @map("user_id") @db.Uuid
+  planId       String   @map("plan_id") @db.Uuid
+  workoutId    String   @map("workout_id") @db.Uuid
+  activityId   String   @map("activity_id") @db.Uuid
+  effort       String?  @db.VarChar(24)
+  discomfort   Boolean?
+  stoppedEarly Boolean? @map("stopped_early")
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  workout  PlannedWorkout @relation(fields: [userId, planId, workoutId], references: [userId, planId, id], onDelete: Cascade, map: "workout_feedback_workout_owner_fkey")
+  activity Activity       @relation(fields: [userId, activityId], references: [userId, id], onDelete: Cascade, map: "workout_feedback_activity_owner_fkey")
+
+  @@id([userId, workoutId, activityId])
+  @@index([userId, planId], map: "workout_feedback_user_plan_idx")
+  @@map("workout_feedback")
+}
+
+// Explicit Keep current plan acknowledges evidence without creating a revision.
+model PlanRefinementState {
+  userId                  String   @map("user_id") @db.Uuid
+  planId                  String   @map("plan_id") @db.Uuid
+  evidenceKey             String   @map("evidence_key") @db.VarChar(64)
+  acknowledgedActivityIds String[] @default([]) @map("acknowledged_activity_ids") @db.Uuid
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plan TrainingPlan @relation(fields: [userId, planId], references: [userId, id], onDelete: Cascade, map: "plan_refinement_states_plan_owner_fkey")
+
+  @@id([userId, planId])
+  @@map("plan_refinement_states")
 }

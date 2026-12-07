@@ -43,6 +43,8 @@ const onPreview = vi.fn(),
   onOpen = vi.fn(),
   onSchedule = vi.fn()
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-16T03:00:00Z'))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.clearAllMocks()
   Object.defineProperty(navigator, 'clipboard', {
@@ -70,6 +72,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   container.remove()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 const button = (text: string) =>
   [...container.querySelectorAll('button')].find((b) => b.textContent === text)!
@@ -87,6 +90,100 @@ async function preview() {
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
   )
 }
+
+it('uses the current plan-local day rather than a stale saved setup as the minimum start', async () => {
+  vi.setSystemTime(new Date('2026-11-16T15:01:00Z')) // November 17 in Tokyo, November 16 UTC.
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="stale-today"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={setup}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  await click(container.querySelector<HTMLButtonElement>('#detail-start')!)
+  const days = [...container.querySelectorAll<HTMLButtonElement>('#detail-start-calendar button')]
+  expect(days.find((day) => day.textContent === '16')?.disabled).toBe(true)
+  expect(days.find((day) => day.textContent === '17')?.disabled).toBe(false)
+  await click(days.find((day) => day.textContent === '17')!)
+  await preview()
+  expect(onPreview.mock.calls.at(-1)![0].allowedDetailWindow.startDate).toBe('2026-11-17')
+})
+
+it('updates the minimum after a tab spans midnight and rejects yesterday even before a clock tick', async () => {
+  await click(container.querySelector<HTMLButtonElement>('#detail-start')!)
+  const today = [
+    ...container.querySelectorAll<HTMLButtonElement>('#detail-start-calendar button'),
+  ].find((day) => day.textContent === '16')!
+  await click(today)
+  vi.setSystemTime(new Date('2026-11-16T15:01:00Z'))
+  await preview()
+  expect(onPreview).not.toHaveBeenCalled()
+  expect(notifications()).toContain('Choose today or a later')
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  await click(container.querySelector<HTMLButtonElement>('#detail-start')!)
+  const days = [...container.querySelectorAll<HTMLButtonElement>('#detail-start-calendar button')]
+  expect(days.find((day) => day.textContent === '16')?.disabled).toBe(true)
+  expect(days.find((day) => day.textContent === '17')?.disabled).toBe(false)
+})
+
+it('allows the plan-local today when it is still yesterday in UTC', async () => {
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="west-of-utc"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={{
+          ...setup,
+          today: '2026-11-14',
+          constraints: { ...setup.constraints, timezone: 'America/Los_Angeles' },
+        }}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  await click(container.querySelector<HTMLButtonElement>('#detail-start')!)
+  const days = [...container.querySelectorAll<HTMLButtonElement>('#detail-start-calendar button')]
+  expect(days.find((day) => day.textContent === '14')?.disabled).toBe(true)
+  expect(days.find((day) => day.textContent === '15')?.disabled).toBe(false)
+  await click(days.find((day) => day.textContent === '15')!)
+  await preview()
+  expect(onPreview.mock.calls.at(-1)![0].allowedDetailWindow.startDate).toBe('2026-11-15')
+})
+
+it('does not submit a restored past start date against a stale saved today value', async () => {
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="restored-past-start"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={{ ...setup, today: '2026-11-14' }}
+        initialState={{
+          consent: defaultExportConsent,
+          background: { experience: 'unknown', firstWorkoutEver: null },
+          start: '2026-11-15',
+          length: '14',
+          race: { date: '', distance: '', seconds: '', kind: 'race' },
+        }}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  await preview()
+  expect(onPreview).not.toHaveBeenCalled()
+  expect(notifications()).toContain('Choose today or a later')
+})
 
 it('selects useful running data by default but exports only after explicit preparation', async () => {
   expect(
@@ -125,9 +222,57 @@ it('selects useful running data by default but exports only after explicit prepa
   expect(container.textContent).not.toContain('Recorded history coverage')
   expect(notify).toHaveBeenCalledWith('success', 'Copied!', 'plan-request-copy')
 })
+
+it('RUN-98 offers an optional first assessment, allows skipping and invalidates the old export', async () => {
+  const invalidate = vi.fn()
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="assessment-offer"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={setup}
+        assessmentRecommended
+        onInvalidate={invalidate}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  expect(checkbox('optional Initial Assessment').checked).toBe(true)
+  await preview()
+  expect(onPreview.mock.calls.at(-1)![0].initialAssessment).toBe(true)
+  await click(checkbox('optional Initial Assessment'))
+  expect(invalidate).toHaveBeenCalled()
+  await preview()
+  expect(onPreview.mock.calls.at(-1)![0].initialAssessment).toBe(false)
+})
+
+it('RUN-98 feedback export is a separate explicit opt-in for updates', async () => {
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="assessment-consent"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={{ ...setup, mode: 'refresh' }}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+      />,
+    ),
+  )
+  const control = checkbox('saved workout effort')
+  expect(control.checked).toBe(false)
+  await click(control)
+  await preview()
+  expect(onPreview.mock.calls.at(-1)![0].consent.assessmentFeedback).toBe(true)
+})
 it.each(['initial', 'refresh'] as const)(
   'handles a today-starting 6–19 December window correctly for %s mode',
   async (mode) => {
+    vi.setSystemTime(new Date('2026-12-06T03:00:00Z'))
     await act(async () =>
       root.render(
         <PlanExportScreen

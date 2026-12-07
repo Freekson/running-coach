@@ -163,6 +163,9 @@ export async function getTrainingCalendar(
           planId: plan.id,
           revisionId: revision.id,
           name: canonical.definition.name,
+          ...(snapshot.initialAssessment?.workoutId === member.workoutId
+            ? { purpose: 'INITIAL_ASSESSMENT' as const }
+            : {}),
           sport: canonical.definition.sport,
           definition: canonical.definition,
           date,

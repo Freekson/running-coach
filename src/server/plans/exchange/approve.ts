@@ -1,5 +1,5 @@
 import 'server-only'
-import { skippedWorkoutIds } from '@/lib/plan-snapshot'
+import { planSnapshotSchema, skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import { z } from 'zod'
 import { planImportCommandSchema } from '@/lib/plan-import'
@@ -9,6 +9,8 @@ import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from
 import { previewPlanImport } from './import'
 import { constraintsFromDraft } from '../content'
 import { buildImportProposal } from './proposal'
+import { exchangeRequestSchema } from '@/schemas/plan-exchange.v1'
+import { calibrationProvenanceForApproval } from '../assessment/service'
 
 const approvalSchema = planImportCommandSchema.extend({ approve: z.literal(true) })
 
@@ -21,6 +23,15 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
     if (!result.valid) return { approved: false as const, validation: result }
     const { response, review } = result.preview
     if (!review.readyForExplicitApproval) return { approved: false as const, validation: result }
+    const issued = await tx.planExchangeRequest.findFirst({
+      where: ownedWhere(owner, {
+        id: input.requestId,
+        draftId: input.draftId,
+        goalId: input.goalId,
+      }),
+    })
+    if (!issued) throw new PlanStateError()
+    const request = exchangeRequestSchema.parse(issued.snapshot)
     const draft = await requireDraft(tx, owner, input.draftId)
     if (response.mode === 'initial' && (draft.planId || draft.baseRevisionId))
       throw new PlanConflictError()
@@ -67,6 +78,22 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
         approve,
       },
       tx,
+      {
+        ...(request.mode === 'initial' && request.assessmentChoice
+          ? {
+              initialAssessment: {
+                policyVersion: 'initial-assessment-v1',
+                selection: request.assessmentChoice,
+                ...(request.initialAssessment
+                  ? { workoutId: request.initialAssessment.workoutId }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(base && planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment
+          ? { calibration: await calibrationProvenanceForApproval(tx, owner, base.planId) }
+          : {}),
+      },
     )
     return {
       approved: true as const,

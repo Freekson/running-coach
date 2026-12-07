@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { expect, userEvent, waitFor, within } from 'storybook/test'
 import { ToastProvider } from '@/components/ui/Toast'
 import { PlanWizard, type PlanWizardProps } from './plan-wizard'
 import { PlanReview } from './plan-review'
@@ -75,6 +76,54 @@ export const ChatGPTExchange: Story = {
 export const MobileChatGPTExchange: Story = {
   ...ChatGPTExchange,
   globals: { viewport: { value: 'mobile1', isRotated: false } },
+}
+export const ResponseFileImport: Story = {
+  args: { ownerId: 'storybook-response-file-import' },
+  beforeEach: ({ args }) => {
+    localStorage.setItem(
+      wizardStorageKey(args.ownerId),
+      JSON.stringify({ ...wizardSaved, step: 2, text: '' }),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const input = canvas.getByLabelText('Response JSON file')
+    const button = canvas.getByRole('button', { name: 'Continue' })
+    const paste = canvas.getByText('Paste JSON instead').closest('details')!
+    const footer = canvasElement.querySelector('footer')!
+    const file = new File([wizardSaved.text], 'training-plan.json', { type: 'application/json' })
+    let finish!: (text: string) => void
+    Object.defineProperty(file, 'text', {
+      value: () =>
+        new Promise<string>((resolve) => {
+          finish = resolve
+        }),
+    })
+    await document.fonts.ready
+    await waitFor(() => expect(canvas.getByText('Draft saved locally')).toBeVisible())
+    const before = footer.getBoundingClientRect()
+    const buttonWidth = button.getBoundingClientRect().width
+    await userEvent.upload(input, file)
+    await expect(button).toHaveAttribute('aria-busy', 'true')
+    await expect(paste).not.toHaveAttribute('open')
+    await expect(canvas.queryByText('Reading response file…')).not.toBeInTheDocument()
+    await expect(
+      Math.abs(footer.getBoundingClientRect().top - before.top),
+      'Footer position while reading',
+    ).toBeLessThan(1)
+    await expect(
+      Math.abs(button.getBoundingClientRect().width - buttonWidth),
+      'Continue width while reading',
+    ).toBeLessThan(1)
+    finish(wizardSaved.text)
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'))
+    await expect(paste).not.toHaveAttribute('open')
+    await waitFor(() => expect(canvas.getByText('Draft saved locally')).toBeVisible())
+    await expect(
+      Math.abs(footer.getBoundingClientRect().top - before.top),
+      'Footer position after reading',
+    ).toBeLessThan(1)
+  },
 }
 export const RestoredCoreDefaults: Story = {
   ...ChatGPTExchange,

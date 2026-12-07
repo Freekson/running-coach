@@ -29,6 +29,7 @@ export const exportFormStateSchema = z.object({
     })
     .optional(),
   consent: exportConsentSchema,
+  initialAssessment: z.boolean().optional(),
   background: exportBackgroundSchema,
   start: z.string().max(10),
   length: z.enum(['14', '21', '28']),
@@ -74,6 +75,7 @@ export function normalizeExportFormState(state: ExportFormState): ExportFormStat
     ...state,
     consent: {
       ...state.consent,
+      assessmentFeedback: state.consent.assessmentFeedback ?? false,
       recordedActivityMetrics: true,
       activityHeartRate: true,
       recordedLaps: true,

@@ -164,6 +164,18 @@
 .setupFooter .actions > .backAction {
   padding-inline: 0;
 }
+.continueAction {
+  position: relative;
+
+  :global(.button__spinner) {
+    position: absolute;
+    inset-inline-end: 1.25rem;
+  }
+
+  &[aria-busy='true'] > svg {
+    visibility: hidden;
+  }
+}
 .visuallyHidden {
   position: absolute;
   width: 1px;

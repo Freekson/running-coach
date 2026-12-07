@@ -11,7 +11,7 @@ import { FormField } from '@/components/ui/FormField'
 import { Select } from '@/components/ui/Select'
 import { useToast } from '@/components/ui/Toast'
 import { SectionHeading } from '@/components/ui/SectionHeading'
-import { addHealthDays } from '@/lib/health-history'
+import { addHealthDays, healthLocalDay } from '@/lib/health-history'
 import { planConstraintsSchema, resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { localDateSchema } from '@/lib/goals'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
@@ -26,11 +26,13 @@ import {
 import styles from './plan-export.module.scss'
 import { normalizeExportFormState, type ExportFormState } from './plan-export-state'
 import { WeekdayPicker } from './weekday-picker'
+import { usePlanToday } from './use-plan-today'
 import type { RunningBackground } from '@/lib/goal-feasibility'
 
 type Result<T> = { success: true; value: T } | { success: false; error: string }
 type Props = {
   blocked?: boolean
+  assessmentRecommended?: boolean
   goalId: string
   goalName: string
   initialSetup?: ExportSetup
@@ -79,6 +81,7 @@ export function PlanExportScreen({
   onContinue,
   onInvalidate,
   blocked = false,
+  assessmentRecommended = false,
 }: Props) {
   const locale = useBrowserLocale()
   const notify = useToast()
@@ -89,12 +92,17 @@ export function PlanExportScreen({
     initialState ? normalizeExportFormState(initialState) : undefined,
   )
   const [setup, setSetup] = useState(initialSetup)
+  const [includeAssessment, setIncludeAssessment] = useState(
+    initialState?.initialAssessment ?? (assessmentRecommended ? true : undefined),
+  )
   const keepConstraints = preserveConstraints || setup?.mode === 'refresh'
   const [constraints, setConstraints] = useState(
     preserveConstraints || initialSetup?.mode === 'refresh'
       ? initialSetup?.constraints
       : (initialState?.constraints ?? initialSetup?.constraints),
   )
+  const timezone = resolveAthleteTimezone(constraints?.timezone, setup?.constraints.timezone)
+  const today = usePlanToday(timezone, setup?.today ?? '')
   const [consent, setConsent] = useState<ExportConsent>(
     restored?.consent ?? { ...defaultExportConsent },
   )
@@ -105,7 +113,7 @@ export function PlanExportScreen({
     },
   )
   const [start, setStart] = useState(
-    initialState?.start ?? (initialSetup ? laterStart(initialSetup) : ''),
+    initialState?.start ?? (initialSetup ? laterStart(initialSetup, today) : ''),
   )
   const [length, setLength] = useState<'14' | '21' | '28'>(initialState?.length ?? '28')
   const [result, setResult] = useState<ExportArtifact | undefined>(restored?.result)
@@ -129,6 +137,7 @@ export function PlanExportScreen({
     onStateChange?.({
       constraints,
       consent,
+      ...(includeAssessment !== undefined ? { initialAssessment: includeAssessment } : {}),
       background,
       start,
       length,
@@ -140,6 +149,7 @@ export function PlanExportScreen({
   }, [
     constraints,
     consent,
+    includeAssessment,
     background,
     start,
     length,
@@ -188,7 +198,12 @@ export function PlanExportScreen({
       }
       setSetup(response.value)
       setConstraints(response.value.constraints)
-      setStart(laterStart(response.value))
+      setStart(
+        laterStart(
+          response.value,
+          healthLocalDay(new Date().toISOString(), response.value.constraints.timezone),
+        ),
+      )
       invalidate()
     } catch {
       reportError('The request could not be opened. Please try again.')
@@ -198,6 +213,7 @@ export function PlanExportScreen({
   }
   async function preview() {
     if (!setup || !constraints) return
+    const currentDay = healthLocalDay(new Date().toISOString(), timezone)
     if (stage !== 'exchange') {
       const schedule = planConstraintsSchema.safeParse(constraints)
       if (!schedule.success) {
@@ -215,8 +231,8 @@ export function PlanExportScreen({
       }
       if (
         !localDateSchema.safeParse(start).success ||
-        start < setup.today ||
-        (setup.mode === 'refresh' && start === setup.today)
+        start < currentDay ||
+        (setup.mode === 'refresh' && start === currentDay)
       ) {
         reportError(
           setup.mode === 'refresh'
@@ -280,6 +296,9 @@ export function PlanExportScreen({
           endDate: addHealthDays(start, Number(length) - 1),
         },
         consent,
+        ...(!keepConstraints && assessmentRecommended
+          ? { initialAssessment: includeAssessment ?? true }
+          : {}),
         runningBackground: background.experience,
         ...(consent.athleteReport
           ? {
@@ -454,7 +473,7 @@ export function PlanExportScreen({
                       id="detail-start"
                       label={keepConstraints ? 'Next workouts start' : 'Plan starts'}
                       locale={locale}
-                      min={laterStart({ ...setup, constraints })}
+                      min={laterStart({ ...setup, constraints }, today)}
                       max={setup.goalDate ?? undefined}
                       value={start}
                       onChange={(value) => {
@@ -504,6 +523,17 @@ export function PlanExportScreen({
                   <p className={styles.hint}>
                     Generate the next few weeks now; refresh your workouts as you progress.
                   </p>
+                  {!keepConstraints && assessmentRecommended && (
+                    <Checkbox
+                      label="Start with an optional Initial Assessment"
+                      hint="A short, controlled easy run-walk that fits your time limit. Keep effort conversational, walk whenever needed and stop if uncomfortable. You can skip it and start conservatively."
+                      checked={includeAssessment ?? true}
+                      onChange={(event) => {
+                        invalidate()
+                        setIncludeAssessment(event.target.checked)
+                      }}
+                    />
+                  )}
                   {!keepConstraints && (
                     <div className={styles.daySection}>
                       <WeekdayPicker
@@ -572,6 +602,16 @@ export function PlanExportScreen({
                       changeConsent({ ...consent, limitationsOrFatigue: event.target.checked })
                     }}
                   />
+                  {keepConstraints && (
+                    <Checkbox
+                      label="Include saved workout effort, discomfort and stopped-early feedback"
+                      hint="Sensitive optional feedback is excluded from ChatGPT unless you select it here."
+                      checked={consent.assessmentFeedback ?? false}
+                      onChange={(event) =>
+                        changeConsent({ ...consent, assessmentFeedback: event.target.checked })
+                      }
+                    />
+                  )}
                 </fieldset>
                 <div className={styles.actions}>
                   <Button
@@ -631,8 +671,8 @@ export function PlanExportScreen({
   )
 }
 
-function laterStart(setup: ExportSetup) {
-  const firstAllowed = setup.mode === 'refresh' ? addHealthDays(setup.today, 1) : setup.today
+function laterStart(setup: ExportSetup, today = setup.today) {
+  const firstAllowed = setup.mode === 'refresh' ? addHealthDays(today, 1) : today
   return setup.constraints.startDate && setup.constraints.startDate > firstAllowed
     ? setup.constraints.startDate
     : firstAllowed

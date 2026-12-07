@@ -2,6 +2,10 @@ import 'server-only'
 import { z } from 'zod'
 
 const messages = {
+  assessment_not_indicated:
+    'Recent running history is adequate. Prepare the ordinary plan without an Initial Assessment.',
+  assessment_already_planned:
+    'An Initial Assessment is already scheduled in an active plan. Review that plan, or uncheck Initial Assessment to continue with a conservative plan.',
   start_date:
     'The workout start date is in the past in your plan timezone. Return to Goal & Schedule and choose today or a later date.',
   refresh_start_date:

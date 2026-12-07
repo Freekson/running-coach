@@ -2,7 +2,8 @@
 
 import { BackLink, BackButton } from '@/components/ui/BackLink'
 
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { planCalibrationContextSchema } from '@/lib/plan-assessment'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { FormField } from '@/components/ui/FormField'
@@ -295,6 +296,15 @@ function Wizard({
     : null
   const locallySaved = savedDraft === state && !storageFailed
   const artifact = state.exportState?.result
+  const calibration = useMemo(() => {
+    try {
+      return planCalibrationContextSchema.safeParse(
+        JSON.parse(artifact?.json ?? '{}').request?.trainingContext?.planCalibration,
+      ).data
+    } catch {
+      return undefined
+    }
+  }, [artifact])
   const reviewMatches =
     !!reviewedResponse &&
     reviewedResponse.text === state.text &&
@@ -802,6 +812,9 @@ function Wizard({
           )}
           <PlanExportScreen
             blocked={assessment?.status === 'blocked'}
+            assessmentRecommended={
+              !refresh && assessment?.assessmentRecommendation === 'optional_easy_session'
+            }
             key={`${state.setup.draftId}:${state.setup.version}:${openCount}`}
             goalId={goal.id}
             goalName={goal.name}
@@ -858,8 +871,7 @@ function Wizard({
               e.target.value = ''
             }}
           />
-          {readingFile && <p role="status">Reading response file…</p>}
-          <details className={styles.pasteResponse} open={!!state.text}>
+          <details className={styles.pasteResponse}>
             <summary>Paste JSON instead</summary>
             <label htmlFor="plan-response">JSON response</label>
             <textarea
@@ -940,6 +952,18 @@ function Wizard({
       )}
       {state.step === 3 && (
         <>
+          {calibration && (
+            <Card className={styles.stack}>
+              <h2>Assessment-based plan refinement</h2>
+              <p>
+                {calibration.confidence === 'low'
+                  ? 'Low confidence: one easy result supports only conservative adjustments, not faster targets or a workload jump.'
+                  : 'Moderate confidence: several matched workouts support a review of near-term workload.'}{' '}
+                Review the before and proposed sessions below. Saving keeps this goal and plan and
+                creates a new immutable version. Publishing stays separate.
+              </p>
+            </Card>
+          )}
           {validation?.valid ? (
             <PlanReview
               preview={validation.preview}
@@ -994,7 +1018,8 @@ function Wizard({
             <Button
               type={state.step === 1 ? 'submit' : 'button'}
               form={state.step === 1 ? 'wizard-training-setup' : undefined}
-              loading={state.step === 1 ? pending : operationPending}
+              className={styles.continueAction}
+              loading={state.step === 1 ? pending : operationPending || readingFile}
               disabled={
                 pending ||
                 assessment?.status === 'blocked' ||

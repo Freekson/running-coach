@@ -1,6 +1,9 @@
 import 'server-only'
 import { reconcilePlanCompletion } from './automatic-completion'
-import { skippedWorkoutIds } from '@/lib/plan-snapshot'
+import { planSnapshotSchema, skippedWorkoutIds } from '@/lib/plan-snapshot'
+import { assessmentMetadataSchema, calibrationProvenanceSchema } from '@/lib/plan-assessment'
+import { assertConservativeCalibration } from './assessment/policy'
+import { calibrationMustStayConservative } from './assessment/service'
 
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -102,6 +105,13 @@ async function prepareApproval(
     allowNewToday: initial,
   })
   assertFeasibleProgression(feasibility, workouts, { includeToday: initial })
+  if (base && planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment)
+    assertConservativeCalibration(
+      previous,
+      workouts,
+      content.detailWindow,
+      await calibrationMustStayConservative(tx, owner, base.planId),
+    )
   const goalSnapshot = goalInputSchema.parse({
     name: goal.name,
     type: goal.type,
@@ -165,6 +175,10 @@ export async function approvePlanDraft(
   owner: OwnerContext,
   command: unknown,
   transaction?: Prisma.TransactionClient,
+  context?: {
+    initialAssessment?: z.infer<typeof assessmentMetadataSchema>
+    calibration?: z.infer<typeof calibrationProvenanceSchema>
+  },
 ) {
   const userId = ownerId(owner)
   const parsed = approvalSchema.parse(command)
@@ -178,6 +192,7 @@ export async function approvePlanDraft(
       throw new PlanConflictError()
     const plan =
       p.plan ?? (await tx.trainingPlan.create({ data: { userId, goalId: draft.goalId } }))
+    const inherited = p.base ? planSnapshotSchema.safeParse(p.base.snapshot).data : undefined
     return appendApprovedRevision(tx, owner, {
       planId: plan.id,
       goalId: draft.goalId,
@@ -189,6 +204,16 @@ export async function approvePlanDraft(
         constraints: p.constraints,
         macroPlan: p.content.macroPlan,
         detailWindow: p.content.detailWindow,
+        ...(context?.initialAssessment
+          ? { initialAssessment: assessmentMetadataSchema.parse(context.initialAssessment) }
+          : inherited?.initialAssessment
+            ? { initialAssessment: inherited.initialAssessment }
+            : {}),
+        ...(context?.calibration
+          ? { calibration: calibrationProvenanceSchema.parse(context.calibration) }
+          : inherited?.calibration
+            ? { calibration: inherited.calibration }
+            : {}),
         ...(p.base && skippedWorkoutIds(p.base.snapshot).length
           ? { skippedWorkoutIds: skippedWorkoutIds(p.base.snapshot) }
           : {}),

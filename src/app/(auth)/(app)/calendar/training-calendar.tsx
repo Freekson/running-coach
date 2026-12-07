@@ -167,9 +167,24 @@ export function TrainingCalendar({
           const reviewNeeded =
             (workout.status === 'skipped' && workout.providerCancellationRequired) ||
             workout.providerRecoveryRequired
-          if (!moveAllowed && !skipAllowed && !reviewNeeded && !workout.planOutcome) return null
+          if (
+            !moveAllowed &&
+            !skipAllowed &&
+            !reviewNeeded &&
+            !workout.planOutcome &&
+            !workout.purpose
+          )
+            return null
           return (
             <>
+              {workout.purpose === 'INITIAL_ASSESSMENT' && (
+                <ButtonLink
+                  variant="secondary"
+                  href={`/training/plan/${workout.planId}#initial-assessment`}
+                >
+                  Review assessment
+                </ButtonLink>
+              )}
               {workout.planOutcome && (
                 <p>
                   From a {workout.planOutcome.toLowerCase()} plan.{' '}

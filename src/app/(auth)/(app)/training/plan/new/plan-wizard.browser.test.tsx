@@ -31,6 +31,8 @@ HTMLDialogElement.prototype.close = function () {
 let host: HTMLDivElement, root: Root
 let props: PlanWizardProps
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-16T03:00:00Z'))
   notify.mockClear()
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -61,6 +63,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 const button = (text: string) =>
   [...host.querySelectorAll('button')].find((el) => el.textContent === text)!
@@ -391,12 +394,18 @@ it('waits for a delayed file read and approves only the response that was previe
   Object.defineProperty(file, 'text', { value: () => reading.promise })
   await upload(file)
   expect(button('Continue').disabled).toBe(true)
+  expect(button('Continue').getAttribute('aria-busy')).toBe('true')
+  expect(button('Continue').querySelector('.button__spinner')).not.toBeNull()
+  expect(host.textContent).not.toContain('Reading response file')
+  expect(host.querySelector('#plan-response')?.closest('details')?.open).toBe(false)
   expect(button('Back to Goal & Schedule').disabled).toBe(true)
   expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.disabled).toBe(true)
   await click(button('Continue'))
   expect(props.onPreview).not.toHaveBeenCalled()
   await act(async () => reading.resolve(replacement))
   expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(replacement)
+  expect(button('Continue').hasAttribute('aria-busy')).toBe(false)
+  expect(host.querySelector('#plan-response')?.closest('details')?.open).toBe(false)
   expect(props.onApprove).not.toHaveBeenCalled()
   await click(button('Continue'))
   expect(props.onPreview).toHaveBeenCalledWith(expect.any(Object), replacement)

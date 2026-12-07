@@ -34,6 +34,9 @@ export function PlanCard({
 }) {
   const timezone = useAthleteTimezone()
   const active = plan.status === 'ACTIVE'
+  const showCleanup =
+    !active &&
+    (plan.status === 'CANCELED' || plan.publication !== 'unsent' || plan.cleanup !== 'kept')
   const date = (value: string) => formatLocalDate(value, locale)
   const label = active ? 'Active' : plan.status === 'COMPLETED' ? 'Completed' : 'Canceled'
   return (
@@ -123,10 +126,12 @@ export function PlanCard({
         <div className={styles.pastNotes}>
           <p>
             {plan.status === 'COMPLETED'
-              ? 'All planned workouts completed. Goal achievement is tracked separately.'
+              ? plan.goalType === 'CONSISTENCY'
+                ? 'The consistency period has ended. Goal achievement is tracked separately.'
+                : 'Goal achieved from recorded activities.'
               : 'Recorded activities and saved versions are preserved.'}
           </p>
-          {(plan.status === 'CANCELED' || plan.cleanup === 'pending') && (
+          {showCleanup && (
             <p>
               {plan.cleanup === 'finished'
                 ? 'Future workout cleanup is complete in Intervals.icu. Check your watch separately.'
@@ -182,17 +187,13 @@ export function PlanCard({
           )}
         </div>
       </footer>
-      {!active &&
-        (plan.status === 'CANCELED' || plan.cleanup === 'pending') &&
-        onCleanup &&
-        plan.revisionId &&
-        plan.cleanup !== 'finished' && (
-          <Button variant="secondary" disabled={pending} onClick={onCleanup}>
-            {plan.cleanup === 'pending'
-              ? 'Retry remote cleanup'
-              : 'Remove future workouts from Intervals.icu'}
-          </Button>
-        )}
+      {showCleanup && onCleanup && plan.revisionId && plan.cleanup !== 'finished' && (
+        <Button variant="secondary" disabled={pending} onClick={onCleanup}>
+          {plan.cleanup === 'pending'
+            ? 'Retry remote cleanup'
+            : 'Remove future workouts from Intervals.icu'}
+        </Button>
+      )}
     </Card>
   )
 }

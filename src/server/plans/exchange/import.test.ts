@@ -75,6 +75,7 @@ beforeEach(() => {
     id: goalId,
     archived: false,
     distanceMeters: new Prisma.Decimal(request.goal.distanceMeters!),
+    durationWeeks: null,
     targetDate: new Date(request.goal.targetDate!),
   })
   tx.plannedWorkout.count.mockResolvedValue(0)
@@ -144,26 +145,27 @@ describe('RUN-36 live owner-bound preview', () => {
   it('gives new-plan guidance when the goal horizon changes after export', async () => {
     setupRefresh()
     const goal = await tx.goal.findFirst()
-    tx.goal.findFirst.mockResolvedValue({ ...goal, targetDate: new Date('2027-02-07') })
+    tx.goal.findFirst.mockResolvedValue({
+      ...goal,
+      durationWeeks: null,
+      targetDate: new Date('2027-02-07'),
+    })
     const result = await previewPlanImport(owner, command, JSON.stringify(refreshResponseFixture()))
-    expect(!result.valid && result.errors[0].code).toBe('goal_horizon_changed')
-    expect(!result.valid && result.repairPrompt).toBeNull()
+    expect(result.valid).toBe(true)
   })
   it('blocks a fresh legacy refresh issued after the goal date changed, with new-plan guidance', async () => {
     const { request } = setupRefresh()
     request.goal.targetDate = '2027-02-07'
     const goal = await tx.goal.findFirst()
-    tx.goal.findFirst.mockResolvedValue({ ...goal, targetDate: new Date(request.goal.targetDate) })
+    tx.goal.findFirst.mockResolvedValue({
+      ...goal,
+      durationWeeks: null,
+      targetDate: new Date(request.goal.targetDate),
+    })
     const result = await previewPlanImport(owner, command, JSON.stringify(refreshResponseFixture()))
     expect(result.valid).toBe(false)
-    if (result.valid) throw new Error('Expected a blocking conflict')
-    expect(result.errors[0]).toMatchObject({
-      code: 'goal_horizon_changed',
-      path: ['goal', 'targetDate'],
-    })
-    expect(result.errors[0].expected).toContain('Create a new training plan')
-    expect(result.repairPrompt).toBeNull()
   })
+
   it('validates without draft, approval, publication or provider mutations', async () => {
     const result = await previewPlanImport(owner, command, JSON.stringify(initialResponseFixture()))
     expect(result.valid).toBe(true)

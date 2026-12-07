@@ -1,5 +1,7 @@
 # Approved plan refresh (RUN-38)
 
+RUN-100 supersedes the deadline and fixed macro-end assumptions below. See [deadline-free Goals, adaptive contracts and migration](adaptive-goals-and-plan-horizons.md) for current behavior; dated v1 examples remain historical compatibility references.
+
 Issue: [RUN-38](https://linear.app/fr-running-coach/issue/RUN-38/build-plan-refresh-flow-diff-and-conflict-handling).
 
 ## Athlete workflow

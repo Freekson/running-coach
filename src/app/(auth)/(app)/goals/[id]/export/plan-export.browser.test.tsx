@@ -90,6 +90,45 @@ async function preview() {
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
   )
 }
+it('keeps event dates hidden until requested and requires an explicit legacy-date choice', async () => {
+  onSchedule.mockImplementation(async (input) => ({
+    success: true,
+    value: { version: 1, constraints: input.constraints },
+  }))
+  const onContinue = vi.fn()
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="event-choice"
+        stage="constraints"
+        allowEventDate
+        legacyTargetDate="2027-03-21"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={setup}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onSchedule={onSchedule}
+        onContinue={onContinue}
+      />,
+    ),
+  )
+  expect(container.querySelector('#plan-event-date')).toBeNull()
+  await click(checkbox('Prepare for a dated race or event'))
+  expect(container.textContent).toContain('Your Goal stays open-ended')
+  expect(onSchedule).not.toHaveBeenCalled()
+  await click(
+    [...container.querySelectorAll('button')].find((element) =>
+      element.textContent?.startsWith('Use previous date'),
+    )!,
+  )
+  await preview()
+  expect(onSchedule).toHaveBeenCalledWith(
+    expect.objectContaining({ constraints: expect.objectContaining({ eventDate: '2027-03-21' }) }),
+  )
+  expect(onContinue).toHaveBeenCalledOnce()
+  expect(onPreview).not.toHaveBeenCalled()
+})
 
 it('uses the current plan-local day rather than a stale saved setup as the minimum start', async () => {
   vi.setSystemTime(new Date('2026-11-16T15:01:00Z')) // November 17 in Tokyo, November 16 UTC.
@@ -440,7 +479,11 @@ it('validates the rolling window before saving or continuing', async () => {
         stage="constraints"
         goalId="synthetic-goal"
         goalName={setup.goalName}
-        initialSetup={{ ...setup, goalDate: '2026-11-20' }}
+        initialSetup={{
+          ...setup,
+          goalDate: null,
+          constraints: { ...setup.constraints, eventDate: '2026-11-20' },
+        }}
         onOpen={onOpen}
         onPreview={onPreview}
         onSchedule={onSchedule}
@@ -448,7 +491,7 @@ it('validates the rolling window before saving or continuing', async () => {
     ),
   )
   await preview()
-  expect(notifications()).toContain('finish on or before your goal date')
+  expect(notifications()).toContain('finish on or before your confirmed event date')
   expect(onPreview).not.toHaveBeenCalled()
   expect(onSchedule).not.toHaveBeenCalled()
 })

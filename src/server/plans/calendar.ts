@@ -341,7 +341,7 @@ export async function appendCalendarEdit(
   workoutId: string,
 ) {
   const content = planContentSchema.parse({
-    schemaVersion: 1,
+    schemaVersion: snapshot.schemaVersion,
     macroPlan: snapshot.macroPlan,
     detailWindow: snapshot.detailWindow,
     workouts: workouts

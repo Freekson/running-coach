@@ -1,5 +1,7 @@
 # In-app plan reminders (RUN-47)
 
+RUN-100 supersedes the deadline and fixed macro-end assumptions below. See [deadline-free Goals, adaptive contracts and migration](adaptive-goals-and-plan-horizons.md) for current behavior; dated v1 examples remain historical compatibility references.
+
 Issue: [RUN-47](https://linear.app/fr-running-coach/issue/RUN-47/implement-actionable-persistent-in-app-plan-reminders).
 
 Every authenticated page using `AppShell` evaluates reminders from persisted
@@ -55,6 +57,8 @@ navigation guard, so unsaved Settings edits can be saved, discarded or retained
 before navigation. Modified-click behavior remains Next.js Link's normal behavior.
 
 ## Deployment and recovery
+
+RUN-100 adaptive strategies have no terminal macro date. Their reminder becomes due seven calendar days before the current detail end, in the approved timezone, and remains actionable after that block is exhausted. Do not subtract the minimum 14-day generation length from an adaptive detail end: subsequent detail can extend beyond it. Legacy dated strategies retain their existing last-refresh-opportunity policy.
 
 Apply `20261117060000_plan_reminder_states` before deploying the app, then run
 the existing `pnpm db:grant:runtime` release step. The additive migration creates

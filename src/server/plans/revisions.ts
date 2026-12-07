@@ -24,6 +24,7 @@ import {
   planUuidSchema,
   scheduledPlanWorkoutSchema,
   validatePlanContent,
+  PlanValidationError,
 } from './content'
 import { appendApprovedRevision } from './snapshots'
 import {
@@ -64,14 +65,17 @@ async function prepareApproval(
   const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
   if (!goal) throw new OwnedResourceNotFoundError()
   const constraints = constraintsFromDraft(draft)
+  const content = planContentSchema.parse(draft.content)
   const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
-    constraints,
+    constraints: {
+      ...constraints,
+      startDate: draft.planId ? constraints.startDate : content.detailWindow.startDate,
+    },
     timezone: constraints.timezone,
     draftId: draft.id,
     goalId: goal.id,
   })
-  const content = planContentSchema.parse(draft.content)
-  validatePlanContent(content, constraints, goal.targetDate?.toISOString().slice(0, 10) ?? null)
+  validatePlanContent(content, constraints, null)
   const plan = draft.planId ? await requirePlan(tx, owner, draft.planId) : null
   if ((plan?.currentRevisionId ?? null) !== draft.baseRevisionId) throw new PlanConflictError()
   const base =
@@ -82,6 +86,11 @@ async function prepareApproval(
         })
       : null
   if (draft.baseRevisionId && !base) throw new OwnedResourceNotFoundError()
+  if (
+    base &&
+    content.macroPlan.startDate !== planSnapshotSchema.parse(base.snapshot).macroPlan.startDate
+  )
+    throw new PlanValidationError('Refresh must preserve the approved Plan start date')
   const previous = (base?.workouts ?? []).map((w) => ({
     ...scheduledPlanWorkoutSchema.parse({
       workoutId: w.workoutId,
@@ -121,7 +130,7 @@ async function prepareApproval(
     measurementWindow: goal.measurementWindow,
     surface: goal.surface,
     elevationGainM: goal.elevationGainM,
-    targetDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
+    durationWeeks: goal.durationWeeks,
   })
   return { goal, goalSnapshot, constraints, content, plan, base, workouts, knownIds }
 }
@@ -199,7 +208,7 @@ export async function approvePlanDraft(
       draftId: draft.id,
       parent: p.base,
       snapshot: {
-        schemaVersion: 1,
+        schemaVersion: p.content.schemaVersion,
         goal: p.goalSnapshot,
         constraints: p.constraints,
         macroPlan: p.content.macroPlan,
@@ -253,6 +262,7 @@ export async function createPlanRefreshDraft(owner: OwnerContext, input: unknown
         planId: plan.id,
         baseRevisionId: base.id,
         ...constraints,
+        eventDate: constraints.eventDate ? new Date(constraints.eventDate) : null,
         startDate: constraints.startDate ? new Date(`${constraints.startDate}T00:00:00Z`) : null,
       },
     })

@@ -7,7 +7,6 @@ import { GoalsScreen } from './goals-screen'
 import type { GoalFields, GoalView } from './goal-view'
 import { goalInput } from './goal-view'
 import type { GoalProgress } from '@/lib/goal-progress'
-import { deadlineLabel } from './goal-progress'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 HTMLDialogElement.prototype.showModal = function () {
@@ -22,7 +21,7 @@ const goal: GoalView = {
   type: 'COMPLETION',
   distanceKm: '83.5',
   targetTime: '',
-  targetDate: '',
+  durationWeeks: '8',
   surface: 'TRAIL',
   elevationGainM: '2400',
   sessionsPerWeek: '',
@@ -84,8 +83,8 @@ it('groups overdue with active, exposes achieved and archived tabs, and keeps ac
       ...goal,
       id: 'overdue',
       name: 'Overdue trail',
-      targetDate: '2026-11-10',
-      progress: { ...progress, status: 'OVERDUE', daysRemaining: -4 },
+      durationWeeks: '8',
+      progress: { ...progress, status: 'ACTIVE', daysRemaining: -4 },
     },
     {
       ...goal,
@@ -108,8 +107,8 @@ it('groups overdue with active, exposes achieved and archived tabs, and keeps ac
   )
   expect(host.textContent).toContain('2 active goals')
   expect(host.textContent).not.toContain('Achieved trail')
-  expect(host.querySelector('.badge--warning')?.textContent).toBe('Overdue')
-  expect(host.textContent).toContain('4 days overdue')
+  expect(host.querySelector('.badge--warning')).toBeNull()
+  expect(host.textContent).not.toContain('days overdue')
   for (const article of host.querySelectorAll('article')) {
     expect(article.querySelector('footer button[aria-label^="Delete"]')).not.toBeNull()
     expect(article.querySelector('footer button[aria-label^="Archive"]')).not.toBeNull()
@@ -154,7 +153,7 @@ it('shows actual metrics, accessible progress bars and dates without a calculati
       id: 'performance',
       type: 'PERFORMANCE',
       targetTime: '00:10:00',
-      targetDate: '2026-11-16',
+      durationWeeks: '8',
       progress,
     },
     { ...goal, id: 'completion', progress },
@@ -177,16 +176,7 @@ it('shows actual metrics, accessible progress bars and dates without a calculati
   await act(async () =>
     root.render(<GoalsScreen goals={goals} onSave={vi.fn()} onArchive={vi.fn()} />),
   )
-  for (const text of [
-    '10:35',
-    '10:00',
-    '00:35 to improve',
-    'Not completed',
-    '68.4',
-    '68%',
-    '75%',
-    '2 days left',
-  ])
+  for (const text of ['10:35', '10:00', '00:35 to improve', 'Not completed', '68.4', '68%', '75%'])
     expect(host.textContent).toContain(text)
   expect([...host.querySelectorAll('progress')].map((bar) => bar.value)).toEqual([68, 75])
   expect(host.querySelector('progress')?.getAttribute('aria-label')).toContain('progress')
@@ -208,7 +198,7 @@ it.each([
           goals={[
             {
               ...goal,
-              targetDate: '2026-12-07',
+              durationWeeks: '8',
               progress: { ...progress, from: '2026-12-07', through: '2026-12-07' },
             },
           ]}
@@ -220,7 +210,7 @@ it.each([
     const windowLabel = host.querySelector('[class*="window"]')!.textContent!
     expect(windowLabel).toContain(expected)
     expect(windowLabel).not.toContain(' – ')
-    expect(host.querySelector('[class*="metadata"]')?.textContent).toContain(expected)
+    expect(host.querySelector('[class*="metadata"]')?.textContent).not.toContain(expected)
     expect(host.textContent).not.toContain('Asia/Tokyo')
   },
 )
@@ -237,16 +227,6 @@ it('formats both ends of a goal window in the browser locale', async () => {
     ),
   )
   expect(host.querySelector('[class*="window"]')?.textContent).toBe('1 Dec 2026 – 7 Dec 2026')
-})
-
-it('handles deadline copy for today, singular and past days', () => {
-  expect([0, 1, 2, -1, -2].map(deadlineLabel)).toEqual([
-    'Due today',
-    '1 day left',
-    '2 days left',
-    '1 day overdue',
-    '2 days overdue',
-  ])
 })
 
 it('archives and restores goals, preserves data and shows separate archived content', async () => {

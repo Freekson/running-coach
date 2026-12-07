@@ -28,7 +28,7 @@ export async function getPlanReminders(
       select: {
         id: true,
         status: true,
-        goal: { select: { name: true, targetDate: true } },
+        goal: { select: { name: true } },
         currentRevision: { select: { id: true, snapshot: true } },
       },
       orderBy: { id: 'asc' },
@@ -39,7 +39,7 @@ export async function getPlanReminders(
         {
           id: plan.id,
           goalName: plan.goal.name,
-          goalTargetDate: plan.goal.targetDate?.toISOString().slice(0, 10) ?? null,
+          goalTargetDate: null,
           revisionId: plan.currentRevision.id,
           snapshot: plan.currentRevision.snapshot,
         },
@@ -75,7 +75,7 @@ export async function respondToPlanReminder(owner: OwnerContext, input: unknown,
       select: {
         id: true,
         status: true,
-        goal: { select: { name: true, archived: true, targetDate: true } },
+        goal: { select: { name: true, archived: true } },
         currentRevision: { select: { id: true, snapshot: true } },
       },
     })
@@ -86,7 +86,7 @@ export async function respondToPlanReminder(owner: OwnerContext, input: unknown,
             {
               id: plan.id,
               goalName: plan.goal.name,
-              goalTargetDate: plan.goal.targetDate?.toISOString().slice(0, 10) ?? null,
+              goalTargetDate: null,
               revisionId: plan.currentRevision.id,
               snapshot: plan.currentRevision.snapshot,
             },

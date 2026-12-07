@@ -1,11 +1,12 @@
 import 'server-only'
 
-import { Prisma, type Goal } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { goalCreationInputSchema, goalInputSchema, type GoalRecord } from '@/lib/goals'
 import { generateGoalName, uniqueGoalName } from '@/lib/goal-name'
 import { getPrismaClient } from '@/server/db/client'
 import { withGoalProgress } from './progress'
+import { goalRecordFromRow as serialize } from './record'
 import { readGoalMutationReceipt, readGoalSnapshotMetadata } from './snapshot'
 import type { GoalSnapshot } from '@/lib/goal-snapshot'
 import { goalTransaction } from './transaction'
@@ -18,24 +19,6 @@ import {
   OwnedResourceNotFoundError,
   type OwnerContext,
 } from '@/server/authorization/ownership'
-
-function serialize(goal: Goal): GoalRecord {
-  return {
-    ...goalInputSchema.parse({
-      name: goal.name,
-      type: goal.type,
-      distanceMeters: goal.distanceMeters?.toNumber() ?? null,
-      targetTimeSeconds: goal.targetTimeSeconds,
-      targetCount: goal.targetCount,
-      measurementWindow: goal.measurementWindow,
-      targetDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
-      surface: goal.surface,
-      elevationGainM: goal.elevationGainM,
-    }),
-    id: goal.id,
-    archived: goal.archived,
-  }
-}
 
 export async function listGoals(owner: OwnerContext): Promise<GoalRecord[]> {
   const where = ownedWhere(owner, {})
@@ -117,7 +100,6 @@ export async function saveGoalWithReceipt(
   const reportedBackground = runningBackgroundSchema.optional().parse(background)
   const data = {
     ...parsed,
-    targetDate: parsed.targetDate ? new Date(`${parsed.targetDate}T00:00:00Z`) : null,
   }
   const prisma = await getPrismaClient()
   return goalTransaction(prisma, async (tx) => {

@@ -9,7 +9,6 @@ import styles from './goals.module.scss'
 export const statusLabels: Record<GoalStatus, string> = {
   ACTIVE: 'Active',
   ACHIEVED: 'Achieved',
-  OVERDUE: 'Overdue',
   ARCHIVED: 'Archived',
 }
 
@@ -21,12 +20,6 @@ function duration(seconds: number) {
   const rounded = Math.ceil(seconds)
   const minutes = Math.floor(rounded / 60)
   return `${minutes >= 60 ? `${Math.floor(minutes / 60)}:` : ''}${String(minutes % 60).padStart(2, '0')}:${String(rounded % 60).padStart(2, '0')}`
-}
-
-export function deadlineLabel(days: number) {
-  if (days === 0) return 'Due today'
-  const count = Math.abs(days)
-  return `${count} ${count === 1 ? 'day' : 'days'} ${days < 0 ? 'overdue' : 'left'}`
 }
 
 export function GoalProgressContent({ goal }: { goal: GoalView }) {
@@ -48,11 +41,15 @@ export function GoalProgressContent({ goal }: { goal: GoalView }) {
                   ? new Intl.NumberFormat('en', { maximumFractionDigits: 3 }).format(
                       progress.distanceMeters / 1000,
                     )
-                  : progress.runCount}
+                  : (progress.completedWeeks ?? 0)}
               </strong>
               <span>
                 /{' '}
-                {goal.type === 'VOLUME' ? `${goal.distanceKm} km` : `${goal.sessionsPerWeek} runs`}
+                {goal.type === 'VOLUME'
+                  ? `${goal.distanceKm} km`
+                  : goal.durationWeeks
+                    ? `${goal.durationWeeks} weeks`
+                    : 'duration not set'}
               </span>
             </p>
             <strong className={styles.percent}>{progress.percent}%</strong>
@@ -64,7 +61,11 @@ export function GoalProgressContent({ goal }: { goal: GoalView }) {
             aria-label={`${goal.name} progress`}
           />
           <p className={styles.progressNote}>
-            {goal.type === 'VOLUME' ? 'Distance' : 'Runs'} completed in goal window
+            {goal.type === 'VOLUME'
+              ? 'Distance completed in the visible measurement period (excluding runs before goal creation).'
+              : goal.durationWeeks
+                ? `Weekly target: ${goal.sessionsPerWeek} runs for ${goal.durationWeeks} consecutive weeks.`
+                : 'Choose a duration in weeks to evaluate achievement.'}
           </p>
           {goal.type === 'VOLUME' && goal.elevationGainM && (
             <p className={styles.progressNote}>
@@ -111,11 +112,32 @@ export function GoalProgressContent({ goal }: { goal: GoalView }) {
         </>
       )}
       <p className={styles.window}>
-        {progress.from !== progress.through && (
-          <>{progress.from ? formatLocalDate(progress.from, locale) : 'All recorded history'} – </>
+        {progress.from && progress.from > progress.through ? (
+          <>Measurement starts {formatLocalDate(progress.from, locale)}</>
+        ) : (
+          <>
+            {progress.from !== progress.through && (
+              <>
+                {progress.from ? formatLocalDate(progress.from, locale) : 'All recorded history'}{' '}
+                –{' '}
+              </>
+            )}
+            {formatLocalDate(progress.through, locale)}
+          </>
         )}
-        {formatLocalDate(progress.through, locale)}
       </p>
+      {goal.needsMeasurementRepair && (
+        <p className={styles.progressNote}>
+          Edit this legacy consistency goal to choose a weekly target and duration. Achievement is
+          unavailable until you confirm them.
+        </p>
+      )}
+      {goal.type === 'PERFORMANCE' && !goal.targetTime && (
+        <p className={styles.progressNote}>
+          Edit this legacy performance goal to set a target time. Achievement is unavailable until
+          you confirm it.
+        </p>
+      )}
       {progress.surfaceUnknownRunCount > 0 && (
         <p className={styles.progressNote}>
           {progress.surfaceUnknownRunCount}{' '}

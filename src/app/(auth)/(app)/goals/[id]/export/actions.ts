@@ -15,12 +15,7 @@ import {
   PlanExportValidationError,
   exportValidationMessage,
 } from '@/server/plans/exchange/export-errors'
-import {
-  PlanConflictError,
-  PlanStateError,
-  RefreshGoalConflictError,
-  RefreshWindowError,
-} from '@/server/plans/transaction'
+import { PlanConflictError, PlanStateError, RefreshWindowError } from '@/server/plans/transaction'
 
 async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
   try {
@@ -36,7 +31,7 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
       return { success: false as const, error: 'This account is unavailable.' }
     if (error instanceof OwnedResourceNotFoundError)
       return { success: false as const, error: 'Goal or draft not found.' }
-    if (error instanceof RefreshGoalConflictError || error instanceof RefreshWindowError)
+    if (error instanceof RefreshWindowError)
       return { success: false as const, error: error.message }
     if (error instanceof PlanConflictError)
       return {

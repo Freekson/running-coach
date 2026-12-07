@@ -63,10 +63,15 @@ export function PlanHistoryScreen({
   const { revision } = data
   const current = revision.id === data.currentRevisionId
   const date = (value: string) => formatLocalDate(value, locale)
-  const weeks = Math.ceil(
-    (Date.parse(revision.macroPlan.endDate) - Date.parse(revision.macroPlan.startDate) + 86400000) /
-      604800000,
-  )
+  const weeks =
+    'endDate' in revision.macroPlan
+      ? Math.ceil(
+          (Date.parse(revision.macroPlan.endDate) -
+            Date.parse(revision.macroPlan.startDate) +
+            86400000) /
+            604800000,
+        )
+      : null
   const sessions = revision.workouts.filter(
     (workout) =>
       !workout.cancelled &&
@@ -156,14 +161,26 @@ export function PlanHistoryScreen({
         </p>
         <dl className={review.overview}>
           <div>
-            <dt>Full plan</dt>
+            <dt>{weeks === null ? 'Estimated horizon' : 'Legacy strategy period'}</dt>
             <dd>
-              {weeks} {weeks === 1 ? 'week' : 'weeks'}
+              {'endDate' in revision.macroPlan
+                ? `${weeks} ${weeks === 1 ? 'week' : 'weeks'}`
+                : revision.macroPlan.estimatedHorizon
+                  ? `Estimated ${revision.macroPlan.estimatedHorizon.minWeeks}–${revision.macroPlan.estimatedHorizon.maxWeeks} weeks`
+                  : 'Estimate unavailable'}
               <small>
-                {date(revision.macroPlan.startDate)} – {date(revision.macroPlan.endDate)}
+                {'endDate' in revision.macroPlan
+                  ? `${date(revision.macroPlan.startDate)} – ${date(revision.macroPlan.endDate)}`
+                  : `Starts ${date(revision.macroPlan.startDate)} · estimates may change`}
               </small>
             </dd>
           </div>
+          {revision.constraints.eventDate && (
+            <div>
+              <dt>Confirmed event</dt>
+              <dd>{date(revision.constraints.eventDate)}</dd>
+            </div>
+          )}
           <div>
             <dt>Training schedule</dt>
             <dd>{revision.constraints.sessionsPerWeek} sessions/week</dd>
@@ -188,6 +205,16 @@ export function PlanHistoryScreen({
         <details className={review.prose}>
           <summary>Read training strategy</summary>
           <p>{revision.macroPlan.strategy}</p>
+          {'confidence' in revision.macroPlan && (
+            <>
+              <p>Estimate confidence: {revision.macroPlan.confidence}</p>
+              <ul>
+                {revision.macroPlan.unknowns.map((unknown, index) => (
+                  <li key={index}>{unknown}</li>
+                ))}
+              </ul>
+            </>
+          )}
         </details>
       </Card>
       <Card as="section" className={styles.card} aria-labelledby="saved-plan-schedule">

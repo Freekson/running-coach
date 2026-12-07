@@ -1,3 +1,6 @@
+import { z } from 'zod'
+import { legacyGoalInputSchema } from '@/lib/goals'
+import { legacyMacroPlanSchema, adaptiveMacroPlanSchema } from '@/schemas/plan-content.v1'
 import { Prisma } from '@prisma/client'
 import { addHealthDays } from '@/lib/health-history'
 import type { OwnerContext } from '@/server/authorization/ownership'
@@ -10,6 +13,59 @@ import type { HistoryCoverage } from '@/schemas/training-context.v1'
 import { buildTrainingEvidence, type EvidenceActivity } from './evidence'
 
 export const fixtureNow = new Date('2026-11-15T03:00:00Z')
+export function adaptiveMacroFixture(
+  startDate = '2026-11-16',
+): z.infer<typeof adaptiveMacroPlanSchema> {
+  return {
+    startDate,
+    strategy: 'Progress gradually; reassess after the next detailed block.',
+    estimatedHorizon: null,
+    confidence: 'unknown',
+    unknowns: ['Current capacity needs more recorded observations.'],
+    phases: [
+      {
+        label: 'Build a sustainable base',
+        notes: 'Easy running with recovery.',
+        estimatedDuration: null,
+        readinessCriteria: 'Consistent comfortable sessions without increasing discomfort.',
+      },
+    ],
+  }
+}
+export function initialV2Fixture(owner: OwnerContext) {
+  const legacy = initialFixture(owner)
+  const { targetDate, ...goal } = legacy.goal
+  void targetDate
+  return exchangeRequestSchema.parse({
+    ...legacy,
+    schemaVersion: 2,
+    goal: { ...goal, durationWeeks: null },
+  })
+}
+export function initialV2ResponseFixture() {
+  return {
+    ...initialResponseFixture(),
+    schemaVersion: 2 as const,
+    macroPlan: adaptiveMacroFixture(),
+  }
+}
+export function refreshV2Fixture(owner: OwnerContext) {
+  const legacy = refreshFixture(owner)
+  const { targetDate, ...goal } = legacy.goal
+  void targetDate
+  return exchangeRequestSchema.parse({
+    ...legacy,
+    schemaVersion: 2,
+    goal: { ...goal, durationWeeks: null },
+  })
+}
+export function refreshV2ResponseFixture() {
+  return {
+    ...refreshResponseFixture(),
+    schemaVersion: 2 as const,
+    macroPlan: adaptiveMacroFixture(),
+  }
+}
 export function fixtureId(index: number) {
   return '00000000-0000-4000-8000-' + index.toString().padStart(12, '0')
 }
@@ -75,8 +131,8 @@ export function initialFixture(
   owner: OwnerContext,
   records: EvidenceActivity[] = [],
   status: HistoryCoverage['status'] = 'absent',
-): ExchangeRequest {
-  return exchangeRequestSchema.parse({
+): ExchangeRequest & { goal: z.infer<typeof legacyGoalInputSchema> } {
+  return exchangeRequestSchema.and(z.object({ goal: legacyGoalInputSchema })).parse({
     schemaVersion: 1,
     requestId: fixtureId(100),
     mode: 'initial',
@@ -128,7 +184,10 @@ export function initialFixture(
     },
   })
 }
-export function initialResponseFixture(): Extract<ExchangeResponse, { mode: 'initial' }> {
+export function initialResponseFixture(): Omit<
+  Extract<ExchangeResponse, { mode: 'initial' }>,
+  'macroPlan'
+> & { macroPlan: z.infer<typeof legacyMacroPlanSchema> } {
   return {
     schemaVersion: 1,
     requestId: fixtureId(100),
@@ -158,10 +217,12 @@ export function initialResponseFixture(): Extract<ExchangeResponse, { mode: 'ini
     warnings: ['Recorded history may be incomplete. Explicit review is required.'],
   }
 }
-export function refreshFixture(owner: OwnerContext): ExchangeRequest {
+export function refreshFixture(
+  owner: OwnerContext,
+): ExchangeRequest & { goal: z.infer<typeof legacyGoalInputSchema> } {
   const initial = initialFixture(owner, [runFixture(owner.userId)], 'sufficient')
   const response = initialResponseFixture()
-  return exchangeRequestSchema.parse({
+  return exchangeRequestSchema.and(z.object({ goal: legacyGoalInputSchema })).parse({
     ...initial,
     mode: 'refresh',
     trainingContext: {
@@ -215,7 +276,10 @@ export function refreshFixture(owner: OwnerContext): ExchangeRequest {
     allowedCreateWorkoutIds: [fixtureId(203)],
   })
 }
-export function refreshResponseFixture(): ExchangeResponse {
+export function refreshResponseFixture(): Omit<
+  Extract<ExchangeResponse, { mode: 'refresh' }>,
+  'macroPlan'
+> & { macroPlan: z.infer<typeof legacyMacroPlanSchema> } {
   const response = initialResponseFixture()
   return {
     schemaVersion: response.schemaVersion,

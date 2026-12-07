@@ -10,7 +10,7 @@ export const scheduledPlanWorkoutSchema = z.strictObject({
   definition: workoutDefinitionSchema,
   cancelled: z.boolean().default(false),
 })
-export const macroPlanSchema = z.strictObject({
+export const legacyMacroPlanSchema = z.strictObject({
   startDate: localDateSchema,
   endDate: localDateSchema,
   strategy: z.string().trim().min(1).max(10000),
@@ -26,6 +26,36 @@ export const macroPlanSchema = z.strictObject({
     .min(1)
     .max(200),
 })
+const estimateSchema = z
+  .strictObject({
+    minWeeks: z.number().int().min(1).max(520),
+    maxWeeks: z.number().int().min(1).max(520),
+  })
+  .refine((value) => value.minWeeks <= value.maxWeeks, 'Estimated duration must be ordered')
+export const adaptiveMacroPlanSchema = z.strictObject({
+  startDate: localDateSchema,
+  strategy: z.string().trim().min(1).max(10000),
+  estimatedHorizon: estimateSchema.nullable(),
+  confidence: z.enum(['low', 'moderate', 'high', 'unknown']),
+  unknowns: z.array(z.string().trim().min(1).max(1000)).max(20),
+  phases: z
+    .array(
+      z.strictObject({
+        label: z.string().trim().min(1).max(160),
+        notes: z.string().max(4000),
+        estimatedDuration: estimateSchema.nullable(),
+        readinessCriteria: z.string().trim().min(1).max(2000),
+      }),
+    )
+    .min(1)
+    .max(30),
+})
+export const macroPlanSchema = z.union([legacyMacroPlanSchema, adaptiveMacroPlanSchema])
+export function isLegacyMacro(
+  macro: z.infer<typeof macroPlanSchema>,
+): macro is z.infer<typeof legacyMacroPlanSchema> {
+  return 'endDate' in macro
+}
 export const dateWindowSchema = z
   .strictObject({ startDate: localDateSchema, endDate: localDateSchema })
   .refine((window) => window.startDate <= window.endDate, {
@@ -33,7 +63,7 @@ export const dateWindowSchema = z
     message: 'Observation window must be ordered',
   })
 export const planContentSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
   macroPlan: macroPlanSchema,
   detailWindow: dateWindowSchema,
   workouts: z.array(scheduledPlanWorkoutSchema).max(200),

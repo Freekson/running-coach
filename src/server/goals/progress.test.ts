@@ -32,7 +32,9 @@ const goal: GoalRecord = {
   targetTimeSeconds: 36000,
   targetCount: null,
   measurementWindow: null,
-  targetDate: null,
+  durationWeeks: null,
+  measurementStartedAt: '2026-01-01T00:00:00Z',
+  legacyTargetDate: null,
   surface: 'ANY',
   elevationGainM: null,
 }
@@ -44,6 +46,31 @@ const run: GoalActivity = {
   elapsedSeconds: 36500,
   elevationGainM: 2400,
 }
+
+it('recognizes a historical qualifying volume week without combining different weeks or counting pre-anchor runs', () => {
+  const volume: GoalRecord = {
+    ...goal,
+    type: 'VOLUME',
+    distanceMeters: 50000,
+    targetTimeSeconds: null,
+    measurementWindow: 'WEEK',
+    measurementStartedAt: '2026-11-02T00:00:00Z',
+  }
+  const at = new Date('2026-11-23T12:00:00Z')
+  const activity = (day: string, distanceMeters: number): GoalActivity => ({
+    ...run,
+    startedAt: new Date(`${day}T12:00:00Z`),
+    distanceMeters,
+  })
+  const measure = (activities: GoalActivity[]) =>
+    calculateGoalProgress(volume, activities, 'UTC', at, { includePastVolumePeriods: true })
+  expect(measure([activity('2026-11-03', 50000)]).achieved).toBe(true)
+  expect(measure([activity('2026-11-03', 25000), activity('2026-11-10', 25000)]).achieved).toBe(
+    false,
+  )
+  expect(measure([activity('2026-10-31', 50000)]).achieved).toBe(false)
+  expect(measure([activity('2026-11-24', 50000)]).achieved).toBe(false)
+})
 const calculate = (
   patch: Partial<GoalRecord> = {},
   runs: GoalActivity[] = [run],
@@ -78,18 +105,6 @@ describe('goal progress calculations', () => {
             targetTimeSeconds: null,
           },
           [{ ...run, distanceMeters: percent * 1000 }],
-        ).percent,
-      ).toBe(percent)
-      expect(
-        calculate(
-          {
-            type: 'CONSISTENCY',
-            measurementWindow: 'MONTH',
-            distanceMeters: null,
-            targetCount: 100,
-            targetTimeSeconds: null,
-          },
-          Array.from({ length: percent }, () => run),
         ).percent,
       ).toBe(percent)
     },
@@ -135,26 +150,40 @@ describe('goal progress calculations', () => {
     ])
       expect(calculate(patch, [{ ...run, ...change }]).achieved).toBe(false)
   })
-  it('uses Monday boundaries in the athlete timezone, ignoring other sports and future runs', () => {
+  it('requires complete consecutive weeks, counts a day once and uses the athlete-local anchor', () => {
+    const patch: Partial<GoalRecord> = {
+      type: 'CONSISTENCY',
+      distanceMeters: null,
+      targetTimeSeconds: null,
+      targetCount: 1,
+      measurementWindow: 'WEEK',
+      durationWeeks: 2,
+      measurementStartedAt: '2026-10-25T15:00:00Z',
+    }
+    const first = { ...run, startedAt: new Date('2026-10-25T15:00:00Z') }
+    const second = { ...run, startedAt: new Date('2026-11-01T15:00:00Z') }
+    expect(
+      calculate(patch, [first, first], 'Asia/Tokyo', new Date('2026-11-01T15:00:00Z')),
+    ).toMatchObject({ from: '2026-10-26', percent: 50, achieved: false })
+    expect(
+      calculate(patch, [first, second], 'Asia/Tokyo', new Date('2026-11-08T15:00:00Z')),
+    ).toMatchObject({ percent: 100, achieved: true })
     expect(
       calculate(
-        {
-          type: 'CONSISTENCY',
-          targetTimeSeconds: null,
-          distanceMeters: null,
-          targetCount: 4,
-          measurementWindow: 'WEEK',
-        },
-        [
-          run,
-          { ...run, startedAt: new Date('2026-11-08T15:00:00Z') },
-          { ...run, startedAt: new Date('2026-11-08T14:59:59Z') },
-          { ...run, sportType: 'CYCLING' },
-          { ...run, startedAt: new Date('2026-11-14T06:00:01Z') },
-        ],
+        { ...patch, targetCount: 2 },
+        [first, first, second, second],
         'Asia/Tokyo',
-      ),
-    ).toMatchObject({ from: '2026-11-09', runCount: 2, percent: 50 })
+        new Date('2026-11-08T15:00:00Z'),
+      ).achieved,
+    ).toBe(false)
+    expect(
+      calculate(
+        patch,
+        [first, { ...second, elapsedSeconds: null }],
+        'Asia/Tokyo',
+        new Date('2026-11-08T15:00:00Z'),
+      ).achieved,
+    ).toBe(false)
   })
   it.each([
     ['MONTH', '2026-11-01', '2026-10-31T23:59:59Z'],
@@ -189,67 +218,48 @@ describe('goal progress calculations', () => {
       ),
     ).toMatchObject({ distanceMeters: 0.3, percent: 50, achieved: false })
   })
-  it('includes the full deadline day, freezes its period and distinguishes today from overdue', () => {
-    expect(
-      calculate(
-        {
-          type: 'VOLUME',
-          measurementWindow: 'MONTH',
-          targetTimeSeconds: null,
-          distanceMeters: 100000,
-          targetDate: '2026-10-31',
-        },
-        [
-          run,
-          { ...run, startedAt: new Date('2026-10-31T14:59:59Z') },
-          { ...run, startedAt: new Date('2026-10-31T15:00:00Z') },
-        ],
-        'Asia/Tokyo',
-      ),
-    ).toMatchObject({
-      from: '2026-10-01',
-      through: '2026-10-31',
+  it('ignores legacy deadlines and excludes volume before goal creation', () => {
+    const result = calculate(
+      {
+        type: 'VOLUME',
+        targetTimeSeconds: null,
+        distanceMeters: 100000,
+        measurementWindow: 'MONTH',
+        legacyTargetDate: '2026-10-31',
+        measurementStartedAt: '2026-11-11T15:00:00Z',
+      },
+      [run, { ...run, startedAt: new Date('2026-11-11T14:59:59Z') }],
+      'Asia/Tokyo',
+    )
+    expect(result).toMatchObject({
+      from: '2026-11-12',
+      through: '2026-11-14',
       runCount: 1,
-      status: 'OVERDUE',
-      daysRemaining: -14,
-    })
-    expect(calculate({ targetDate: '2026-11-14' })).toMatchObject({
       status: 'ACTIVE',
-      daysRemaining: 0,
+      daysRemaining: null,
     })
-    expect(calculate({ targetDate: '2026-11-15' }).daysRemaining).toBe(1)
-    expect(calculate({ targetDate: '2026-11-13' }).status).toBe('OVERDUE')
   })
   it('prefers achieved over overdue and archived over achieved', () => {
-    const patch = { targetDate: '2026-11-13', targetTimeSeconds: 37000 }
+    const patch = { legacyTargetDate: '2026-11-13', targetTimeSeconds: 37000 }
     expect(calculate(patch).status).toBe('ACHIEVED')
     expect(calculate({ ...patch, archived: true })).toMatchObject({
       status: 'ARCHIVED',
       achieved: true,
     })
   })
-  it('counts calendar days through DST and resets a recurring goal at its next period', () => {
+  it('anchors volume at the local creation day across DST', () => {
     expect(
       calculate(
-        { targetDate: '2026-11-02' },
-        [],
+        {
+          type: 'VOLUME',
+          distanceMeters: 100000,
+          measurementWindow: 'MONTH',
+          measurementStartedAt: '2026-11-01T04:30:00Z',
+        },
+        [run],
         'America/New_York',
-        new Date('2026-10-31T12:00:00Z'),
-      ).daysRemaining,
-    ).toBe(2)
-    const patch: Partial<GoalRecord> = {
-      type: 'CONSISTENCY',
-      distanceMeters: null,
-      targetTimeSeconds: null,
-      targetCount: 1,
-      measurementWindow: 'WEEK',
-    }
-    expect(calculate(patch).achieved).toBe(true)
-    expect(calculate(patch, [run], 'UTC', new Date('2026-11-16T12:00:00Z'))).toMatchObject({
-      from: '2026-11-16',
-      runCount: 0,
-      achieved: false,
-    })
+      ).from,
+    ).toBe('2026-11-01')
   })
 })
 
@@ -267,7 +277,12 @@ describe('owner-scoped progress reads', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     db.goals.mockResolvedValue([
-      { ...goal, distanceMeters: new Prisma.Decimal(goal.distanceMeters!), targetDate: null },
+      {
+        ...goal,
+        distanceMeters: new Prisma.Decimal(goal.distanceMeters!),
+        createdAt: new Date(goal.measurementStartedAt!),
+        targetDate: null,
+      },
     ])
     db.profile.mockResolvedValue({ preferredTimezone: 'Asia/Tokyo' })
     db.connection.mockResolvedValue({ externalAccountId: 'account-a' })
@@ -282,14 +297,51 @@ describe('owner-scoped progress reads', () => {
   })
   it('uses the browser fallback for local deadlines only when the profile has no preference', async () => {
     const at = new Date('2026-12-31T23:30:00Z')
-    const deadline = { ...goal, targetDate: '2026-12-31' }
+    const deadline = { ...goal, legacyTargetDate: '2026-12-31' }
     db.rows.mockResolvedValue([])
     const preferred = await withGoalProgress(other, [deadline], at, undefined, 'America/New_York')
-    expect(preferred[0].progress).toMatchObject({ timezone: 'Asia/Tokyo', daysRemaining: -1 })
+    expect(preferred[0].progress).toMatchObject({ timezone: 'Asia/Tokyo', daysRemaining: null })
     db.profile.mockResolvedValue(null)
     const fallback = await withGoalProgress(other, [deadline], at, undefined, 'America/New_York')
-    expect(fallback[0].progress).toMatchObject({ timezone: 'America/New_York', daysRemaining: 0 })
+    expect(fallback[0].progress).toMatchObject({
+      timezone: 'America/New_York',
+      daysRemaining: null,
+    })
     expect(db.profile.mock.calls[0][0].where).toEqual({ userId: other.userId })
+  })
+  it('keeps approved Plan measurement weeks stable after a profile timezone change', async () => {
+    const volume: GoalRecord = {
+      ...goal,
+      type: 'VOLUME',
+      distanceMeters: 50000,
+      targetTimeSeconds: null,
+      measurementWindow: 'WEEK',
+    }
+    db.rows.mockResolvedValue(
+      ['2026-11-16T12:00:00Z', '2026-11-22T23:30:00Z'].map((start) => ({
+        startedAt: new Date(start),
+        sportType: 'RUNNING',
+        surfaceType: 'ROAD',
+        sourceProvider: 'MANUAL',
+        sourceSportType: null,
+        distanceMeters: new Prisma.Decimal(25000),
+        elapsedMs: BigInt(7200000),
+        elevationGainMeters: null,
+      })),
+    )
+    const at = new Date('2026-11-23T12:00:00Z')
+    for (const preferredTimezone of ['UTC', 'Europe/Berlin']) {
+      db.profile.mockResolvedValue({ preferredTimezone })
+      const [measured] = await withGoalProgress(owner, [volume], at, undefined, 'UTC', {
+        includePastVolumePeriods: true,
+        measurementTimezone: 'UTC',
+      })
+      expect(measured.progress).toMatchObject({ timezone: 'UTC', achieved: true })
+    }
+    const [liveGoal] = await withGoalProgress(owner, [volume], at, undefined, 'UTC', {
+      includePastVolumePeriods: true,
+    })
+    expect(liveGoal.progress).toMatchObject({ timezone: 'Europe/Berlin', achieved: false })
   })
   it('bounds periodic goal queries to their earliest local start and final deadline', async () => {
     await withGoalProgress(
@@ -300,14 +352,13 @@ describe('owner-scoped progress reads', () => {
           type: 'VOLUME',
           targetTimeSeconds: null,
           measurementWindow: 'MONTH',
-          targetDate: '2026-10-31',
+          legacyTargetDate: '2026-10-31',
         },
       ],
       now,
     )
     expect(db.rows.mock.calls[0][0].where.AND[1].startedAt).toEqual({
-      gte: new Date('2026-09-30T15:00:00Z'),
-      lt: new Date('2026-10-31T15:00:00Z'),
+      gte: new Date('2026-10-31T15:00:00Z'),
       lte: now,
     })
   })

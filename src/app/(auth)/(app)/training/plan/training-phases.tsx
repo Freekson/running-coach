@@ -13,7 +13,7 @@ export function TrainingPhases({
   headingId,
   description,
 }: {
-  phases: PlanContent['macroPlan']['phases']
+  phases: PlanContent['macroPlan']['phases'][number][]
   today?: string
   headingId: string
   description?: string
@@ -36,7 +36,8 @@ export function TrainingPhases({
       {description && <p>{description}</p>}
       <ol className={styles.phases} aria-labelledby={headingId}>
         {phases.map((phase, index) => {
-          const current = !!today && phase.startDate <= today && today <= phase.endDate
+          const current =
+            'startDate' in phase && !!today && phase.startDate <= today && today <= phase.endDate
           const header = (
             <>
               <span className={styles.number} aria-hidden="true">
@@ -52,20 +53,21 @@ export function TrainingPhases({
                   )}
                 </span>
                 <span className={styles.dates}>
-                  {dates.formatRange(
-                    new Date(`${phase.startDate}T00:00:00Z`),
-                    new Date(`${phase.endDate}T00:00:00Z`),
-                  )}
+                  {'startDate' in phase
+                    ? dates.formatRange(
+                        new Date(`${phase.startDate}T00:00:00Z`),
+                        new Date(`${phase.endDate}T00:00:00Z`),
+                      )
+                    : phase.estimatedDuration
+                      ? `Estimated ${phase.estimatedDuration.minWeeks}–${phase.estimatedDuration.maxWeeks} weeks`
+                      : 'Estimate unavailable'}
                 </span>
               </span>
             </>
           )
           return (
-            <li
-              key={`${phase.startDate}:${phase.endDate}`}
-              className={current ? styles.current : undefined}
-            >
-              {phase.notes.trim() ? (
+            <li key={index} className={current ? styles.current : undefined}>
+              {phase.notes.trim() || 'readinessCriteria' in phase ? (
                 <details className={styles.phase} open={current}>
                   <summary className={styles.summary}>
                     {header}
@@ -76,7 +78,10 @@ export function TrainingPhases({
                       aria-hidden="true"
                     />
                   </summary>
-                  <p className={styles.notes}>{phase.notes}</p>
+                  <p className={styles.notes}>
+                    {phase.notes}
+                    {'readinessCriteria' in phase && <> · {phase.readinessCriteria}</>}
+                  </p>
                 </details>
               ) : (
                 <div className={styles.phase}>

@@ -4,6 +4,7 @@ import { Button } from '../Button'
 import { DateField } from '../DateField'
 import { Select } from '../Select'
 import { FormField } from '.'
+import { InfoTooltip } from '../InfoTooltip'
 
 const meta = {
   title: 'UI/FormField',
@@ -22,6 +23,11 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
 export const WithHint: Story = { args: { hint: 'Use the address from your invitation.' } }
+export const WithTooltip: Story = {
+  args: {
+    labelAction: <InfoTooltip label="About this field">Additional field guidance.</InfoTooltip>,
+  },
+}
 export const Optional: Story = {
   args: { id: 'description', name: 'description', label: 'Description', optional: true },
 }

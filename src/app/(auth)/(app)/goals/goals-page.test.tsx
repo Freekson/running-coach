@@ -35,6 +35,7 @@ import { OwnedResourceNotFoundError } from '@/server/authorization/ownership'
 import { renderGoalsPage } from './goals-page'
 import { AccountUnavailable } from '../account-unavailable'
 import { GoalReadOnlyError } from '@/server/goals/goals'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -70,8 +71,11 @@ it('rejects malformed IDs before querying and shows a safe read error', async ()
   expect(listGoals).not.toHaveBeenCalled()
   listGoals.mockRejectedValueOnce(new Error('private SQL text'))
   const result = await renderGoalsPage()
-  expect(JSON.stringify(result)).toContain('Goals unavailable')
-  expect(JSON.stringify(result)).not.toContain('private SQL text')
+  const markup = renderToStaticMarkup(result)
+  expect(markup).toContain('Goals unavailable')
+  expect(markup).toContain('Your saved goals have not changed.')
+  expect(markup).toContain('href="/goals"')
+  expect(markup).not.toContain('private SQL text')
 })
 
 it('does not expose a direct edit dialog for a read-only goal', async () => {

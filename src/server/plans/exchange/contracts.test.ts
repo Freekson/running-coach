@@ -87,7 +87,7 @@ describe('RUN-34 versioned initial/refresh contracts', () => {
   })
   it('rejects unsupported schema versions, enum values, nested malformed steps and provider keys with typed paths', () => {
     const request = initialFixture(owner)
-    expect(paths(exchangeRequestSchema, { ...request, schemaVersion: 2 })).toContain(
+    expect(paths(exchangeRequestSchema, { ...request, schemaVersion: 999 })).toContain(
       'schemaVersion',
     )
     const report = {

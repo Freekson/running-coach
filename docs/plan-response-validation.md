@@ -1,5 +1,7 @@
 # Plan response validation and repair (RUN-36)
 
+RUN-100 supersedes the deadline and fixed macro-end assumptions below. See [deadline-free Goals, adaptive contracts and migration](adaptive-goals-and-plan-horizons.md) for current behavior; dated v1 examples remain historical compatibility references.
+
 `src/server/plans/exchange/import.ts` exposes `previewPlanImport(owner, command,
 jsonText)`. The command selects `goalId`, `draftId` and the issued `requestId`;
 ownership comes exclusively from a verified server session. The server action at

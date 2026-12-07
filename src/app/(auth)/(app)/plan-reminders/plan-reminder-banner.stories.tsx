@@ -4,6 +4,7 @@ import type { PlanReminderResult } from '@/lib/plan-reminders'
 import { fn } from 'storybook/test'
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime'
 import { ToastProvider } from '@/components/ui/Toast'
+import { PlanRemindersUnavailable } from './plan-reminders-unavailable'
 
 const router = {
   back: fn(),
@@ -22,7 +23,7 @@ const meta = {
     (Story) => (
       <AppRouterContext.Provider value={router}>
         <ToastProvider>
-          <main id="main-content" tabIndex={-1}>
+          <main id="main-content" tabIndex={-1} style={{ width: '100%' }}>
             <Story />
           </main>
         </ToastProvider>
@@ -46,6 +47,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const Due: Story = {}
+export const Unavailable: Story = { render: () => <PlanRemindersUnavailable /> }
 export const Exhausted: Story = { args: { reminder: { ...meta.args.reminder, exhausted: true } } }
 export const RefreshDeadlinePassed: Story = {
   args: { reminder: { ...meta.args.reminder, nextAction: 'review-plan' } },

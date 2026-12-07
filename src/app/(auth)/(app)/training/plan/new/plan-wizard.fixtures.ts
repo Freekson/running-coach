@@ -1,5 +1,5 @@
-import packet from '@/../docs/fixtures/plan-exchange-v1/initial.package.json'
-import responseJson from '@/../docs/fixtures/plan-exchange-v1/initial.response.json'
+import packet from '@/../docs/fixtures/plan-exchange-v2/initial.package.json'
+import responseJson from '@/../docs/fixtures/plan-exchange-v2/initial.response.json'
 import type { GoalRecord } from '@/lib/goals'
 import { defaultExportConsent, type ExportSetup } from '@/lib/plan-export'
 import type { PlanImportResult } from '@/lib/plan-import'
@@ -12,12 +12,13 @@ const response = exchangeResponseSchema.parse(responseJson)
 export const wizardOwner = '00000000-0000-4000-8000-000000000900'
 export const wizardGoal: GoalRecord = {
   ...request.goal,
+  durationWeeks: null,
   id: '00000000-0000-4000-8000-000000000102',
   archived: false,
 }
 export const wizardSetup: ExportSetup = {
   goalName: wizardGoal.name,
-  goalDate: wizardGoal.targetDate,
+  goalDate: null,
   draftId: request.draft.draftId,
   version: 0,
   constraints: request.draft.constraints,

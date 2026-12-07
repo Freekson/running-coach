@@ -16,6 +16,7 @@ import {
   saveGeneratedPlan,
   validateGeneratedPlan,
   lockPlannedWorkout,
+  getTrainingPlan,
 } from '@/server/plans/revisions'
 import { endTrainingPlan } from '@/server/plans/lifecycle'
 import { constraintsFixture, contentFixture } from '@/server/plans/fixtures'
@@ -140,6 +141,24 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
           workoutId: content.workouts[0].workoutId,
           completed: true,
         })
+        // A workout checkmark alone does not establish Goal achievement.
+        expect((await getTrainingPlan(athlete.owner, completedId)).status).toBe('ACTIVE')
+        const startedAt = new Date()
+        await prisma.activity.create({
+          data: {
+            userId: athlete.owner.userId,
+            sourceProvider: 'MANUAL',
+            sportType: 'RUNNING',
+            startedAt,
+            listStartedAt: startedAt,
+            distanceMeters: 5000,
+            elapsedMs: BigInt(1500000),
+          },
+        })
+        expect(await getTrainingPlan(athlete.owner, completedId)).toMatchObject({
+          status: 'COMPLETED',
+          completionSource: 'AUTO',
+        })
       } else {
         canceledId = revision.planId
         revisionId = revision.id
@@ -206,6 +225,7 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
     expect((await foreignGoal.text()).includes(`${prefix} private goal`)).toBe(false)
     for (const path of [
       `/training/plan/${canceledId}`,
+      `/training/plan/${completedId}`,
       `/training/plan/new?goalId=${goalId}&draftId=${draftId}`,
     ]) {
       const response = await request(path, admin.cookie)
@@ -220,12 +240,8 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
       const response = await request(`/training/plan/${id}`, athlete.cookie)
       expect(response.status).toBe(200)
       const html = await response.text()
-      expect(
-        html
-          .replace(/<[^>]*>/g, ' ')
-          .replace(/\s+/g, ' ')
-          .includes(outcome),
-      ).toBe(true)
+      const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+      expect(text).toContain(outcome)
       expect(html.includes('>Update plan<')).toBe(false)
     }
     const path = `/training/plan/new?goalId=${goalId}&draftId=${draftId}`

@@ -24,12 +24,23 @@ export const planConstraintsSchema = z
     availableWeekdays: availableWeekdaysSchema,
     maxSessionMinutes: z.number().int().min(5).max(1440).nullable(),
     startDate: localDateSchema.nullable(),
+    eventDate: localDateSchema.nullable().optional(),
     timezone: timezoneSchema,
   })
   .refine((constraints) => constraints.sessionsPerWeek <= constraints.availableWeekdays.length, {
     path: ['availableWeekdays'],
     message: 'Choose at least as many weekdays as sessions per week',
   })
+  .refine(
+    (constraints) =>
+      !constraints.eventDate ||
+      !constraints.startDate ||
+      constraints.eventDate >= constraints.startDate,
+    {
+      path: ['eventDate'],
+      message: 'Event date must be on or after the Plan start date',
+    },
+  )
 
 export type PlanConstraints = z.infer<typeof planConstraintsSchema>
 

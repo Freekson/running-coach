@@ -28,6 +28,24 @@ type Story = StoryObj<typeof meta>
 export const CurrentPhase: Story = {}
 export const FuturePlan: Story = { args: { today: '2026-12-06' } }
 export const ReadOnly: Story = { args: { today: undefined } }
+export const AdaptiveEstimates: Story = {
+  args: {
+    phases: [
+      {
+        label: 'Build sustainable training',
+        notes: 'Review after the next detailed block.',
+        estimatedDuration: { minWeeks: 4, maxWeeks: 8 },
+        readinessCriteria: 'Complete comfortable sessions consistently.',
+      },
+      {
+        label: 'Progress toward the outcome',
+        notes: '',
+        estimatedDuration: null,
+        readinessCriteria: 'Reassess from later recorded activity and feedback.',
+      },
+    ],
+  },
+}
 export const WithoutNotes: Story = {
   args: { phases: [{ ...trainingPhasesFixture[0], notes: '' }] },
 }

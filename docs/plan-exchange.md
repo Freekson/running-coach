@@ -1,5 +1,7 @@
 # Manual plan exchange v1 (RUN-34)
 
+RUN-100 supersedes the deadline and fixed macro-end assumptions below. See [deadline-free Goals, adaptive contracts and migration](adaptive-goals-and-plan-horizons.md) for current behavior; dated v1 examples remain historical compatibility references.
+
 RUN-34 defines the provider-neutral JSON boundary for manual ChatGPT generation
 and a possible future generation adapter. It adds no UI, provider reads/writes,
 automatic approval or database migration. RUN-35 owns owner-authorized export and

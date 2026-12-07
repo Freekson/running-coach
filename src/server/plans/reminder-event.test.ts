@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { planReminderEvent } from './reminder-event'
 import { constraintsFixture, contentFixture } from './fixtures'
+import { adaptiveMacroFixture } from './exchange/fixtures'
+import { addCalendarDays } from '@/lib/training-calendar'
 
 vi.mock('server-only', () => ({}))
 function plan() {
@@ -13,6 +15,50 @@ function plan() {
   }
 }
 const at = (date: string) => new Date(`${date}T12:00:00Z`)
+
+it.each([14, 21, 28])(
+  'reminds an open-ended %s-day block seven days before its detail ends',
+  (length) => {
+    const startDate = '2090-01-01'
+    const endDate = addCalendarDays(startDate, length - 1)
+    const due = addCalendarDays(endDate, -7)
+    const p = {
+      ...plan(),
+      snapshot: {
+        schemaVersion: 2,
+        macroPlan: adaptiveMacroFixture(startDate),
+        detailWindow: { startDate, endDate },
+        constraints: constraintsFixture,
+      },
+    }
+    expect(planReminderEvent(p, at(startDate))).toBeNull()
+    expect(planReminderEvent(p, at(addCalendarDays(due, -1)))).toBeNull()
+    expect(planReminderEvent(p, at(due))).toMatchObject({
+      refreshByDate: endDate,
+      nextAction: 'refresh',
+      exhausted: false,
+    })
+    expect(planReminderEvent(p, at(addCalendarDays(endDate, 1)))).toMatchObject({
+      refreshByDate: endDate,
+      nextAction: 'refresh',
+      exhausted: true,
+    })
+  },
+)
+
+it('uses the approved adaptive timezone at the seven-day reminder boundary', () => {
+  const p = {
+    ...plan(),
+    snapshot: {
+      schemaVersion: 2,
+      macroPlan: adaptiveMacroFixture('2090-01-01'),
+      detailWindow: { startDate: '2090-01-01', endDate: '2090-01-14' },
+      constraints: { ...constraintsFixture, timezone: 'Asia/Tokyo' },
+    },
+  }
+  expect(planReminderEvent(p, new Date('2090-01-06T14:59:59Z'))).toBeNull()
+  expect(planReminderEvent(p, new Date('2090-01-06T15:00:00Z'))).not.toBeNull()
+})
 
 it('becomes due exactly seven calendar days before the detail ends and stays due when exhausted', () => {
   const p = plan()
@@ -108,8 +154,8 @@ it('validates persisted dates and timezones without relying on workout count', (
   expect(() => planReminderEvent(p, at('2090-01-21'))).toThrow()
 })
 
-it('does not suggest a refresh rejected by a changed goal horizon', () => {
+it('keeps refresh available when legacy Goal metadata changes', () => {
   const p = plan()
   p.goalTargetDate = '2090-04-30'
-  expect(planReminderEvent(p, at('2090-01-21'))).toBeNull()
+  expect(planReminderEvent(p, at('2090-01-21'))).not.toBeNull()
 })

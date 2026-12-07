@@ -9,7 +9,7 @@ const goal: GoalInput = {
   targetTimeSeconds: 1500,
   targetCount: null,
   measurementWindow: null,
-  targetDate: null,
+  durationWeeks: null,
   surface: 'ANY',
   elevationGainM: null,
 }

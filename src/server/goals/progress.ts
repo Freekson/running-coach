@@ -4,7 +4,7 @@ import type { Prisma } from '@prisma/client'
 import type { GoalRecord } from '@/lib/goals'
 import type { GoalProgress, GoalWithProgress } from '@/lib/goal-progress'
 import { addHealthDays, healthLocalDay } from '@/lib/health-history'
-import { resolveAthleteTimezone } from '@/lib/plan-constraints'
+import { resolveAthleteTimezone, timezoneSchema } from '@/lib/plan-constraints'
 import { ownerId, type OwnerContext } from '@/server/authorization/ownership'
 import { activityReadScope } from '@/server/activity/visibility'
 import { activityDayBoundary } from '@/server/activity/history'
@@ -20,14 +20,22 @@ export type GoalActivity = {
   elevationGainM: number | null
 }
 
-function goalWindow(goal: GoalRecord, today: string) {
-  const through = goal.targetDate && goal.targetDate < today ? goal.targetDate : today
+function goalWindow(goal: GoalRecord, today: string, timezone: string) {
+  const through = today
   let from: string | null = null
   if (goal.measurementWindow === 'WEEK') {
     const weekday = new Date(`${through}T00:00:00Z`).getUTCDay()
     from = addHealthDays(through, -((weekday + 6) % 7))
   } else if (goal.measurementWindow === 'MONTH') from = `${through.slice(0, 7)}-01`
   else if (goal.measurementWindow === 'YEAR') from = `${through.slice(0, 4)}-01-01`
+  const anchor =
+    (goal.type === 'VOLUME' || goal.type === 'CONSISTENCY') && goal.measurementStartedAt
+      ? healthLocalDay(goal.measurementStartedAt, timezone)
+      : today
+  if (goal.type === 'CONSISTENCY') {
+    const weekday = new Date(`${anchor}T00:00:00Z`).getUTCDay()
+    from = addHealthDays(anchor, (8 - weekday) % 7)
+  } else if (goal.type === 'VOLUME') from = from && from > anchor ? from : anchor
   return { from, through }
 }
 
@@ -60,20 +68,32 @@ function calculatePreparedProgress(
   timezone: string,
   today: string,
 ): GoalProgress {
-  const { from, through } = goalWindow(goal, today)
+  const { from, through } = goalWindow(goal, today, timezone)
   let distanceMeters = 0
   let elevationGainM = 0
   let runCount = 0
   let surfaceUnknownRunCount = 0
   let bestTimeSeconds: number | null = null
   let completed = false
+  const weeklyRuns = new Map<string, Set<string>>()
   for (const activity of activities) {
     if (activity.date > through || (from !== null && activity.date < from)) continue
     if (goal.surface !== 'ANY' && activity.surfaceType !== goal.surface) {
       if (activity.surfaceType === null) surfaceUnknownRunCount++
       continue
     }
+    if (
+      goal.type === 'CONSISTENCY' &&
+      (!(activity.distanceMeters && activity.distanceMeters > 0) ||
+        !(activity.elapsedSeconds && activity.elapsedSeconds > 0))
+    )
+      continue
     runCount++
+    const weekday = new Date(`${activity.date}T00:00:00Z`).getUTCDay()
+    const week = addHealthDays(activity.date, -((weekday + 6) % 7))
+    const dates = weeklyRuns.get(week) ?? new Set<string>()
+    dates.add(activity.date)
+    weeklyRuns.set(week, dates)
     distanceMeters += activity.distanceMeters ?? 0
     elevationGainM += activity.elevationGainM ?? 0
     const enoughElevation =
@@ -95,6 +115,24 @@ function calculatePreparedProgress(
   }
   distanceMeters = Math.round(distanceMeters * 1000) / 1000
   elevationGainM = Math.round(elevationGainM * 100) / 100
+  // Only complete, consecutive anchored weeks count; multiple runs on one day count once.
+  let successfulWeeks = 0
+  if (
+    goal.type === 'CONSISTENCY' &&
+    from &&
+    goal.durationWeeks !== null &&
+    !goal.needsMeasurementRepair &&
+    goal.measurementWindow === 'WEEK' &&
+    goal.targetCount !== null &&
+    goal.targetCount <= 7
+  ) {
+    const weeks = goal.durationWeeks
+    for (let start = from; addHealthDays(start, 7) <= today; start = addHealthDays(start, 7)) {
+      successfulWeeks =
+        (weeklyRuns.get(start)?.size ?? 0) >= (goal.targetCount ?? 1) ? successfulWeeks + 1 : 0
+      if (successfulWeeks >= weeks) break
+    }
+  }
   const percent =
     goal.type === 'VOLUME'
       ? Math.min(
@@ -102,7 +140,9 @@ function calculatePreparedProgress(
           goal.elevationGainM ? completionPercent(elevationGainM, goal.elevationGainM, 100) : 100,
         )
       : goal.type === 'CONSISTENCY'
-        ? completionPercent(runCount, goal.targetCount!, 1)
+        ? goal.durationWeeks === null || goal.needsMeasurementRepair
+          ? 0
+          : completionPercent(successfulWeeks, goal.durationWeeks, 1)
         : null
   const achieved =
     percent !== null
@@ -113,25 +153,15 @@ function calculatePreparedProgress(
           bestTimeSeconds !== null &&
           bestTimeSeconds <= goal.targetTimeSeconds
   return {
-    status: goal.archived
-      ? 'ARCHIVED'
-      : achieved
-        ? 'ACHIEVED'
-        : goal.targetDate && goal.targetDate < today
-          ? 'OVERDUE'
-          : 'ACTIVE',
+    status: goal.archived ? 'ARCHIVED' : achieved ? 'ACHIEVED' : 'ACTIVE',
     timezone,
     from,
     through,
-    daysRemaining: goal.targetDate
-      ? Math.round(
-          (Date.parse(`${goal.targetDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) /
-            86_400_000,
-        )
-      : null,
+    daysRemaining: null,
     distanceMeters,
     elevationGainM,
     runCount,
+    ...(goal.type === 'CONSISTENCY' ? { completedWeeks: successfulWeeks } : {}),
     surfaceUnknownRunCount,
     bestTimeSeconds,
     percent,
@@ -140,17 +170,51 @@ function calculatePreparedProgress(
   }
 }
 
+type ProgressOptions = { includePastVolumePeriods?: boolean }
+type ReadProgressOptions = ProgressOptions & { measurementTimezone?: string }
+
+function measuredProgress(
+  goal: GoalRecord,
+  activities: ReturnType<typeof prepareActivities>,
+  timezone: string,
+  today: string,
+  options: ProgressOptions,
+) {
+  const current = calculatePreparedProgress(goal, activities, timezone, today)
+  if (goal.type !== 'VOLUME' || !options.includePastVolumePeriods || current.achieved)
+    return current
+  const periods = new Map<string, typeof activities>()
+  for (const activity of activities) {
+    const { from } = goalWindow(goal, activity.date, timezone)
+    if (!from || activity.date < from) continue
+    const period = periods.get(from) ?? []
+    period.push(activity)
+    periods.set(from, period)
+  }
+  for (const period of periods.values()) {
+    const through = period.reduce(
+      (last, activity) => (activity.date > last ? activity.date : last),
+      period[0].date,
+    )
+    const progress = calculatePreparedProgress(goal, period, timezone, through)
+    if (progress.achieved) return progress
+  }
+  return current
+}
+
 export function calculateGoalProgress(
   goal: GoalRecord,
   activities: readonly GoalActivity[],
   timezone: string,
   now: Date,
+  options: ProgressOptions = {},
 ): GoalProgress {
-  return calculatePreparedProgress(
+  return measuredProgress(
     goal,
     prepareActivities(activities, timezone, now),
     timezone,
     healthLocalDay(now.toISOString(), timezone),
+    options,
   )
 }
 
@@ -161,6 +225,7 @@ export async function withGoalProgress(
   now = new Date(),
   client?: Prisma.TransactionClient,
   browserTimezone?: string,
+  options: ReadProgressOptions = {},
 ): Promise<GoalWithProgress[]> {
   const userId = ownerId(owner)
   if (!goals.length) return []
@@ -169,9 +234,21 @@ export async function withGoalProgress(
     prisma.athleteProfile.findUnique({ where: { userId }, select: { preferredTimezone: true } }),
     activityReadScope(owner, prisma),
   ])
-  const timezone = resolveAthleteTimezone(profile?.preferredTimezone, browserTimezone)
+  const timezone =
+    options.measurementTimezone !== undefined
+      ? timezoneSchema.parse(options.measurementTimezone)
+      : resolveAthleteTimezone(profile?.preferredTimezone, browserTimezone)
   const today = healthLocalDay(now.toISOString(), timezone)
-  const windows = goals.map((goal) => goalWindow(goal, today))
+  const windows = goals.map((goal) => ({
+    ...goalWindow(goal, today, timezone),
+    ...(goal.type === 'VOLUME' && options.includePastVolumePeriods
+      ? {
+          from: goal.measurementStartedAt
+            ? healthLocalDay(goal.measurementStartedAt, timezone)
+            : today,
+        }
+      : {}),
+  }))
   const from = windows.some((window) => window.from === null)
     ? null
     : windows.reduce((first, window) => (window.from! < first ? window.from! : first), today)
@@ -226,6 +303,6 @@ export async function withGoalProgress(
   )
   return goals.map((goal) => ({
     ...goal,
-    progress: calculatePreparedProgress(goal, activities, timezone, today),
+    progress: measuredProgress(goal, activities, timezone, today, options),
   }))
 }

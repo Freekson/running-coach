@@ -32,6 +32,10 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
     })
     if (!issued) throw new PlanStateError()
     const request = exchangeRequestSchema.parse(issued.snapshot)
+    if (request.schemaVersion === 1)
+      throw new PlanStateError(
+        'Prepare a new version 2 request in this draft before approval. Your legacy response remains available for recovery.',
+      )
     const draft = await requireDraft(tx, owner, input.draftId)
     if (response.mode === 'initial' && (draft.planId || draft.baseRevisionId))
       throw new PlanConflictError()
@@ -39,7 +43,7 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
       throw new PlanStateError()
     const goal = await tx.goal.findFirstOrThrow({
       where: ownedWhere(owner, { id: input.goalId, archived: false }),
-      select: { updatedAt: true, targetDate: true },
+      select: { updatedAt: true },
     })
     const base = draft.baseRevisionId
       ? await tx.planRevision.findFirstOrThrow({
@@ -58,7 +62,7 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
       constraintsFromDraft(draft),
       new Date(),
       base ? z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan : undefined,
-      goal.targetDate?.toISOString().slice(0, 10) ?? null,
+      null,
     )
     const validated = await tx.planDraft.update({
       where: { id: draft.id, userId: owner.userId, version: result.preview.draftVersion },

@@ -1,7 +1,10 @@
 import 'server-only'
 import type { Prisma } from '@prisma/client'
 import { planSnapshotSchema } from '@/lib/plan-snapshot'
-import { addHealthDays } from '@/lib/health-history'
+import { addHealthDays, healthLocalDay } from '@/lib/health-history'
+import { goalInputSchema, legacyGoalInputSchema, type GoalRecord } from '@/lib/goals'
+import { withGoalProgress } from '@/server/goals/progress'
+import { goalRecordFromRow } from '@/server/goals/record'
 import { planUuidSchema } from '@/schemas/plan-content.v1'
 import {
   ownedIdWhere,
@@ -11,38 +14,37 @@ import {
   type OwnerContext,
 } from '@/server/authorization/ownership'
 import { planTransaction, PlanConflictError } from './transaction'
-import { workoutCompletionAt, type WorkoutCompletion } from './completion'
 
-/** A completed detail block is not a completed macro plan. Skips are not completion. */
-export function allPlanWorkoutsCompleted(
-  snapshot: unknown,
-  rows: readonly { workoutId: string; cancelled: boolean; workout: WorkoutCompletion }[],
-  approvedSnapshots: readonly unknown[] = [snapshot],
+/** Strategy estimates and workout checkmarks are never evidence of Goal achievement. */
+export function planCompletionReached(
+  goal: GoalRecord,
+  achieved: boolean,
+  startDate: string,
+  timezone: string,
+  now: Date,
 ) {
-  const parsed = planSnapshotSchema.safeParse(snapshot)
-  if (!parsed.success) return false
-  // A later block may be approved out of order. Reaching the last day alone
-  // does not prove that the intervening weeks were ever detailed and approved.
-  const windows = approvedSnapshots
-    .map((value) => planSnapshotSchema.safeParse(value))
-    .flatMap((result) => (result.success ? [result.data.detailWindow] : []))
-    .sort((a, b) => a.startDate.localeCompare(b.startDate))
-  let uncovered = parsed.data.macroPlan.startDate
-  for (const window of windows) {
-    if (window.endDate < uncovered) continue
-    if (window.startDate > uncovered) break
-    uncovered = addHealthDays(window.endDate, 1)
-    if (uncovered > parsed.data.macroPlan.endDate) break
-  }
-  if (uncovered <= parsed.data.macroPlan.endDate) return false
-  const skipped = new Set(parsed.data.skippedWorkoutIds ?? [])
-  const required = rows.filter((row) => !row.cancelled || skipped.has(row.workoutId))
+  if (goal.type !== 'CONSISTENCY') return achieved
   return (
-    required.length > 0 &&
-    required.every(
-      (row) => !row.cancelled && !skipped.has(row.workoutId) && !!workoutCompletionAt(row.workout),
-    )
+    !goal.needsMeasurementRepair &&
+    goal.durationWeeks !== null &&
+    healthLocalDay(now.toISOString(), timezone) >= addHealthDays(startDate, goal.durationWeeks * 7)
   )
+}
+
+function approvedGoal(snapshot: unknown, saved: GoalRecord): GoalRecord | null {
+  let parsed = goalInputSchema.safeParse(snapshot)
+  if (!parsed.success) {
+    const legacy = legacyGoalInputSchema.safeParse(snapshot)
+    if (!legacy.success) return null
+    const { targetDate, ...fields } = legacy.data
+    void targetDate
+    parsed = goalInputSchema.safeParse({
+      ...fields,
+      // A legacy consistency definition needs the owner's explicit duration repair.
+      durationWeeks: fields.type === 'CONSISTENCY' ? saved.durationWeeks : null,
+    })
+  }
+  return parsed.success ? { ...saved, ...parsed.data, needsMeasurementRepair: false } : null
 }
 
 /** Recompute only lifecycle metadata, in the same transaction as an outcome correction. */
@@ -61,20 +63,37 @@ export async function reconcilePlanCompletion(
   const plan = await tx.trainingPlan.findFirst({
     where: ownedIdWhere(owner, id),
     include: {
-      currentRevision: { include: { workouts: { include: { workout: true } } } },
-      revisions: { select: { snapshot: true } },
+      goal: true,
+      currentRevision: true,
+      revisions: { orderBy: { revisionNumber: 'asc' }, take: 1, select: { snapshot: true } },
     },
   })
   if (!plan) throw new OwnedResourceNotFoundError()
   if (plan.status === 'CANCELED') return
-  const complete =
-    !!plan.currentRevision &&
-    allPlanWorkoutsCompleted(
-      plan.currentRevision.snapshot,
-      plan.currentRevision.workouts,
-      plan.revisions.map((revision) => revision.snapshot),
+  const snapshot = planSnapshotSchema.safeParse(plan.currentRevision?.snapshot)
+  const initial = planSnapshotSchema.safeParse(plan.revisions[0]?.snapshot)
+  const goal = snapshot.success
+    ? approvedGoal(snapshot.data.goal, goalRecordFromRow(plan.goal))
+    : null
+  let complete = false
+  if (goal && snapshot.success && initial.success) {
+    const [measured] =
+      goal.type === 'CONSISTENCY'
+        ? []
+        : await withGoalProgress(owner, [goal], now, tx, snapshot.data.constraints.timezone, {
+            includePastVolumePeriods: true,
+            measurementTimezone: snapshot.data.constraints.timezone,
+          })
+    complete = planCompletionReached(
+      goal,
+      measured?.progress.achieved ?? false,
+      initial.data.macroPlan.startDate,
+      initial.data.constraints.timezone,
+      now,
     )
-  if (complete === (plan.status === 'COMPLETED')) return
+  }
+  if (complete === (plan.status === 'COMPLETED') && (!complete || plan.completionSource === 'AUTO'))
+    return
   const changed = await tx.trainingPlan.updateMany({
     where: ownedWhere(owner, {
       id,
@@ -82,9 +101,10 @@ export async function reconcilePlanCompletion(
       currentRevisionId: plan.currentRevisionId,
     }),
     data: complete
-      ? { status: 'COMPLETED', endedAt: now }
+      ? { status: 'COMPLETED', endedAt: now, completionSource: 'AUTO' }
       : {
           status: 'ACTIVE',
+          completionSource: null,
           endedAt: null,
           remoteCleanupRequested: false,
           remoteCleanupFinishedAt: null,

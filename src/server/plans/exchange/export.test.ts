@@ -1,3 +1,4 @@
+import { adaptiveMacroFixture } from './fixtures'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Prisma } from '@prisma/client'
 vi.mock('server-only', () => ({}))
@@ -95,6 +96,7 @@ beforeEach(() => {
     ...initial.goal,
     id: draft.goalId,
     distanceMeters: new Prisma.Decimal(initial.goal.distanceMeters!),
+    durationWeeks: null,
     targetDate: new Date(initial.goal.targetDate!),
   })
   tx.athleteProfile.findUnique.mockResolvedValue({ measurementSystem: 'IMPERIAL' })
@@ -256,7 +258,7 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
     if (window.label === 'before the macro start') {
       base.constraints.startDate = null
       base.macroPlan.startDate = '2026-11-20'
-      base.macroPlan.phases[0].startDate = '2026-11-20'
+      if ('startDate' in base.macroPlan.phases[0]) base.macroPlan.phases[0].startDate = '2026-11-20'
       tx.planDraft.findFirst.mockResolvedValue({
         ...draft,
         startDate: null,
@@ -266,10 +268,18 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
       tx.planRevisionWorkout.findMany.mockResolvedValue([])
     }
     const { startDate, endDate } = window
-    await expect(
-      issuePlanExport(owner, { ...command, allowedDetailWindow: { startDate, endDate } }),
-    ).rejects.toBeInstanceOf(RefreshWindowError)
-    expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
+    if (window.label === 'before the macro start') {
+      await expect(
+        issuePlanExport(owner, { ...command, allowedDetailWindow: { startDate, endDate } }),
+      ).rejects.toBeInstanceOf(RefreshWindowError)
+      expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
+    } else {
+      expect(
+        request(
+          await issuePlanExport(owner, { ...command, allowedDetailWindow: { startDate, endDate } }),
+        ).allowedDetailWindow,
+      ).toEqual({ startDate, endDate })
+    }
   })
   it.each([
     { startDate: '2026-11-16', endDate: '2026-12-13' },
@@ -385,7 +395,13 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
     response.operations = response.operations.map((op) =>
       op.operation === 'create' ? { ...op, workoutId: snapshot.allowedCreateWorkoutIds[0] } : op,
     )
-    expect(() => responseSchemaForRequest(snapshot).parse(response)).not.toThrow()
+    expect(() =>
+      responseSchemaForRequest(snapshot).parse({
+        ...response,
+        schemaVersion: 2,
+        macroPlan: adaptiveMacroFixture(response.macroPlan.startDate),
+      }),
+    ).not.toThrow()
     expect(JSON.stringify(records)).toBe(before)
   })
   it('omits an oversized optional past prescription instead of failing an otherwise valid refresh', async () => {
@@ -445,7 +461,13 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
     response.operations = response.operations.map((op) =>
       op.operation === 'create' ? { ...op, workoutId: snapshot.allowedCreateWorkoutIds[0] } : op,
     )
-    expect(() => responseSchemaForRequest(snapshot).parse(response)).not.toThrow()
+    expect(() =>
+      responseSchemaForRequest(snapshot).parse({
+        ...response,
+        schemaVersion: 2,
+        macroPlan: adaptiveMacroFixture(response.macroPlan.startDate),
+      }),
+    ).not.toThrow()
   })
   it('uses one filtered snapshot for persisted JSON and prompt when core categories are excluded', async () => {
     const artifact = await issuePlanExport(owner, {
@@ -479,7 +501,7 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
         goalId: draft.goalId,
         draftId: draft.id,
         draftVersion: 0,
-        schemaVersion: 1,
+        schemaVersion: 2,
         snapshot,
       }),
     })

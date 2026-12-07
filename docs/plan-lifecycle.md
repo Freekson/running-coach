@@ -1,6 +1,8 @@
 # Plan lifecycle (RUN-99)
 
-Plans are ACTIVE until canceled explicitly or completed automatically from recorded workouts. There is no manual plan-completion command. Completion does not set goal achievement. The goal, actual activities, approved revisions, and canonical workout definitions remain intact; another plan may use the same goal.
+RUN-100 supersedes the deadline and fixed macro-end assumptions below. See [deadline-free Goals, adaptive contracts and migration](adaptive-goals-and-plan-horizons.md) for current behavior; dated v1 examples remain historical compatibility references.
+
+Plans are ACTIVE until canceled explicitly or completed automatically. Completion, Performance and Volume Plans require actual activity evidence achieving their approved Goal objective. Consistency Plans end after Duration from the original Plan start, regardless of success. There is no manual plan-completion command. The goal, actual activities, approved revisions, and canonical workout definitions remain intact; another plan may use the same goal.
 
 Completed and canceled plans appear in Past, retain version history and downloads, and reject refresh, draft approval, calendar edits, and ordinary publication. Future prescriptions and reminders disappear. Past calendar prescriptions remain read-only with the plan outcome, and recorded activities remain on their actual local dates.
 
@@ -10,13 +12,15 @@ Draft deletion checks the authenticated owner and expected draft version. Approv
 
 Plans uses compact cards with separate View, Update, History and Cancel actions. Drafts use one row per logical draft, merging matching browser/server copies, with Continue, Download and confirmed Delete actions.
 
-Completion requires at least one required workout, every required workout genuinely completed, and the union of this plan's immutable approved detail windows covering the entire macro period without gaps. Approving the last block out of order does not complete weeks that were never detailed. Adjacent and overlapping blocks, including approved rest days, count toward coverage. A completed early 2-4 week block, an elapsed date, a lock, a skipped workout or an empty plan is insufficient. Replaced cancellation tombstones are excluded; skipped sessions still prevent completion. No goal achievement, AI generation, publication or remote removal is inferred.
+Recorded owner-scoped activities are evaluated with the shared Goal progress rules, including distance, time, surface, elevation and deterministic measurement windows. Activities need not be linked to scheduled workouts. Workout checkmarks, approved block coverage, an elapsed event or estimated macro end cannot finish a Completion, Performance or Volume Plan without Goal achievement. Historical qualifying volume periods are checked independently so returning in a later week does not lose a completed result. Consistency uses calendar weeks in the original approved Plan timezone; refreshing the plan does not restart Duration. An expired Consistency Plan can be completed with an unachieved Goal. No AI generation, publication or remote removal is inferred.
 
 Continue draft identifies the exact persisted draft, goal and optional parent plan. The server validates the owner, active parent and current base revision before rendering or reopening it; unavailable selections never fall back to another draft. Browser responses are restored only for that draft's current version. Per-draft/version browser keys preserve other drafts and older-version recovery copies; saved generated server content remains downloadable. No schema migration or revision rewrite is needed for these checks.
 
 The server reconciles lifecycle metadata in the outcome/approval transaction and when opening owner-scoped plan views, covering existing records and other devices. Correcting an activity association or deleting imported completion evidence can return COMPLETED to ACTIVE. This preserves the approved pointer, revision snapshots, history locks and recorded activities. CANCELED never reopens automatically. Ordinary commands still reject updates/publication while a plan is completed or canceled.
 
 ## Remote cleanup
+
+An automatically completed Plan may still have published future sessions when its Goal was achieved before the detailed block ended. Past exposes the first-time cleanup action for these Plans as well as retry after a failed cleanup. The confirmation and owner-scoped provider eligibility checks are identical to canceled Plans; automatic completion never invokes cleanup itself.
 
 Ending a plan makes no provider calls by itself. An unchecked-by-default choice, or a later explicit removal confirmation in Past, authorizes removal of that plan's published future, uncompleted, unlocked sessions from Intervals.icu. The existing publication outbox keeps stable external IDs, leases and write reconciliation. A terminal-only reader produces cancellation payloads without editing approved snapshots. Uncertain earlier writes must be reconciled before cancellation; completed, locked and athlete-local today/past sessions never receive new removal writes.
 

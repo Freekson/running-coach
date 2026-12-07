@@ -1,3 +1,4 @@
+import { adaptiveMacroFixture } from '../exchange/fixtures'
 import { randomUUID } from 'node:crypto'
 import { config } from 'dotenv'
 import type { PrismaClient } from '@prisma/client'
@@ -63,7 +64,7 @@ describe.skipIf(!enabled)(
             userId: a.id,
             name: 'Synthetic assessment goal',
             type: 'COMPLETION',
-            distanceMeters: 3000,
+            distanceMeters: 5000,
             surface: 'ANY',
             targetDate: new Date('2090-03-31'),
           },
@@ -201,11 +202,11 @@ describe.skipIf(!enabled)(
         throw new Error('Assessment missing')
       const content = contentFixture()
       const response = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         mode: 'initial',
         requestId: request.requestId,
         draftVersion: request.draft.version,
-        macroPlan: content.macroPlan,
+        macroPlan: adaptiveMacroFixture(content.macroPlan.startDate),
         detailWindow: content.detailWindow,
         workouts: [
           {
@@ -457,13 +458,13 @@ describe.skipIf(!enabled)(
       if (request.mode !== 'refresh') throw new Error('Refresh required')
       expect(request.trainingContext.planCalibration?.activityIds).toEqual([a.id])
       const response = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         mode: 'refresh',
         requestId: request.requestId,
         draftVersion: request.draft.version,
         baseRevisionId: s.revision.id,
         baseRevisionNumber: 1,
-        macroPlan: s.content.macroPlan,
+        macroPlan: adaptiveMacroFixture(s.content.macroPlan.startDate),
         detailWindow: s.content.detailWindow,
         operations: [],
       }

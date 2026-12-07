@@ -55,7 +55,6 @@ export async function readPlanDraftResume(
         runningBackground:
           runningBackgroundSchema.safeParse(profile?.runningBackground).data ?? 'unknown',
         goalName: goal.name,
-        goalDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
         draftId: draft.id,
         version: draft.version,
         constraints: constraintsFromDraft(draft),

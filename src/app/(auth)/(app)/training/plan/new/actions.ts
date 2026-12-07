@@ -17,7 +17,6 @@ import {
   PlanConflictError,
   PlanStateError,
   TerminalPlanError,
-  RefreshGoalConflictError,
   ExistingApprovedPlanError,
 } from '@/server/plans/transaction'
 import { openRefreshSchema } from '@/lib/plan-refresh'
@@ -39,7 +38,7 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
       return { success: false as const, error: 'This account is unavailable.' }
     if (error instanceof OwnedResourceNotFoundError)
       return { success: false as const, error: 'Goal or draft not found.' }
-    if (error instanceof RefreshGoalConflictError || error instanceof ExistingApprovedPlanError)
+    if (error instanceof ExistingApprovedPlanError)
       return { success: false as const, error: error.message }
     if (error instanceof PlanConflictError || error instanceof PlanStateError)
       return {

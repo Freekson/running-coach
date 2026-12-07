@@ -21,6 +21,31 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const Current: Story = {}
+export const Adaptive: Story = {
+  args: {
+    data: {
+      ...historyFixture,
+      revision: {
+        ...historyFixture.revision,
+        macroPlan: {
+          startDate: '2026-11-16',
+          strategy: 'Reassess after the next detailed block.',
+          estimatedHorizon: { minWeeks: 12, maxWeeks: 18 },
+          confidence: 'low',
+          unknowns: ['Readiness estimates may change after more activity.'],
+          phases: [
+            {
+              label: 'Build sustainable training',
+              notes: 'Easy running with recovery.',
+              estimatedDuration: { minWeeks: 4, maxWeeks: 8 },
+              readinessCriteria: 'Comfortable consistent sessions.',
+            },
+          ],
+        },
+      },
+    },
+  },
+}
 export const Historical: Story = { args: { data: historicalFixture } }
 export const ReadOnlyPlan: Story = { args: { data: { ...historyFixture, canUpdate: false } } }
 export const CompletedPlan: Story = {

@@ -3,6 +3,7 @@ import 'server-only'
 import { calendarToday as localToday } from '@/lib/training-calendar'
 import { planConstraintsSchema, type PlanConstraints } from '@/lib/plan-constraints'
 import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
+import { isLegacyMacro } from '@/schemas/plan-content.v1'
 import type { PlanContent, ScheduledPlanWorkout } from '@/schemas/plan-content.v1'
 export {
   planContentSchema,
@@ -23,11 +24,13 @@ export function constraintsFromDraft(draft: {
   sessionsPerWeek: number
   availableWeekdays: number[]
   maxSessionMinutes: number | null
+  eventDate?: Date | null
   startDate: Date | null
   timezone: string
 }) {
   return planConstraintsSchema.parse({
     sessionsPerWeek: draft.sessionsPerWeek,
+    ...(draft.eventDate ? { eventDate: draft.eventDate.toISOString().slice(0, 10) } : {}),
     availableWeekdays: draft.availableWeekdays,
     maxSessionMinutes: draft.maxSessionMinutes,
     timezone: draft.timezone,
@@ -38,27 +41,37 @@ export function constraintsFromDraft(draft: {
 export function validatePlanContent(
   content: PlanContent,
   constraints: PlanConstraints,
-  targetDate: string | null,
+  _legacyTargetDate: string | null = null,
 ) {
+  void _legacyTargetDate
   const { macroPlan: macro, detailWindow: window } = content
   const fail = (message: string): never => {
     throw new PlanValidationError(message)
   }
-  if (macro.endDate < macro.startDate) fail('Macro period must be ordered')
   if (constraints.startDate && macro.startDate !== constraints.startDate)
-    fail('Macro period must start at the draft start date')
-  if (targetDate && macro.endDate !== targetDate)
-    fail('Macro strategy must cover the goal through its target date')
-  let next = dayNumber(macro.startDate)
-  for (const phase of macro.phases) {
-    if (dayNumber(phase.startDate) !== next || phase.endDate < phase.startDate)
-      fail('Macro phases must cover the full period without gaps or overlap')
-    next = dayNumber(phase.endDate) + 1
+    fail('Strategy must start at the plan start date')
+  if (content.schemaVersion === 1 && isLegacyMacro(macro)) {
+    if (macro.endDate < macro.startDate) fail('Legacy macro period must be ordered')
+    let next = dayNumber(macro.startDate)
+    for (const phase of macro.phases) {
+      if (dayNumber(phase.startDate) !== next || phase.endDate < phase.startDate)
+        fail('Legacy macro phases must cover the full period without gaps or overlap')
+      next = dayNumber(phase.endDate) + 1
+    }
+    if (next !== dayNumber(macro.endDate) + 1) fail('Legacy phases must cover the full period')
   }
-  if (next !== dayNumber(macro.endDate) + 1) fail('Macro phases must cover the full goal period')
+  if (content.schemaVersion === 2 && isLegacyMacro(macro))
+    fail('Adaptive strategy requires relative phase estimates')
+  if (content.schemaVersion === 1 && !isLegacyMacro(macro))
+    fail('Legacy strategy requires its original date-bearing format')
+  if (constraints.eventDate && window.endDate > constraints.eventDate)
+    fail('Detail window extends beyond the event date')
   const length = dayNumber(window.endDate) - dayNumber(window.startDate) + 1
   if (length < 14 || length > 28) fail('Detail window must span 14 to 28 calendar days')
-  if (window.startDate < macro.startDate || window.endDate > macro.endDate)
+  if (
+    window.startDate < macro.startDate ||
+    (content.schemaVersion === 1 && isLegacyMacro(macro) && window.endDate > macro.endDate)
+  )
     fail('Detail window must be within the macro period')
   const ids = new Set<string>()
   for (const workout of content.workouts) {
@@ -136,7 +149,10 @@ export function mergePlanWorkouts(
       !isPast(workout) &&
       !completedIds.has(workout.workoutId) &&
       (workout.scheduledDate < incoming.macroPlan.startDate ||
-        workout.scheduledDate > incoming.macroPlan.endDate)
+        (incoming.schemaVersion === 1 &&
+          isLegacyMacro(incoming.macroPlan) &&
+          workout.scheduledDate > incoming.macroPlan.endDate) ||
+        (constraints.eventDate != null && workout.scheduledDate > constraints.eventDate))
     ) {
       throw new PlanValidationError('Retained future workouts must be within the macro period')
     }

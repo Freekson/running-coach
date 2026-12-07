@@ -24,7 +24,7 @@ const initial: GoalFields = {
   type: 'COMPLETION',
   distanceKm: '42.195',
   targetTime: '',
-  targetDate: '2026-12-12',
+  durationWeeks: '8',
   surface: 'ANY',
   elevationGainM: '',
   sessionsPerWeek: '',
@@ -56,12 +56,12 @@ async function render(background: RunningBackground = 'new_runner', fields = ini
     ),
   )
 }
-it('blocks a novice deadline inline and applies starter alternatives only after a deliberate click', async () => {
+it('offers a staged open-ended novice goal and applies starter alternatives only after a deliberate click', async () => {
   await render()
   expect(host.querySelector('[aria-label="Goal feasibility"]')?.textContent).toContain(
-    'Adjust this target',
+    'Consider your preparation',
   )
-  expect(button('Save goal').disabled).toBe(true)
+  expect(button('Save goal').disabled).toBe(false)
   expect(host.querySelector<HTMLInputElement>('input[id$="-distance"]')?.value).toBe('42.195')
   await act(async () => button('Build toward 5 km first').click())
   expect(host.querySelector<HTMLInputElement>('input[id$="-distance"]')?.value).toBe('5')
@@ -71,7 +71,8 @@ it('blocks a novice deadline inline and applies starter alternatives only after 
 })
 it('offers a later date while preserving the selected distance and custom title', async () => {
   await render()
-  await act(async () => button('Choose a later target date').click())
+  expect(host.textContent).not.toContain('Choose a later')
+  expect(host.textContent).not.toContain('Target date')
   expect(button('Save goal').disabled).toBe(false)
   expect(host.querySelector<HTMLInputElement>('input[id$="-distance"]')?.value).toBe('42.195')
   expect(save).not.toHaveBeenCalled()
@@ -90,7 +91,7 @@ it.each(['unknown', 'new_runner', 'returning_runner', 'currently_training'] as c
       type: 'PERFORMANCE',
       distanceKm: '5',
       targetTime: '00:10:00',
-      targetDate: '',
+      durationWeeks: '8',
     })
     expect(host.textContent).toContain('supported human-performance range for this distance')
     expect(host.textContent).toContain('Required pace: 2:00 /km.')
@@ -109,7 +110,7 @@ it('keeps a demanding but supported 15-minute 5 km available for a trained runne
     type: 'PERFORMANCE',
     distanceKm: '5',
     targetTime: '00:15:00',
-    targetDate: '',
+    durationWeeks: '8',
   })
   expect(button('Save goal').disabled).toBe(false)
 })
@@ -128,10 +129,18 @@ it('shows actionable fresh server feedback if the preview context became stale',
   await render('unknown')
   save.mockRejectedValueOnce(
     new GoalFeasibilityFeedbackError(
-      evaluateGoalFeasibility(goalInput(initial), {
-        ...unknownFeasibilityContext,
-        background: 'new_runner',
-      }),
+      evaluateGoalFeasibility(
+        {
+          ...goalInput(initial),
+          type: 'PERFORMANCE',
+          distanceMeters: 5000,
+          targetTimeSeconds: 600,
+        },
+        {
+          ...unknownFeasibilityContext,
+          background: 'new_runner',
+        },
+      ),
     ),
   )
   await act(async () =>
@@ -141,7 +150,5 @@ it('shows actionable fresh server feedback if the preview context became stale',
   )
   expect(button('Save goal').disabled).toBe(true)
   expect(host.textContent).toContain('Adjust this target')
-  await act(async () => button('Build toward 5 km first').click())
-  expect(button('Save goal').disabled).toBe(false)
   expect(save).toHaveBeenCalledOnce()
 })

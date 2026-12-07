@@ -238,6 +238,8 @@ model Goal {
   targetTimeSeconds Int?      @map("target_time_seconds")
   targetCount       Int?      @map("target_count")
   measurementWindow String?   @map("measurement_window") @db.VarChar(16)
+  durationWeeks     Int?      @map("duration_weeks")
+  /// Legacy snapshot only. Never used as a planning constraint.
   targetDate        DateTime? @map("target_date") @db.Date
   surface           String    @db.VarChar(16)
   elevationGainM    Int?      @map("elevation_gain_m")
@@ -264,6 +266,7 @@ model PlanDraft {
   availableWeekdays      Int[]     @map("available_weekdays")
   maxSessionMinutes      Int?      @map("max_session_minutes")
   startDate              DateTime? @map("start_date") @db.Date
+  eventDate              DateTime? @map("event_date") @db.Date
   timezone               String    @db.VarChar(100)
   state                  String    @default("DRAFT") @db.VarChar(16)
   version                Int       @default(0)
@@ -318,6 +321,7 @@ model TrainingPlan {
   goalId                  String     @map("goal_id") @db.Uuid
   currentRevisionId       String?    @map("current_revision_id") @db.Uuid
   status                  PlanStatus @default(ACTIVE)
+  completionSource        String?    @map("completion_source") @db.VarChar(16)
   endedAt                 DateTime?  @map("ended_at") @db.Timestamptz(6)
   remoteCleanupRequested  Boolean    @default(false) @map("remote_cleanup_requested")
   remoteCleanupFinishedAt DateTime?  @map("remote_cleanup_finished_at") @db.Timestamptz(6)

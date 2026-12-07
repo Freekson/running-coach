@@ -2,7 +2,7 @@
   "kind": "request",
   "requestFixture": "no-garmin-account",
   "value": {
-    "schemaVersion": 2,
+    "schemaVersion": 999,
     "requestId": "00000000-0000-4000-8000-000000000100",
     "generatedAt": "2026-11-15T03:00:00.000Z",
     "athleteLocalDate": "2026-11-15",
@@ -14,9 +14,9 @@
       "targetTimeSeconds": null,
       "targetCount": null,
       "measurementWindow": null,
-      "targetDate": "2027-01-31",
       "surface": "ANY",
-      "elevationGainM": null
+      "elevationGainM": null,
+      "targetDate": "2027-01-31"
     },
     "draft": {
       "draftId": "00000000-0000-4000-8000-000000000101",

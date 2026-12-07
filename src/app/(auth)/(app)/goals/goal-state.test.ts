@@ -18,7 +18,7 @@ const goal: GoalWithProgress = {
   targetTimeSeconds: null,
   targetCount: null,
   measurementWindow: null,
-  targetDate: null,
+  durationWeeks: null,
   surface: 'ANY',
   elevationGainM: null,
   archived: false,

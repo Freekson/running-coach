@@ -1,5 +1,7 @@
 # Goal feasibility (RUN-97)
 
+RUN-100 supersedes the deadline and fixed macro-end assumptions below. See [deadline-free Goals, adaptive contracts and migration](adaptive-goals-and-plan-horizons.md) for current behavior; dated v1 examples remain historical compatibility references.
+
 `src/lib/goal-feasibility.ts` is the shared deterministic evaluator for the goal
 form and server enforcement. Its versioned outcome is `allowed`, `caution`,
 `blocked` or `insufficient_evidence`, with reasons, evidence confidence, required

@@ -104,7 +104,7 @@ describe('plan persistence content', () => {
   it('keeps a full macro strategy and only a near-term detail window', () => {
     const content = planContentSchema.parse(contentFixture())
     expect(() => validatePlanContent(content, constraintsFixture, '2090-03-31')).not.toThrow()
-    expect(content.macroPlan.endDate).toBe('2090-03-31')
+    expect('endDate' in content.macroPlan && content.macroPlan.endDate).toBe('2090-03-31')
     expect(content.detailWindow.endDate).toBe('2090-01-28')
   })
 

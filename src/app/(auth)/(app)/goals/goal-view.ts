@@ -12,7 +12,7 @@ export type GoalFields = {
   type: GoalType
   distanceKm: string
   targetTime: string
-  targetDate: string
+  durationWeeks?: string
   surface: GoalSurface
   elevationGainM: string
   sessionsPerWeek: string
@@ -20,6 +20,7 @@ export type GoalFields = {
 }
 
 export type GoalView = GoalFields & {
+  needsMeasurementRepair?: boolean
   id: string
   archived: boolean
   progress?: GoalProgress
@@ -31,6 +32,7 @@ export function goalView(goal: GoalRecord & { progress?: GoalProgress }): GoalVi
     id: goal.id,
     archived: goal.archived,
     progress: goal.progress,
+    needsMeasurementRepair: goal.needsMeasurementRepair,
     name: goal.name,
     type: goal.type,
     distanceKm: goal.distanceMeters === null ? '' : String(goal.distanceMeters / 1000),
@@ -38,7 +40,7 @@ export function goalView(goal: GoalRecord & { progress?: GoalProgress }): GoalVi
       seconds === null
         ? ''
         : `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`,
-    targetDate: goal.targetDate ?? '',
+    durationWeeks: goal.durationWeeks === null ? '' : String(goal.durationWeeks),
     surface: goal.surface,
     elevationGainM: goal.elevationGainM === null ? '' : String(goal.elevationGainM),
     sessionsPerWeek: goal.targetCount === null ? '' : String(goal.targetCount),
@@ -60,8 +62,12 @@ export function goalInput(fields: GoalFields): GoalInput {
     targetTimeSeconds: fields.type === 'PERFORMANCE' ? seconds : null,
     targetCount: fields.type === 'CONSISTENCY' ? Number(fields.sessionsPerWeek) : null,
     measurementWindow:
-      fields.type === 'VOLUME' || fields.type === 'CONSISTENCY' ? fields.measurementWindow : null,
-    targetDate: fields.targetDate || null,
+      fields.type === 'CONSISTENCY'
+        ? 'WEEK'
+        : fields.type === 'VOLUME'
+          ? fields.measurementWindow
+          : null,
+    durationWeeks: fields.type === 'CONSISTENCY' ? Number(fields.durationWeeks ?? 8) : null,
     surface: fields.surface,
     elevationGainM:
       fields.type === 'CONSISTENCY' || !fields.elevationGainM

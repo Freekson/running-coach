@@ -11,12 +11,7 @@ export const runningBackgroundSchema = z.enum([
 export type RunningBackground = z.infer<typeof runningBackgroundSchema>
 export type FeasibilityGoal = Pick<
   GoalInput,
-  | 'type'
-  | 'distanceMeters'
-  | 'targetTimeSeconds'
-  | 'targetCount'
-  | 'measurementWindow'
-  | 'targetDate'
+  'type' | 'distanceMeters' | 'targetTimeSeconds' | 'targetCount' | 'measurementWindow'
 >
 export type FeasibilityContext = {
   today: string
@@ -35,6 +30,8 @@ export type FeasibilityContext = {
     daysSinceLastRecordedRun?: number | null
   }
   constraints?: {
+    eventDate?: string | null
+    startDate?: string | null
     sessionsPerWeek: number
     availableWeekdays: number[]
     maxSessionMinutes?: number | null
@@ -142,7 +139,7 @@ export function evaluateGoalFeasibility(
     reasons: [],
     requiredPaceSecondsPerKm: pace,
     progression: [
-      'Build gradually from recorded recent training; do not compress progression to meet the target date.',
+      'Build gradually from recorded recent training; do not compress progression to meet the event date.',
       'Missing records do not establish zero training or beginner status.',
     ],
     alternatives: [],
@@ -163,6 +160,16 @@ export function evaluateGoalFeasibility(
     result.message = message
   }
   const schedule = context.constraints
+  if (goal.type === 'PERFORMANCE' && goal.targetTimeSeconds === null)
+    return blocked(
+      'performance_target',
+      'Set a target time for this performance Goal before creating or updating a Plan.',
+    )
+  if (schedule?.eventDate && !['COMPLETION', 'PERFORMANCE'].includes(goal.type))
+    return blocked(
+      'event_objective',
+      'A dated race or event applies to completion or performance Plans. Volume and consistency Goals use measurement windows.',
+    )
   if (
     schedule &&
     (!Number.isInteger(schedule.sessionsPerWeek) ||
@@ -175,7 +182,7 @@ export function evaluateGoalFeasibility(
       'schedule_capacity',
       'Choose 1–7 sessions per week and at least that many available training days.',
     )
-  const periodDate = goal.targetDate ?? context.today
+  const periodDate = context.constraints?.eventDate ?? context.today
   const year = Number(periodDate.slice(0, 4))
   const periodDays =
     goal.measurementWindow === 'WEEK'
@@ -251,16 +258,21 @@ export function evaluateGoalFeasibility(
       'performance_range',
       'This target time is faster than the supported human-performance range for this distance. Increase the target time or check the distance.',
     )
-  const days = goal.targetDate
+  const preparationStart =
+    context.constraints?.startDate && context.constraints.startDate > context.today
+      ? context.constraints.startDate
+      : context.today
+  const days = context.constraints?.eventDate
     ? Math.round(
-        (Date.parse(`${goal.targetDate}T00:00:00Z`) - Date.parse(`${context.today}T00:00:00Z`)) /
+        (Date.parse(`${context.constraints?.eventDate}T00:00:00Z`) -
+          Date.parse(`${preparationStart}T00:00:00Z`)) /
           86400000,
       )
     : null
   if (days !== null && days < 0)
     return blocked(
       'past_deadline',
-      'Choose a future target date, or leave the date open while building toward this goal.',
+      'Choose a future event date, or leave the date open while building toward this goal.',
     )
   const distance = goal.distanceMeters ?? 0
   // A reported novice with substantial contradictory recorded capacity is not
@@ -288,7 +300,6 @@ export function evaluateGoalFeasibility(
         kind: 'starter',
         label: 'Build toward 5 km first',
         distanceMeters: 5000,
-        targetDate: addHealthDays(context.today, 63),
       })
     }
     if (
@@ -301,8 +312,8 @@ export function evaluateGoalFeasibility(
     ) {
       result.alternatives.push({
         kind: 'later_date',
-        label: 'Choose a later target date',
-        targetDate: addHealthDays(context.today, minimumDays),
+        label: 'Choose a later event date',
+        targetDate: addHealthDays(preparationStart, minimumDays),
       })
       return blocked(
         'beginner_preparation',

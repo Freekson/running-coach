@@ -64,8 +64,9 @@ rest/recovery only inside an approved detail window. Outside that window,
 including gaps in the macro strategy, the calendar says no sessions scheduled.
 An unlinked activity never implicitly completes a planned session.
 
-Saved Activities use their valid recorded source timezone, falling back to the
-profile timezone. Linked activity details appear with their completed workout.
+Saved Activities use the athlete's preferred timezone, or the validated browser
+fallback, consistently with Activity History and Dashboard (RUN-94). Recorded
+source timezone and absolute instants remain unchanged. Linked activity details appear with their completed workout.
 When an activity happened on a different local date, it also appears on its
 actual date as a **Linked activity**, including when its prescription is outside
 the visible week. Only a same-day representation is deduplicated. Actual linked

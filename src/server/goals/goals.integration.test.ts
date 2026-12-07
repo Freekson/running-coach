@@ -42,6 +42,7 @@ vi.mock('@/server/auth/current-user', () => ({
   AccountUnavailableError: class AccountUnavailableError extends Error {},
 }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }))
 
 const requested = process.env.npm_lifecycle_event === 'test:db'
 if (requested) config()

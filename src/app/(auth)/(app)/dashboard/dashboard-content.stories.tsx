@@ -6,6 +6,7 @@ import { incrementalStreamIds } from '@/lib/garmin-incremental-sync'
 import type { ActivityHistoryRow } from '@/lib/activity-history'
 import { DashboardContent } from './dashboard-content'
 import { DashboardSkeleton } from './dashboard-skeleton'
+import { AthleteTimezoneProvider } from '@/lib/use-athlete-timezone'
 
 const asOfInstant = '2026-11-13T10:00:00.000Z'
 const activities: ActivityHistoryRow[] = Array.from({ length: 8 }, (_, index) => ({
@@ -40,7 +41,9 @@ const meta = {
           bfcacheId: 'dashboard-story',
         }}
       >
-        <Story />
+        <AthleteTimezoneProvider preferredTimezone="Asia/Tokyo" serverZone="Asia/Tokyo">
+          <Story />
+        </AthleteTimezoneProvider>
       </AppRouterContext.Provider>
     ),
   ],

@@ -15,6 +15,8 @@ import { SectionHeading } from '@/components/ui/SectionHeading'
 import type { HealthReading, HealthSnapshotData } from '@/lib/health-snapshot'
 import { formatLocalDateTime } from '@/lib/local-time'
 import { useClientReady } from '@/lib/use-client-ready'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
+import { formatLocalDate } from '@/lib/local-date-format'
 import styles from './health-snapshot.module.scss'
 
 function localDay(instant: string, timezone: string): string {
@@ -67,7 +69,7 @@ function Measurement({
       : state === 'unavailable'
         ? 'Saved health data could not be loaded. Try again.'
         : failedDate
-          ? `Garmin could not check ${failedDate}; retry the saved sync`
+          ? `Garmin could not check ${formatLocalDate(failedDate, 'en-US')}; retry the saved sync`
           : checked
             ? 'No verified measurement available'
             : 'Sync health data to check'
@@ -98,7 +100,9 @@ function Measurement({
       </dd>
       {!compact && (
         <p>
-          {reading ? `${reading.date} · Garmin${stale ? ' · Older reading' : ''}` : explanation}
+          {reading
+            ? `${formatLocalDate(reading.date, 'en-US')} · Garmin${stale ? ' · Older reading' : ''}`
+            : explanation}
         </p>
       )}
       {compact && <p>{reading ? (stale ? 'Older reading' : null) : emptyLabel}</p>}
@@ -121,6 +125,7 @@ export function HealthSnapshot({
   variant?: 'default' | 'compact'
   loading?: boolean
 }) {
+  const timezone = useAthleteTimezone()
   const clientReady = useClientReady()
   const state = loading ? 'loading' : data ? 'ready' : 'unavailable'
   return (
@@ -181,7 +186,7 @@ export function HealthSnapshot({
       {variant !== 'compact' && (
         <p className={styles.note}>
           {data?.lastUpdatedAt
-            ? `Last Garmin health check: ${clientReady ? (formatLocalDateTime(data.lastUpdatedAt) ?? 'Time unavailable') : 'Loading local time…'}`
+            ? `Last Garmin health check: ${clientReady ? (formatLocalDateTime(data.lastUpdatedAt, timezone ?? undefined) ?? 'Time unavailable') : 'Loading local time…'}`
             : 'No Garmin health check yet.'}
         </p>
       )}

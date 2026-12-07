@@ -5,6 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PlansOverview } from '@/lib/plans-overview'
 import type { LifecycleActions } from '@/lib/plan-lifecycle'
 import { PlansScreen } from './plans-screen'
+import { PlanCard } from './plan-card'
+import { AthleteTimezoneProvider } from '@/lib/use-athlete-timezone'
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 import {
   browserDrafts,
   browserDraftChanged,
@@ -289,4 +292,18 @@ it('preserves explicit recovery of an older remote cleanup after automatic compl
   expect(onCleanup).not.toHaveBeenCalled()
   await button('Confirm remote cleanup', host.querySelector('dialog')!)
   expect(onCleanup).toHaveBeenCalledOnce()
+})
+
+it('shows cancellation in the athlete zone across the year boundary without changing date-only detail', async () => {
+  const ended = { ...plan, status: 'CANCELED' as const, endedAt: '2026-12-31T23:30:00Z' }
+  await act(async () =>
+    root.render(
+      <AthleteTimezoneProvider preferredTimezone="Europe/Warsaw" serverZone="Europe/Warsaw">
+        <PlanCard plan={ended} locale="en-US" pending={false} />
+      </AthleteTimezoneProvider>,
+    ),
+  )
+  expect(host.querySelector('time')?.textContent).toBe('Jan 1, 2027, 00:30')
+  expect(host.textContent).toContain('Jan 28, 2027')
+  expect(ended.endedAt).toBe('2026-12-31T23:30:00Z')
 })

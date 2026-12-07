@@ -7,6 +7,8 @@ import { Card } from '@/components/ui/Card'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { useToast } from '@/components/ui/Toast'
 import type { PlanReminder, PlanReminderCommand, PlanReminderResult } from '@/lib/plan-reminders'
+import { formatLocalDate } from '@/lib/local-date-format'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
 import styles from './plan-reminders.module.scss'
 import { PlanReminderLink } from './plan-reminder-link'
 
@@ -17,6 +19,7 @@ export function PlanReminderBanner({
   reminder: PlanReminder
   onRespond: (command: PlanReminderCommand) => Promise<PlanReminderResult>
 }) {
+  const locale = useBrowserLocale()
   const titleId = useId()
   const notify = useToast()
   const [pending, startTransition] = useTransition()
@@ -77,15 +80,18 @@ export function PlanReminderBanner({
       />
       <p>
         {reminder.goalName}: your approved detail {reminder.exhausted ? 'ended' : 'ends'} on{' '}
-        <time dateTime={reminder.detailEndDate}>{reminder.detailEndDate}</time> ({reminder.timezone}
-        ).{' '}
+        <time dateTime={reminder.detailEndDate}>
+          {formatLocalDate(reminder.detailEndDate, locale)}
+        </time>
+        .{' '}
         {reminder.nextAction === 'refresh' ? (
           <>
             {reminder.exhausted ? (
               'Update now'
             ) : (
               <>
-                Update by <time dateTime={actionByDate}>{actionByDate}</time>
+                Update by{' '}
+                <time dateTime={actionByDate}>{formatLocalDate(actionByDate, locale)}</time>
               </>
             )}{' '}
             to review the next 2–4 weeks.

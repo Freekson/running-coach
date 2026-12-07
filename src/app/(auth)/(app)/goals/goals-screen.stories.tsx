@@ -224,6 +224,17 @@ export const DueToday: Story = {
     ],
   },
 }
+export const SingleDayWindow: Story = {
+  args: {
+    initialGoals: [
+      {
+        ...examples[0],
+        targetDate: '2026-12-07',
+        progress: { ...progress, from: '2026-12-07', through: '2026-12-07', daysRemaining: 0 },
+      },
+    ],
+  },
+}
 export const ProgressUnavailable: Story = {
   args: { initialGoals: [{ ...examples[0], progress: undefined }] },
 }

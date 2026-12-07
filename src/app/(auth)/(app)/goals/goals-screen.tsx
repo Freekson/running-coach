@@ -9,14 +9,10 @@ import { ConfirmDialog } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
 import { GoalForm, goalTypes } from './goal-form'
 import type { FeasibilityContext } from '@/lib/goal-feasibility'
+import { formatLocalDate } from '@/lib/local-date-format'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { GoalFields, GoalType, GoalView } from './goal-view'
-import {
-  dateLabel,
-  deadlineLabel,
-  goalStatus,
-  GoalProgressContent,
-  statusLabels,
-} from './goal-progress'
+import { deadlineLabel, goalStatus, GoalProgressContent, statusLabels } from './goal-progress'
 import styles from './goals.module.scss'
 
 type GoalsScreenProps = {
@@ -46,6 +42,7 @@ export function GoalsScreen({
   onEdit,
   feasibilityContext,
 }: GoalsScreenProps) {
+  const locale = useBrowserLocale()
   const [tab, setTab] = useState<(typeof tabs)[number]>('Active')
   const [filter, setFilter] = useState<'ALL' | GoalType>('ALL')
   const [editor, setEditor] = useState<GoalView | 'create' | null>(
@@ -193,7 +190,7 @@ export function GoalsScreen({
                           aria-hidden="true"
                           focusable="false"
                         />
-                        {dateLabel(goal.targetDate)}
+                        {formatLocalDate(goal.targetDate, locale)}
                         {goal.progress?.daysRemaining !== null &&
                           goal.progress?.daysRemaining !== undefined && (
                             <> · {deadlineLabel(goal.progress.daysRemaining)}</>

@@ -1,4 +1,8 @@
+'use client'
+
 import type { GoalStatus } from '@/lib/goal-progress'
+import { formatLocalDate } from '@/lib/local-date-format'
+import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { GoalView } from './goal-view'
 import styles from './goals.module.scss'
 
@@ -11,15 +15,6 @@ export const statusLabels: Record<GoalStatus, string> = {
 
 export function goalStatus(goal: GoalView): GoalStatus {
   return goal.archived ? 'ARCHIVED' : (goal.progress?.status ?? 'ACTIVE')
-}
-
-export function dateLabel(value: string) {
-  return new Intl.DateTimeFormat('en', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(`${value}T00:00:00Z`))
 }
 
 function duration(seconds: number) {
@@ -35,6 +30,7 @@ export function deadlineLabel(days: number) {
 }
 
 export function GoalProgressContent({ goal }: { goal: GoalView }) {
+  const locale = useBrowserLocale()
   const progress = goal.progress
   if (!progress) return <p className={styles.progressNote}>Progress unavailable</p>
   const cumulative = goal.type === 'VOLUME' || goal.type === 'CONSISTENCY'
@@ -115,8 +111,10 @@ export function GoalProgressContent({ goal }: { goal: GoalView }) {
         </>
       )}
       <p className={styles.window}>
-        {progress.from ? dateLabel(progress.from) : 'All recorded history'} –{' '}
-        {dateLabel(progress.through)} · {progress.timezone}
+        {progress.from !== progress.through && (
+          <>{progress.from ? formatLocalDate(progress.from, locale) : 'All recorded history'} – </>
+        )}
+        {formatLocalDate(progress.through, locale)}
       </p>
       {progress.surfaceUnknownRunCount > 0 && (
         <p className={styles.progressNote}>

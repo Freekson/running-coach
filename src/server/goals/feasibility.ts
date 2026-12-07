@@ -58,6 +58,7 @@ export async function readGoalFeasibilityContext(
     goalId?: string
     constraints?: FeasibilityContext['constraints']
     timezone?: string
+    browserTimezone?: string
   } = {},
 ): Promise<FeasibilityContext> {
   const userId = ownerId(owner)
@@ -66,7 +67,10 @@ export async function readGoalFeasibilityContext(
     where: { userId },
     select: { runningBackground: true, preferredTimezone: true },
   })
-  const timezone = resolveAthleteTimezone(options.timezone ?? profile?.preferredTimezone, 'UTC')
+  const timezone = resolveAthleteTimezone(
+    options.timezone ?? profile?.preferredTimezone,
+    options.browserTimezone,
+  )
   const now = options.now ?? new Date()
   const coverage = await readStoredActivityCoverage(tx, owner, timezone, now)
   const evidence = await readTrainingEvidence(

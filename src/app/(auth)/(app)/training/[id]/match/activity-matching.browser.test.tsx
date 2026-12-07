@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ActivityMatching, type ActivityMatchingProps } from './activity-matching'
 import { matchingFixture } from './activity-matching.fixtures'
+import { AthleteTimezoneProvider } from '@/lib/use-athlete-timezone'
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 
 let host: HTMLDivElement, root: Root
 const link = vi.fn<ActivityMatchingProps['onLink']>(),
@@ -42,6 +44,29 @@ async function render(data = matchingFixture(), refreshing = false) {
 function button(text: string) {
   return [...host.querySelectorAll('button')].find((b) => b.textContent === text)!
 }
+it('renders activity and import instants in the preferred zone while leaving planned dates stable', async () => {
+  const data = { ...matchingFixture(), timezone: 'America/New_York', localDate: '2026-11-15' }
+  await act(async () =>
+    root.render(
+      <AthleteTimezoneProvider preferredTimezone="America/New_York" serverZone="America/New_York">
+        <ActivityMatching
+          data={data}
+          onLink={link}
+          onUnlink={unlink}
+          onReload={reload}
+          onSearch={search}
+        />
+      </AthleteTimezoneProvider>,
+    ),
+  )
+  expect(host.querySelector('time')?.textContent).toBe('Nov 15, 2026, 18:30')
+  expect(host.textContent).toContain('Imported: Nov 15, 2026, 21:00')
+  expect(host.textContent).toContain('Nov 16, 2026')
+  expect(host.textContent).not.toContain(data.startedAt)
+  expect(host.textContent).not.toContain(data.importedAt)
+  expect(data.candidates[0].date).toBe('2026-11-16')
+  expect(link).not.toHaveBeenCalled()
+})
 it('requires explicit confirmation even when a single suggestion is selected', async () => {
   const data = matchingFixture()
   await render(data)

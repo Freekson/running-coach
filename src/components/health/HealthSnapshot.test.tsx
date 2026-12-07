@@ -120,7 +120,7 @@ it('explains failed sleep checks for both missing sleep metrics without hiding s
     />,
   )
   expect(markup.match(/Request failed/g)).toHaveLength(2)
-  expect(markup.match(/Garmin could not check 2026-11-07/g)).toHaveLength(2)
+  expect(markup.match(/Garmin could not check Nov 7, 2026/g)).toHaveLength(2)
   const saved = renderToStaticMarkup(
     <HealthSnapshot
       data={{
@@ -163,7 +163,7 @@ it('distinguishes a failed sleep request from never checked and checked empty', 
     <HealthSnapshot data={empty} asOfInstant="2026-11-09T08:00:00Z" failedSleepDate="2026-11-07" />,
   )
   expect(markup).toContain('Request failed')
-  expect(markup).toContain('Garmin could not check 2026-11-07')
+  expect(markup).toContain('Garmin could not check Nov 7, 2026')
   expect(markup).not.toContain('No verified measurement available')
 })
 
@@ -187,8 +187,8 @@ it('shows each measured date, source, unit and last successful update', () => {
   })
   expect(markup).toContain('53 bpm')
   expect(markup).toContain('7 h 0 min')
-  expect(markup).toContain('2026-11-07 · Garmin')
-  expect(markup).toContain('2026-11-06 · Garmin')
+  expect(markup).toContain('Nov 7, 2026 · Garmin')
+  expect(markup).toContain('Nov 6, 2026 · Garmin')
   expect(markup).toContain('Date timezone: Europe/Kyiv (inferred)')
   expect(markup).toContain('Last Garmin health check: Loading local time')
 })

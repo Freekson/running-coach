@@ -1,5 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 import { z } from 'zod'
+import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorization/ownership'
 import { getEditableGoal, GoalReadOnlyError } from '@/server/goals/goals'
 import { getPlanDraft } from '@/server/plans/drafts'
@@ -18,7 +19,7 @@ export default async function PlanExportPage({
   const { id } = await params
   if (!z.uuid().safeParse(id).success) notFound()
   try {
-    await getEditableGoal(getOwnerContext(user), id)
+    await getEditableGoal(getOwnerContext(user), id, await getBrowserTimezone())
   } catch (error) {
     if (error instanceof OwnedResourceNotFoundError) notFound()
     if (error instanceof GoalReadOnlyError) redirect('/goals')

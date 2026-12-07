@@ -28,6 +28,7 @@ import {
 } from '@/lib/garmin-incremental-sync'
 import { formatLocalDay, formatLocalTime } from '@/lib/local-time'
 import { useClientReady } from '@/lib/use-client-ready'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import styles from './garmin-sync-panel.module.scss'
 import {
   preserveDashboardSyncHistory,
@@ -71,6 +72,7 @@ export function GarminSyncPanel({
   asOfInstant?: string
 }) {
   const router = useRouter()
+  const timezone = useAthleteTimezone()
   const ready = useClientReady()
   const [override, setOverride] = useState<{
     initial: typeof initial
@@ -98,7 +100,9 @@ export function GarminSyncPanel({
   const busy = operation !== null || active
   const waiting = Boolean(operation?.waitingUntil)
   const localTime = (value: string) =>
-    ready ? `${formatLocalDay(value)}, ${formatLocalTime(value)}` : 'Loading local time…'
+    ready
+      ? `${formatLocalDay(value, timezone ?? undefined)}, ${formatLocalTime(value, timezone ?? undefined)}`
+      : 'Loading local time…'
 
   useEffect(
     () => () => {

@@ -161,6 +161,32 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     return getActivityMatching(who, { activityId })
   }
 
+  it('uses the browser fallback only without a profile zone and never changes Garmin source instants', async () => {
+    const saved = await activity()
+    expect(
+      (await getActivityMatching(owner, { activityId: saved.id }, 'America/New_York')).localDate,
+    ).toBe('2090-01-05')
+    await prisma.athleteProfile.update({
+      where: { userId: owner.userId },
+      data: { preferredTimezone: null },
+    })
+    expect(
+      (await getActivityMatching(owner, { activityId: saved.id }, 'America/New_York')).localDate,
+    ).toBe('2090-01-04')
+    expect(
+      (await getActivityMatching(owner, { activityId: saved.id }, 'Asia/Tokyo')).localDate,
+    ).toBe('2090-01-05')
+    await expect(
+      getActivityMatching(other, { activityId: saved.id }, 'Asia/Tokyo'),
+    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    expect(
+      await prisma.activity.findUnique({
+        where: { id: saved.id },
+        select: { startedAt: true, sourceTimezone: true },
+      }),
+    ).toEqual({ startedAt: new Date('2090-01-04T23:30:00Z'), sourceTimezone: 'UTC' })
+  })
+
   it('suggests one local-date/sport/metric match without silently linking or requiring Intervals', async () => {
     const approved = await approve(),
       a = await activity()

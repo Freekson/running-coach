@@ -1,3 +1,6 @@
+vi.mock('@/server/athlete/browser-timezone', () => ({
+  getBrowserTimezone: async () => 'Asia/Tokyo',
+}))
 import { beforeEach, expect, it, vi } from 'vitest'
 
 const { getAppUser, listGoals, getGoal, getOwnerContext } = vi.hoisted(() => ({
@@ -58,8 +61,8 @@ it('loads owner-scoped list and editor data and turns other-owner resources into
   const id = '9dd75c80-6ea2-4ce7-b715-a79b2d4d8836'
   getGoal.mockRejectedValueOnce(new OwnedResourceNotFoundError())
   await expect(renderGoalsPage({ id })).rejects.toThrow('not-found')
-  expect(listGoals).toHaveBeenCalledWith({ userId: 'a' })
-  expect(getGoal).toHaveBeenCalledWith({ userId: 'a' }, id)
+  expect(listGoals).toHaveBeenCalledWith({ userId: 'a' }, 'Asia/Tokyo')
+  expect(getGoal).toHaveBeenCalledWith({ userId: 'a' }, id, 'Asia/Tokyo')
 })
 
 it('rejects malformed IDs before querying and shows a safe read error', async () => {

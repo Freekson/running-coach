@@ -31,6 +31,7 @@ import { definitionFixture } from '@/server/plans/fixtures'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 import { saveGoalAction } from '@/app/(auth)/(app)/goals/actions'
 import { PlanExportValidationError } from '@/server/plans/exchange/export-errors'
+import { evaluateGoalFeasibility } from '@/lib/goal-feasibility'
 
 const requested = process.env.npm_lifecycle_event === 'test:db'
 if (requested) config()
@@ -72,6 +73,35 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     if (!prisma) return
     await prisma.user.deleteMany({ where: { authSubject: { startsWith: prefix } } })
     await prisma.$disconnect()
+  })
+  it('keeps a browser-local deadline current without a profile choice and prefers a saved zone when present', async () => {
+    const owner = await athlete()
+    await prisma.athleteProfile.update({
+      where: { userId: owner.userId },
+      data: { preferredTimezone: null },
+    })
+    const now = new Date('2027-01-01T01:00:00Z')
+    const context = await readGoalFeasibilityContext(owner, undefined, {
+      now,
+      browserTimezone: 'America/New_York',
+    })
+    expect(context.today).toBe('2026-12-31')
+    expect(
+      evaluateGoalFeasibility({ ...goal, distanceMeters: 5000, targetDate: '2026-12-31' }, context)
+        .status,
+    ).not.toBe('blocked')
+    await prisma.athleteProfile.update({
+      where: { userId: owner.userId },
+      data: { preferredTimezone: 'Asia/Tokyo' },
+    })
+    expect(
+      (
+        await readGoalFeasibilityContext(owner, undefined, {
+          now,
+          browserTimezone: 'America/New_York',
+        })
+      ).today,
+    ).toBe('2027-01-01')
   })
   async function athlete(background?: 'new_runner' | 'currently_training') {
     const user = await prisma.user.create({ data: { authSubject: `${prefix}-${randomUUID()}` } })

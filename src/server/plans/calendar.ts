@@ -211,7 +211,7 @@ export async function getTrainingCalendar(
       }
     }
     const datedActivities = activities.map((a) => {
-      const zone = timezoneSchema.safeParse(a.sourceTimezone).data ?? timezone
+      const zone = timezone
       return {
         id: a.id,
         title: a.activityTitle ?? a.sportType,

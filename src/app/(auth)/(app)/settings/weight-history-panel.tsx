@@ -20,16 +20,11 @@ import {
   type WeightReading,
 } from './weight-history'
 import styles from './athlete-settings.module.scss'
+import { formatLocalDate } from '@/lib/local-date-format'
+import { useAthleteToday, useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import { useClientReady } from '@/lib/use-client-ready'
 
-function formatDate(date: string) {
-  const local = /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T12:00:00` : date
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(new Date(local))
-}
+const formatDate = (date: string) => formatLocalDate(date, 'en-US')
 
 function dayNumber(date: string) {
   const [year, month, day] = date.split('-').map(Number)
@@ -64,7 +59,9 @@ function createWeightTrend({
   readings,
   period,
   system,
+  timezone,
 }: {
+  timezone?: string
   readings: WeightReading[]
   period: ChartPeriod
   system: MeasurementSystem
@@ -73,6 +70,7 @@ function createWeightTrend({
     readings,
     period,
     new Date(),
+    timezone,
   )
   if (!points.length) {
     return {
@@ -185,8 +183,15 @@ export function WeightHistoryPanel({
   notice: string
 }) {
   const [period, setPeriod] = useState<ChartPeriod>(initialPeriod)
+  const timezone = useAthleteTimezone() ?? undefined
+  const today = useAthleteToday()
   const localReady = useClientReady()
-  const [chartWeights, setChartWeights] = useState(initialChartWeights)
+  const [loadedChart, setLoadedChart] = useState<{
+    source: WeightReading[]
+    items: WeightReading[]
+  } | null>(null)
+  const chartWeights =
+    loadedChart?.source === initialChartWeights ? loadedChart.items : initialChartWeights
   const [chartPending, setChartPending] = useState(false)
   const [chartError, setChartError] = useState('')
   const [chartRetry, setChartRetry] = useState(0)
@@ -207,7 +212,8 @@ export function WeightHistoryPanel({
         })
         if (!response.ok) throw new Error('Loading failed')
         const data: { items: WeightReading[] } = await response.json()
-        setChartWeights(data.items)
+        if (!controller.signal.aborted)
+          setLoadedChart({ source: initialChartWeights, items: data.items })
       } catch {
         if (!controller.signal.aborted) setChartError('Could not load the chart. Try again.')
       } finally {
@@ -216,7 +222,7 @@ export function WeightHistoryPanel({
     }
     void load()
     return () => controller.abort()
-  }, [period, chartRetry])
+  }, [period, chartRetry, initialChartWeights])
 
   const latest = recentWeights[0]
   const trend = useMemo(() => {
@@ -225,8 +231,8 @@ export function WeightHistoryPanel({
       ...addedWeights,
       ...chartWeights.filter((reading) => !addedIds.has(reading.id)),
     ])
-    return localReady ? createWeightTrend({ readings, period, system }) : null
-  }, [chartWeights, addedWeights, period, system, localReady])
+    return localReady && today ? createWeightTrend({ readings, period, system, timezone }) : null
+  }, [chartWeights, addedWeights, period, system, localReady, timezone, today])
   return (
     <Card as="section" className={styles.section} aria-labelledby="weight-heading">
       <div className={styles.sectionHeadingWithAction}>
@@ -310,7 +316,9 @@ export function WeightHistoryPanel({
                 <span>{index === 0 ? 'Latest reading' : 'Previous reading'}</span>
                 <strong>{formatWeight(weight.valueKg, system)}</strong>
                 <time dateTime={weight.measuredOn ?? weight.measuredAt}>
-                  {weight.measuredOn || localReady ? formatDate(readingDateKey(weight)) : '\u00a0'}
+                  {weight.measuredOn || localReady
+                    ? formatDate(readingDateKey(weight, timezone))
+                    : '\u00a0'}
                 </time>
               </li>
             ))}

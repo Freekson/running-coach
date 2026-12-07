@@ -550,7 +550,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     })
   }
 
-  it('shows saved disconnected Garmin activities on source-local dates and excludes another owner', async () => {
+  it('shows saved disconnected Garmin activities on athlete-local dates and preserves source provenance', async () => {
     await prisma.integrationConnection.create({
       data: {
         userId: owner.userId,
@@ -565,13 +565,26 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     const data = await read()
     const found = data.days.flatMap((d) => d.activities)
     expect(found.find((a) => a.id === saved.id)).toMatchObject({
-      date: '2090-01-05',
-      timezone: 'Asia/Tokyo',
+      date: '2090-01-04',
+      timezone: 'UTC',
     })
     expect(found.some((a) => a.id === privateActivity.id)).toBe(false)
+    const local = await getTrainingCalendar(owner, { date: '2090-01-05' }, now, 'Asia/Tokyo')
+    expect(local.days.flatMap((d) => d.activities).find((a) => a.id === saved.id)?.date).toBe(
+      '2090-01-05',
+    )
+    expect(
+      await prisma.activity.findUnique({
+        where: { id: saved.id },
+        select: { startedAt: true, sourceTimezone: true },
+      }),
+    ).toEqual({ startedAt: saved.startedAt, sourceTimezone: 'Asia/Tokyo' })
   })
 
   it('keeps saved activity dates correct through spring and fall DST transitions', async () => {
+    await prisma.athleteProfile.create({
+      data: { userId: owner.userId, preferredTimezone: 'America/New_York' },
+    })
     for (const [instant, date] of [
       ['2026-03-08T04:59:00Z', '2026-03-07'],
       ['2026-03-08T07:01:00Z', '2026-03-08'],
@@ -594,6 +607,9 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
   })
 
   it('resolves linked completed activities once and enforces owner-compatible links and locks in SQL', async () => {
+    await prisma.athleteProfile.create({
+      data: { userId: owner.userId, preferredTimezone: 'Asia/Tokyo' },
+    })
     const content = contentFixture(),
       revision = await approve(content),
       id = content.workouts[0].workoutId

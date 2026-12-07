@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { activityTimezoneCookie } from '@/lib/activity-history'
 import { resolveAthleteTimezone } from '@/lib/plan-constraints'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 
 const subscribe = () => () => {}
 const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -11,7 +12,8 @@ const serverTimezone = () => null
 
 export function useActivityTimezone(serverZone: string, preferredTimezone?: string | null) {
   const timezone = useSyncExternalStore(subscribe, browserTimezone, serverTimezone)
-  const resolved = resolveAthleteTimezone(preferredTimezone, timezone)
+  const athleteTimezone = useAthleteTimezone()
+  const resolved = resolveAthleteTimezone(preferredTimezone, athleteTimezone ?? timezone)
   const { refresh } = useRouter()
   const [, startTransition] = useTransition()
   useEffect(() => {

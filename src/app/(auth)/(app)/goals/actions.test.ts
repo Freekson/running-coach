@@ -1,3 +1,6 @@
+vi.mock('@/server/athlete/browser-timezone', () => ({
+  getBrowserTimezone: async () => 'Asia/Tokyo',
+}))
 import { beforeEach, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),

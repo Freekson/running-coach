@@ -1,6 +1,7 @@
 import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { getMeasurementSystem } from '@/server/athlete/profile'
+import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 import { getOwnerContext } from '@/server/authorization/ownership'
 import { listGoals } from '@/server/goals/goals'
 import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
@@ -20,11 +21,12 @@ export default async function NewPlanPage({
   const user = await getAppUser()
   if (!user) return <AccountUnavailable />
   const owner = getOwnerContext(user)
+  const browserTimezone = await getBrowserTimezone()
   const query = (await searchParams) ?? {}
   const [goals, measurement, feasibility, approved, resume] = await Promise.allSettled([
     listGoals(owner),
     getMeasurementSystem(owner),
-    readGoalFeasibilityContext(owner),
+    readGoalFeasibilityContext(owner, undefined, { browserTimezone }),
     listApprovedPlans(owner),
     query.draftId === undefined
       ? Promise.resolve(undefined)

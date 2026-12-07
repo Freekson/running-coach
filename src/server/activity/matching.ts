@@ -9,7 +9,7 @@ import {
   type ActivityMatchingData,
 } from '@/lib/activity-matching'
 import { addCalendarDays, calendarToday } from '@/lib/training-calendar'
-import { timezoneSchema } from '@/lib/plan-constraints'
+import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
 import {
   ownerId,
@@ -72,6 +72,7 @@ async function duplicateGroup(tx: Prisma.TransactionClient, owner: OwnerContext,
 export async function getActivityMatching(
   owner: OwnerContext,
   input: unknown,
+  browserTimezone?: string,
 ): Promise<ActivityMatchingData> {
   const userId = ownerId(owner)
   const query = matchingQuerySchema.parse(input)
@@ -81,10 +82,7 @@ export async function getActivityMatching(
       where: { userId },
       select: { preferredTimezone: true },
     })
-    const timezone =
-      timezoneSchema.safeParse(profile?.preferredTimezone).data ??
-      timezoneSchema.safeParse(activity.sourceTimezone).data ??
-      'UTC'
+    const timezone = resolveAthleteTimezone(profile?.preferredTimezone, browserTimezone)
     const localDate = calendarToday(timezone, activity.startedAt)
     const searchDate = query.date ?? localDate
     const actual = matchingMetrics({ ...activity, timerMs: activity.totalMs })

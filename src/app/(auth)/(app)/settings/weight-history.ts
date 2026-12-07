@@ -1,3 +1,5 @@
+import { calendarToday, addCalendarDays } from '@/lib/training-calendar'
+
 export type WeightReading = {
   id: string
   measuredAt: string
@@ -25,18 +27,19 @@ const periodDays: Partial<Record<ChartPeriod, number>> = {
   '1Y': 365,
 }
 
-export function localDateKey(value: string | Date) {
+export function localDateKey(value: string | Date, timezone?: string) {
   const date = typeof value === 'string' ? new Date(value) : value
+  if (timezone) return calendarToday(timezone, date)
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-export function readingDateKey(reading: WeightReading) {
-  return reading.measuredOn ?? localDateKey(reading.measuredAt)
+export function readingDateKey(reading: WeightReading, timezone?: string) {
+  return reading.measuredOn ?? localDateKey(reading.measuredAt, timezone)
 }
 
 function localDay(value: string) {
   const [year, month, day] = value.split('-').map(Number)
-  return new Date(year, month - 1, day)
+  return new Date(Date.UTC(year, month - 1, day))
 }
 
 export function sortWeightReadings(readings: WeightReading[]) {
@@ -48,34 +51,36 @@ export function sortWeightReadings(readings: WeightReading[]) {
   )
 }
 
-export function buildWeightChart(readings: WeightReading[], period: ChartPeriod, now: Date) {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const start = new Date(today)
-  if (periodDays[period]) start.setDate(start.getDate() - (periodDays[period]! - 1))
-  const startDate = localDateKey(start)
-  const endDate = localDateKey(today)
+export function buildWeightChart(
+  readings: WeightReading[],
+  period: ChartPeriod,
+  now: Date,
+  timezone?: string,
+) {
+  const endDate = localDateKey(now, timezone)
+  const startDate = addCalendarDays(endDate, -(periodDays[period] ?? 1) + 1)
   const selected = sortWeightReadings(readings).filter((reading) => {
-    const date = readingDateKey(reading)
+    const date = readingDateKey(reading, timezone)
     return date <= endDate && (period === 'ALL' || date >= startDate)
   })
   const dates = new Set<string>()
   const daily = selected
     .filter((reading) => {
-      const date = readingDateKey(reading)
+      const date = readingDateKey(reading, timezone)
       if (dates.has(date)) return false
       dates.add(date)
       return true
     })
-    .sort((a, b) => readingDateKey(a).localeCompare(readingDateKey(b)))
+    .sort((a, b) => readingDateKey(a, timezone).localeCompare(readingDateKey(b, timezone)))
 
   const weekly = period === '1Y' || period === 'ALL' || (period === '90D' && daily.length > 60)
   const points: ChartPoint[] = weekly
     ? Array.from(
         selected.reduce((groups, reading) => {
-          const measured = localDay(readingDateKey(reading))
+          const measured = localDay(readingDateKey(reading, timezone))
           const monday = new Date(measured)
-          monday.setDate(measured.getDate() - ((measured.getDay() + 6) % 7))
-          const key = localDateKey(monday)
+          monday.setUTCDate(measured.getUTCDate() - ((measured.getUTCDay() + 6) % 7))
+          const key = monday.toISOString().slice(0, 10)
           const group = groups.get(key) ?? []
           group.push(reading)
           groups.set(key, group)
@@ -85,9 +90,12 @@ export function buildWeightChart(readings: WeightReading[], period: ChartPeriod,
         .sort(([firstWeek], [secondWeek]) => firstWeek.localeCompare(secondWeek))
         .map(([weekStart, group]) => {
           const weekEnd = localDay(weekStart)
-          weekEnd.setDate(weekEnd.getDate() + 6)
+          weekEnd.setUTCDate(weekEnd.getUTCDate() + 6)
           const averageStart = period === 'ALL' || weekStart > startDate ? weekStart : startDate
-          const averageEnd = localDateKey(weekEnd) > endDate ? endDate : localDateKey(weekEnd)
+          const averageEnd =
+            weekEnd.toISOString().slice(0, 10) > endDate
+              ? endDate
+              : weekEnd.toISOString().slice(0, 10)
           return {
             id: weekStart,
             date: averageEnd,
@@ -98,14 +106,15 @@ export function buildWeightChart(readings: WeightReading[], period: ChartPeriod,
         })
     : daily.map((reading) => ({
         id: reading.id,
-        date: readingDateKey(reading),
+        date: readingDateKey(reading, timezone),
         valueKg: reading.valueKg,
       }))
 
   return {
     points,
     weekly,
-    startDate: period === 'ALL' ? (daily[0] ? readingDateKey(daily[0]) : endDate) : startDate,
+    startDate:
+      period === 'ALL' ? (daily[0] ? readingDateKey(daily[0], timezone) : endDate) : startDate,
     endDate,
     changeKg: points.length > 1 ? points.at(-1)!.valueKg - points[0].valueKg : null,
   }

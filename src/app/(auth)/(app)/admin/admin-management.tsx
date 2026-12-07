@@ -31,6 +31,7 @@ import { FormField } from '@/components/ui/FormField'
 import { LoadingState } from '@/components/ui/States'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { useToast } from '@/components/ui/Toast'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import styles from './admin-management.module.scss'
 
 type Status = 'pending' | 'processing' | 'used' | 'expired' | 'revoked'
@@ -74,6 +75,7 @@ const toastKey = 'admin-invite-activity'
 const subscribeNoop = () => () => {}
 
 function LocalTime({ value, short = false }: { value: string; short?: boolean }) {
+  const timezone = useAthleteTimezone() ?? undefined
   const browser = useSyncExternalStore(
     subscribeNoop,
     () => true,
@@ -86,13 +88,14 @@ function LocalTime({ value, short = false }: { value: string; short?: boolean })
             undefined,
             short
               ? {
+                  timeZone: timezone,
                   month: 'short',
                   day: 'numeric',
                   hour: '2-digit',
                   minute: '2-digit',
                   hourCycle: 'h23',
                 }
-              : { dateStyle: 'medium', timeStyle: 'short' },
+              : { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone, hourCycle: 'h23' },
           ).format(new Date(value))
         : 'Loading local time…'}
     </time>

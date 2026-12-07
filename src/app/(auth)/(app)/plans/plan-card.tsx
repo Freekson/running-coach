@@ -13,6 +13,8 @@ import {
 import { Badge } from '@/components/ui/Badge'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
+import { formatLocalDateTime } from '@/lib/local-time'
 import { formatLocalDate } from '@/lib/local-date-format'
 import type { PlansOverview } from '@/lib/plans-overview'
 import { PlanIcon } from './plan-icon'
@@ -30,6 +32,7 @@ export function PlanCard({
   onCancel?: () => void
   onCleanup?: () => void
 }) {
+  const timezone = useAthleteTimezone()
   const active = plan.status === 'ACTIVE'
   const date = (value: string) => formatLocalDate(value, locale)
   const label = active ? 'Active' : plan.status === 'COMPLETED' ? 'Completed' : 'Canceled'
@@ -100,9 +103,7 @@ export function PlanCard({
             <dd>
               {label}{' '}
               <time dateTime={plan.endedAt}>
-                {new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
-                  new Date(plan.endedAt),
-                )}
+                {timezone ? formatLocalDateTime(plan.endedAt, timezone) : 'Loading local time…'}
               </time>
             </dd>
           </div>

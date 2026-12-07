@@ -10,6 +10,15 @@ vi.mock('server-only', () => ({}))
 const requestContext = vi.hoisted(() => ({ cookie: '' }))
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ Cookie: requestContext.cookie }),
+  cookies: async () => ({
+    get: (name: string) => {
+      const value = requestContext.cookie
+        .split('; ')
+        .find((part) => part.startsWith(`${name}=`))
+        ?.slice(name.length + 1)
+      return value === undefined ? undefined : { value }
+    },
+  }),
 }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 

@@ -17,9 +17,17 @@ import {
 import {
   fixtureId,
   initialResponseFixture,
+  initialV2Fixture,
+  initialV2ResponseFixture,
+  refreshV2Fixture,
+  refreshV2ResponseFixture,
   refreshResponseFixture,
   validRequestFixtures,
 } from './fixtures'
+import {
+  planExchangeRequestV2JsonSchema,
+  planExchangeResponseV2JsonSchema,
+} from '@/schemas/plan-exchange.v1.json-schema'
 import { createPlanExchangePackage } from './package'
 
 const owner = getOwnerContext({ id: fixtureId(900), role: 'USER', email: null })
@@ -37,7 +45,7 @@ describe('generated RUN-34 artifacts from authoritative Zod and synthetic fixtur
       'unsupported-version': {
         kind: 'request',
         requestFixture: 'no-garmin-account',
-        value: { ...requests['no-garmin-account'], schemaVersion: 2 },
+        value: { ...requests['no-garmin-account'], schemaVersion: 999 },
         expectedPath: 'schemaVersion',
       },
       'unknown-mode': {
@@ -86,6 +94,17 @@ describe('generated RUN-34 artifacts from authoritative Zod and synthetic fixtur
       },
     }
     const artifacts: Record<string, unknown> = {
+      '../plan-exchange-v2/request.schema.json': planExchangeRequestV2JsonSchema,
+      '../plan-exchange-v2/response.schema.json': planExchangeResponseV2JsonSchema,
+      '../plan-exchange-v2/initial.package.json': createPlanExchangePackage(
+        initialV2Fixture(owner),
+      ),
+      '../plan-exchange-v2/initial.response.json': initialV2ResponseFixture(),
+      '../plan-exchange-v2/refresh.package.json': createPlanExchangePackage(
+        refreshV2Fixture(owner),
+      ),
+      '../plan-exchange-v2/refresh.request.json': refreshV2Fixture(owner),
+      '../plan-exchange-v2/refresh.response.json': refreshV2ResponseFixture(),
       'request.schema.json': planExchangeRequestJsonSchema,
       'response.schema.json': planExchangeResponseJsonSchema,
       'initial.response.json': initial,

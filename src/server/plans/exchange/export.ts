@@ -45,7 +45,7 @@ import { initialAssessmentPrescription } from '../assessment/policy'
 import { workoutCompletionAt } from '../completion'
 import { planCalibrationForExport } from '../assessment/service'
 import {
-  assertRefreshGoalHorizon,
+  readApprovedMacroStrategy,
   projectCommitment,
   projectMacroPlan,
   selectRefreshCommitments,
@@ -97,9 +97,9 @@ export async function openPlanExport(
     if (selected && (!plan || !base)) throw new OwnedResourceNotFoundError()
     if (selected && base?.id !== selected.expectedRevisionId) throw new PlanConflictError()
     if (base)
-      assertRefreshGoalHorizon(
+      readApprovedMacroStrategy(
         z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan,
-        goal.targetDate?.toISOString().slice(0, 10) ?? null,
+        null,
       )
     let draft = await tx.planDraft.findFirst({
       where: ownedWhere(owner, {
@@ -114,7 +114,11 @@ export async function openPlanExport(
       const saved = planConstraintsSchema.parse(
         z.object({ constraints: z.unknown() }).parse(base.snapshot).constraints,
       )
-      if (JSON.stringify(saved) !== JSON.stringify(constraintsFromDraft(draft))) draft = null
+      if (
+        JSON.stringify({ ...saved, eventDate: null }) !==
+        JSON.stringify({ ...constraintsFromDraft(draft), eventDate: null })
+      )
+        draft = null
     }
     if (!draft) {
       const constraints = base
@@ -129,6 +133,7 @@ export async function openPlanExport(
           planId: base ? plan!.id : null,
           baseRevisionId: base?.id ?? null,
           ...constraints,
+          eventDate: constraints.eventDate ? new Date(constraints.eventDate) : null,
           startDate: constraints.startDate ? new Date(constraints.startDate) : null,
         },
       })
@@ -142,7 +147,6 @@ export async function openPlanExport(
       runningBackground: feasibility.context.background,
       mode: base ? 'refresh' : 'initial',
       goalName: goal.name,
-      goalDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
       draftId: draft.id,
       version: draft.version,
       constraints: constraintsFromDraft(draft),
@@ -184,7 +188,10 @@ export async function issuePlanExport(
       selection.background?.experience === 'new_runner'
     const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
       now,
-      constraints,
+      constraints: {
+        ...constraints,
+        startDate: draft.baseRevisionId ? constraints.startDate : window.startDate,
+      },
       timezone,
       goalId: goal.id,
       ...(reportedNovice ? { background: 'new_runner' } : {}),
@@ -199,9 +206,9 @@ export async function issuePlanExport(
     if (!draft.baseRevisionId) {
       if (constraints.startDate && window.startDate < constraints.startDate)
         throw new PlanExportValidationError('strategy_start')
-      if (goal.targetDate && window.endDate > goal.targetDate.toISOString().slice(0, 10))
-        throw new PlanExportValidationError('goal_date')
     }
+    if (constraints.eventDate && window.endDate > constraints.eventDate)
+      throw new PlanExportValidationError('goal_date')
     const consent = {
       ...selection.consent,
       activityHeartRate:
@@ -293,7 +300,7 @@ export async function issuePlanExport(
       throw new PlanExportValidationError('future_result')
     const priorPlans = await tx.planRevision.count({ where: ownedWhere(owner, {}) })
     const common = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       requestId: randomUUID(),
       generatedAt: now.toISOString(),
       athleteLocalDate: today,
@@ -306,7 +313,7 @@ export async function issuePlanExport(
         targetTimeSeconds: goal.targetTimeSeconds,
         targetCount: goal.targetCount,
         measurementWindow: goal.measurementWindow,
-        targetDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
+        durationWeeks: goal.durationWeeks,
         surface: goal.surface,
         elevationGainM: goal.elevationGainM,
       }),
@@ -355,20 +362,17 @@ export async function issuePlanExport(
       const approvedConstraints = planConstraintsSchema.parse(
         z.object({ constraints: z.unknown() }).parse(base.snapshot).constraints,
       )
-      if (JSON.stringify(approvedConstraints) !== JSON.stringify(constraints))
+      if (
+        JSON.stringify({ ...approvedConstraints, eventDate: null }) !==
+        JSON.stringify({ ...constraints, eventDate: null })
+      )
         throw new PlanConflictError()
       const snapshot = z
         .object({ macroPlan: macroPlanSchema, detailWindow: z.unknown() })
         .parse(base.snapshot)
-      assertRefreshGoalHorizon(
-        snapshot.macroPlan,
-        goal.targetDate?.toISOString().slice(0, 10) ?? null,
-      )
-      if (
-        window.startDate < snapshot.macroPlan.startDate ||
-        window.endDate > snapshot.macroPlan.endDate
-      )
-        throw new RefreshWindowError(snapshot.macroPlan.startDate, snapshot.macroPlan.endDate)
+      readApprovedMacroStrategy(snapshot.macroPlan, null)
+      if (window.startDate < snapshot.macroPlan.startDate)
+        throw new RefreshWindowError(snapshot.macroPlan.startDate, window.endDate)
       const rows = await tx.planRevisionWorkout.findMany({
         where: ownedWhere(owner, { revisionId: base.id, planId: plan.id }),
         include: { workout: true },

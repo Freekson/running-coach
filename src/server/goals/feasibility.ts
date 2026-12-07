@@ -29,12 +29,7 @@ export class GoalFeasibilityError extends Error {
 export function feasibilityGoalFromRecord(
   goal: Pick<
     Goal,
-    | 'type'
-    | 'distanceMeters'
-    | 'targetTimeSeconds'
-    | 'targetCount'
-    | 'measurementWindow'
-    | 'targetDate'
+    'type' | 'distanceMeters' | 'targetTimeSeconds' | 'targetCount' | 'measurementWindow'
   >,
 ): FeasibilityGoal {
   return {
@@ -43,7 +38,6 @@ export function feasibilityGoalFromRecord(
     targetTimeSeconds: goal.targetTimeSeconds,
     targetCount: goal.targetCount,
     measurementWindow: measurementWindowSchema.nullable().parse(goal.measurementWindow),
-    targetDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
   }
 }
 

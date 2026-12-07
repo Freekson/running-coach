@@ -267,14 +267,14 @@ describe.skipIf(!enabled)('RUN-47 persistent owner-scoped plan reminders in Post
     expect(await prisma.planReminderState.count({ where: { userId: owner.userId } })).toBe(1)
   })
 
-  it('does not offer a refresh after the dated goal horizon changes', async () => {
+  it('keeps refresh available after legacy Goal date metadata changes', async () => {
     await approve()
     expect(await getPlanReminders(owner, now)).toHaveLength(1)
     await prisma.goal.update({
       where: { id: goalId },
       data: { targetDate: new Date('2090-04-30') },
     })
-    expect(await getPlanReminders(owner, now)).toEqual([])
+    expect(await getPlanReminders(owner, now)).toHaveLength(1)
   })
 
   it.each(['2090-02-03', '2090-02-04'])(

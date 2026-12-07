@@ -256,7 +256,7 @@ describe('RUN-36 shared contract and workload validation', () => {
     [
       'goal date',
       (r: ExchangeRequest) => {
-        r.goal.targetDate = '2027-02-01'
+        r.draft.constraints.eventDate = '2026-11-25'
       },
     ],
     [

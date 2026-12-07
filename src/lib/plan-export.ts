@@ -75,7 +75,8 @@ export type ExportSetup = {
   runningBackground?: RunningBackground
   mode?: 'initial' | 'refresh'
   goalName: string
-  goalDate: string | null
+  /** Read-only browser recovery metadata; never a scheduling constraint. */
+  goalDate?: string | null
   draftId: string
   version: number
   constraints: z.infer<typeof planConstraintsSchema>

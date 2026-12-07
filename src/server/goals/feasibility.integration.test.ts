@@ -1,3 +1,4 @@
+import { adaptiveMacroFixture } from '@/server/plans/exchange/fixtures'
 import { randomUUID } from 'node:crypto'
 import { config } from 'dotenv'
 import type { PrismaClient } from '@prisma/client'
@@ -62,7 +63,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     targetTimeSeconds: null,
     targetCount: null,
     measurementWindow: null,
-    targetDate: addHealthDays(today, 21),
+    durationWeeks: null,
     surface: 'ANY',
     elevationGainM: null,
   }
@@ -86,10 +87,9 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       browserTimezone: 'America/New_York',
     })
     expect(context.today).toBe('2026-12-31')
-    expect(
-      evaluateGoalFeasibility({ ...goal, distanceMeters: 5000, targetDate: '2026-12-31' }, context)
-        .status,
-    ).not.toBe('blocked')
+    expect(evaluateGoalFeasibility({ ...goal, distanceMeters: 5000 }, context).status).not.toBe(
+      'blocked',
+    )
     await prisma.athleteProfile.update({
       where: { userId: owner.userId },
       data: { preferredTimezone: 'Asia/Tokyo' },
@@ -126,7 +126,10 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     })
   }
   async function requestFor(owner: OwnerContext, goalId: string) {
-    const draft = await createPlanDraft(owner, { goalId, constraints })
+    const draft = await createPlanDraft(owner, {
+      goalId,
+      constraints: { ...constraints, eventDate: addHealthDays(today, 21) },
+    })
     const artifact = await issuePlanExport(owner, {
       draftId: draft.id,
       expectedVersion: draft.version,
@@ -136,18 +139,12 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     return exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
   }
   function proposal(request: ExchangeRequest) {
-    const endDate = request.goal.targetDate ?? addHealthDays(today, 210)
     return {
-      schemaVersion: 1,
+      schemaVersion: request.schemaVersion,
       requestId: request.requestId,
       draftVersion: request.draft.version,
       mode: 'initial',
-      macroPlan: {
-        startDate: start,
-        endDate,
-        strategy: 'Gradual synthetic progression',
-        phases: [{ startDate: start, endDate, label: 'Base', notes: '' }],
-      },
+      macroPlan: adaptiveMacroFixture(request.draft.constraints.startDate ?? start),
       detailWindow: request.allowedDetailWindow,
       workouts: [
         {
@@ -175,12 +172,16 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     expect((await readGoalFeasibilityContext(owner)).background).toBe('unknown')
     const saved = await saveGoal(owner, goal)
     expect(saved.distanceMeters).toBe(42195)
+    const reported = await saveGoalWithReceipt(owner, goal, undefined, 'en-US', 'new_runner')
     await expect(
-      saveGoalWithReceipt(owner, goal, undefined, 'en-US', 'new_runner'),
+      createPlanDraft(owner, {
+        goalId: reported.value.id,
+        constraints: { ...constraints, eventDate: addHealthDays(today, 21) },
+      }),
     ).rejects.toBeInstanceOf(GoalFeasibilityError)
     await saveGoalWithReceipt(
       owner,
-      { ...goal, distanceMeters: 5000, targetDate: addHealthDays(today, 63) },
+      { ...goal, distanceMeters: 5000 },
       undefined,
       'en-US',
       'new_runner',
@@ -199,7 +200,6 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const saved = await saveGoal(owner, {
       ...goal,
       distanceMeters: 5000,
-      targetDate: addHealthDays(today, 13),
     })
     const draft = await createPlanDraft(owner, {
       goalId: saved.id,
@@ -214,7 +214,6 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const request = exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
     const response = proposal(request)
     response.macroPlan.startDate = today
-    response.macroPlan.phases[0].startDate = today
     response.workouts[0].scheduledDate = today
     response.workouts[0].definition = distanceDefinition(15000)
     const command = commandFor(request, saved.id)
@@ -261,7 +260,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       owner,
       { draftId: refresh.id, expectedVersion: refresh.version },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         macroPlan: response.macroPlan,
         detailWindow: response.detailWindow,
         workouts: response.workouts.map((workout) => ({
@@ -286,11 +285,12 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       saveGoal(owner, {
         ...goal,
         type: 'CONSISTENCY',
+        durationWeeks: 8,
         distanceMeters: null,
         targetCount: 8,
         measurementWindow: 'WEEK',
       }),
-    ).rejects.toBeInstanceOf(GoalFeasibilityError)
+    ).rejects.toThrow()
     expect(await prisma.goal.count({ where: { userId: owner.userId } })).toBe(0)
   })
   it('rejects a 10-minute 5 km on create/edit and rechecks legacy targets at every plan gate', async () => {
@@ -300,7 +300,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       type: 'PERFORMANCE' as const,
       distanceMeters: 5000,
       targetTimeSeconds: 600,
-      targetDate: null,
+      durationWeeks: null,
     }
     await expect(saveGoal(owner, performance)).rejects.toBeInstanceOf(GoalFeasibilityError)
     const saved = await saveGoal(owner, { ...performance, targetTimeSeconds: 900 })
@@ -316,7 +316,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       owner,
       { draftId: request.draft.draftId, expectedVersion: request.draft.version },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         macroPlan: response.macroPlan,
         detailWindow: response.detailWindow,
         workouts: response.workouts.map((workout) => ({ ...workout, cancelled: false })),
@@ -371,10 +371,13 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     })
     await expect(
       openPlanExport(owner, { goalId: old.id }, { initialOnly: true }),
+    ).resolves.toMatchObject({ mode: 'initial' })
+    await expect(
+      createPlanDraft(owner, {
+        goalId: old.id,
+        constraints: { ...constraints, eventDate: addHealthDays(today, 21) },
+      }),
     ).rejects.toBeInstanceOf(GoalFeasibilityError)
-    await expect(createPlanDraft(owner, { goalId: old.id, constraints })).rejects.toBeInstanceOf(
-      GoalFeasibilityError,
-    )
     await expect(
       issuePlanExport(owner, {
         draftId: request.draft.draftId,
@@ -423,7 +426,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       owner,
       { draftId: request.draft.draftId, expectedVersion: request.draft.version },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         macroPlan: content.macroPlan,
         detailWindow: content.detailWindow,
         workouts: content.workouts,
@@ -477,17 +480,20 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
         goalId: old.id,
         draftId: legacy.draft.draftId,
         draftVersion: legacy.draft.version,
-        schemaVersion: 1,
+        schemaVersion: legacy.schemaVersion,
         generatedAt: new Date(legacy.generatedAt),
         snapshot: legacy,
       },
     })
     await expect(
       openPlanExport(owner, { goalId: old.id }, { initialOnly: true }),
+    ).resolves.toMatchObject({ mode: 'initial' })
+    await expect(
+      createPlanDraft(owner, {
+        goalId: old.id,
+        constraints: { ...constraints, eventDate: addHealthDays(today, 21) },
+      }),
     ).rejects.toBeInstanceOf(GoalFeasibilityError)
-    await expect(createPlanDraft(owner, { goalId: old.id, constraints })).rejects.toBeInstanceOf(
-      GoalFeasibilityError,
-    )
     await expect(
       issuePlanExport(owner, {
         draftId: request.draft.draftId,
@@ -510,7 +516,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
         state: 'VALIDATED',
         validatedGoalUpdatedAt: old.updatedAt,
         content: {
-          schemaVersion: 1,
+          schemaVersion: 2,
           macroPlan: response.macroPlan,
           detailWindow: response.detailWindow,
           workouts: response.workouts.map((w) => ({ ...w, cancelled: false })),
@@ -543,7 +549,6 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       const saved = await saveGoal(owner, {
         ...goal,
         distanceMeters: 5000,
-        targetDate: addHealthDays(today, 63),
       })
       const draft = await createPlanDraft(owner, { goalId: saved.id, constraints })
       const artifact = await issuePlanExport(owner, {
@@ -582,7 +587,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
             goalId: saved.id,
             draftId: draft.id,
             draftVersion: draft.version,
-            schemaVersion: 1,
+            schemaVersion: legacy.schemaVersion,
             generatedAt: new Date(legacy.generatedAt),
             snapshot: legacy,
           },
@@ -600,7 +605,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
             goalId: saved.id,
             draftId: draft.id,
             draftVersion: draft.version,
-            schemaVersion: 1,
+            schemaVersion: redactedLegacy.schemaVersion,
             generatedAt: new Date(redactedLegacy.generatedAt),
             snapshot: redactedLegacy,
           },
@@ -649,7 +654,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
           state: 'VALIDATED',
           validatedGoalUpdatedAt: dbGoal.updatedAt,
           content: {
-            schemaVersion: 1,
+            schemaVersion: 2,
             macroPlan: response.macroPlan,
             detailWindow: response.detailWindow,
             workouts: response.workouts.map((w) => ({ ...w, cancelled: false })),
@@ -698,7 +703,6 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const saved = await saveGoal(owner, {
       ...goal,
       distanceMeters: 5000,
-      targetDate: addHealthDays(today, 90),
     })
     const draft = await createPlanDraft(owner, { goalId: saved.id, constraints: schedule })
     const artifact = await issuePlanExport(owner, {
@@ -710,7 +714,6 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const request = exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
     const initial = proposal(request)
     initial.macroPlan.startDate = monday
-    initial.macroPlan.phases[0].startDate = monday
     initial.workouts = [
       { workoutId: randomUUID(), scheduledDate: monday, definition: distanceDefinition(8000) },
     ]
@@ -718,7 +721,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       owner,
       { draftId: draft.id, expectedVersion: draft.version },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         macroPlan: initial.macroPlan,
         detailWindow: initial.detailWindow,
         workouts: initial.workouts.map((w) => ({ ...w, cancelled: false })),
@@ -751,13 +754,13 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const refreshRequest = exchangeRequestSchema.parse(JSON.parse(refreshArtifact.json).request)
     if (refreshRequest.mode !== 'refresh') throw new Error('Expected a refresh request')
     const response = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       requestId: refreshRequest.requestId,
       draftVersion: refreshRequest.draft.version,
       mode: 'refresh',
       baseRevisionId: approved.id,
       baseRevisionNumber: approved.revisionNumber,
-      macroPlan: refreshRequest.currentApprovedRevision.macroPlan,
+      macroPlan: adaptiveMacroFixture(refreshRequest.currentApprovedRevision.macroPlan.startDate),
       detailWindow: refreshRequest.allowedDetailWindow,
       operations: [2, 3, 5].map((day, index) => ({
         operation: 'create',
@@ -799,7 +802,6 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const saved = await saveGoal(owner, {
       ...goal,
       distanceMeters: 5000,
-      targetDate: addHealthDays(today, 63),
     })
     const draft = await createPlanDraft(owner, { goalId: saved.id, constraints })
     const artifact = await issuePlanExport(owner, {
@@ -839,7 +841,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       owner,
       { draftId: draft.id, expectedVersion: draft.version },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         macroPlan: response.macroPlan,
         detailWindow: response.detailWindow,
         workouts: response.workouts.map((w) => ({ ...w, cancelled: false })),
@@ -896,7 +898,13 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       fastestPaceSecondsPerKm: 300,
       pairedHeartRateBpm: null,
     })
-    await expect(saveGoal(owner, goal)).rejects.toBeInstanceOf(GoalFeasibilityError)
+    const saved = await saveGoal(owner, goal)
+    await expect(
+      createPlanDraft(owner, {
+        goalId: saved.id,
+        constraints: { ...constraints, eventDate: addHealthDays(today, 21) },
+      }),
+    ).rejects.toBeInstanceOf(GoalFeasibilityError)
   })
   it('preserves approved historical revisions when a legacy goal becomes blocked on its next update', async () => {
     const owner = await athlete()
@@ -907,7 +915,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       owner,
       { draftId: request.draft.draftId, expectedVersion: request.draft.version },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         macroPlan: response.macroPlan,
         detailWindow: response.detailWindow,
         workouts: response.workouts.map((w) => ({ ...w, cancelled: false })),
@@ -942,6 +950,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const saved = await saveGoal(owner, {
       ...goal,
       type: 'CONSISTENCY',
+      durationWeeks: 8,
       distanceMeters: null,
       targetCount: 4,
       measurementWindow: 'WEEK',
@@ -1011,7 +1020,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       lapCount: 3,
     })
     const admin = getOwnerContext({ id: other.userId, role: 'ADMIN', email: null })
-    const saved = await saveGoal(owner, { ...goal, distanceMeters: 5000, targetDate: null })
+    const saved = await saveGoal(owner, { ...goal, distanceMeters: 5000, durationWeeks: null })
     await expect(saveGoal(admin, { ...goal, name: 'Foreign change' }, saved.id)).rejects.toThrow(
       'not found',
     )

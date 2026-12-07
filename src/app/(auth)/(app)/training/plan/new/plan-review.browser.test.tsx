@@ -54,7 +54,7 @@ it('shows a compact overview, structured phases and a direct link to the shared 
   for (const raw of [
     'UTC',
     'recorded-load-v1',
-    'confidence',
+
     'Load warnings and review',
     'Notes from imported response',
   ])

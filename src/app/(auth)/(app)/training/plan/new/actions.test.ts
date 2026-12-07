@@ -1,5 +1,4 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { RefreshGoalConflictError } from '@/server/plans/transaction'
 import { mapWorkoutToIntervals } from '@/server/intervals/workout-mapping'
 import { definitionFixture } from '@/server/plans/fixtures'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
@@ -114,15 +113,6 @@ it.each([
     expect(mocks.revalidate).not.toHaveBeenCalled()
   },
 )
-it('preserves actionable new-plan guidance instead of asking to re-export an incompatible goal', async () => {
-  mocks.open.mockRejectedValueOnce(new RefreshGoalConflictError())
-  const result = await openRefreshDraftAction({
-    goalId: '00000000-0000-4000-8000-000000000102',
-    planId: '00000000-0000-4000-8000-000000000300',
-    expectedRevisionId: '00000000-0000-4000-8000-000000000301',
-  })
-  expect(result).toEqual({ success: false, error: new RefreshGoalConflictError().message })
-})
 it('opens only the selected owned plan at its expected approved revision', async () => {
   const input = {
     goalId: '00000000-0000-4000-8000-000000000102',

@@ -14,9 +14,9 @@
       "targetTimeSeconds": null,
       "targetCount": null,
       "measurementWindow": null,
-      "targetDate": "2027-01-31",
       "surface": "ANY",
-      "elevationGainM": null
+      "elevationGainM": null,
+      "targetDate": "2027-01-31"
     },
     "draft": {
       "draftId": "00000000-0000-4000-8000-000000000101",

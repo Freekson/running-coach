@@ -16,7 +16,6 @@ const goal: FeasibilityGoal = {
   targetTimeSeconds: null,
   targetCount: null,
   measurementWindow: null,
-  targetDate: '2027-02-06',
 }
 const session = (date: string, distance: number, cancelled = false) => ({
   scheduledDate: date,

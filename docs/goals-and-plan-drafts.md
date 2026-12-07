@@ -1,5 +1,7 @@
 # Goals and plan drafts (RUN-32)
 
+RUN-100 supersedes the deadline and fixed macro-end assumptions below. See [deadline-free Goals, adaptive contracts and migration](adaptive-goals-and-plan-horizons.md) for current behavior; dated v1 examples remain historical compatibility references.
+
 Goals are managed at `/goals`, with local create and edit dialogs. Direct links
 at `/goals/new` and `/goals/[id]/edit` remain authenticated. The desktop and mobile Training submenu
 contains Goals and History. Plans, Workouts, and Races do not yet have implemented
@@ -13,7 +15,7 @@ by `src/server/goals/goals.ts`. Distances use meters, stored as `Decimal(12,3)`;
 target times use optional integer seconds. Calendar dates use `YYYY-MM-DD` and SQL
 `date`, without a timezone conversion. There are no fixed race-distance presets.
 
-- Performance and completion require a distance; performance time is optional.
+- Performance and completion require a distance. Active Performance Goals also require a target time; legacy missing-time definitions stay readable and require owner repair before planning.
 - Volume requires distance and a week/month/year measurement window.
 - Consistency requires a run count and measurement window, rather than distance.
 - Surface and optional target date are explicit fields. New goals have no elevation

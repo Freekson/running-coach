@@ -4,13 +4,14 @@ import type { PlannedWorkout, PlanRevisionWorkout } from '@prisma/client'
 import { addHealthDays, healthLocalDay } from '@/lib/health-history'
 import { macroPlanSchema } from '@/schemas/plan-content.v1'
 import { workoutDefinitionSchema, type WorkoutNode } from '@/schemas/workout-definition.v1'
-import { PlanStateError, RefreshGoalConflictError } from '../transaction'
+import { PlanStateError } from '../transaction'
 import { workoutCompletionAt, type WorkoutCompletion } from '../completion'
 
-/** Refresh preserves the approved macro horizon; a different goal needs a new plan. */
-export function assertRefreshGoalHorizon(approvedMacro: unknown, targetDate: string | null) {
+/** Read legacy and adaptive strategy evidence without deriving a Goal deadline. */
+export function readApprovedMacroStrategy(approvedMacro: unknown, targetDate: string | null) {
   const macro = macroPlanSchema.parse(approvedMacro)
-  if (targetDate && macro.endDate !== targetDate) throw new RefreshGoalConflictError()
+  void targetDate
+  return macro
 }
 
 export type StoredCommitment = Pick<
@@ -26,14 +27,16 @@ export type StoredCommitment = Pick<
 export function projectMacroPlan(input: unknown) {
   const macro = macroPlanSchema.parse(input)
   return {
-    startDate: macro.startDate,
-    endDate: macro.endDate,
-    strategy: 'Approved plan narrative withheld for privacy. Phase dates are retained.',
+    ...macro,
+    strategy: 'Approved plan narrative withheld for privacy.',
+    ...('unknowns' in macro ? { unknowns: ['Prior narrative withheld for privacy.'] } : {}),
     phases: macro.phases.map((phase, index) => ({
-      startDate: phase.startDate,
-      endDate: phase.endDate,
+      ...phase,
       label: `Phase ${index + 1}`,
       notes: '',
+      ...('readinessCriteria' in phase
+        ? { readinessCriteria: 'Prior narrative withheld for privacy.' }
+        : {}),
     })),
   }
 }

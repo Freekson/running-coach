@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ArrowUpRight, CalendarDays, Mountain, Plus, Target, Trash2 } from 'lucide-react'
+import { ArrowUpRight, Mountain, Plus, Target, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -9,10 +9,8 @@ import { ConfirmDialog } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
 import { GoalForm, goalTypes } from './goal-form'
 import type { FeasibilityContext } from '@/lib/goal-feasibility'
-import { formatLocalDate } from '@/lib/local-date-format'
-import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { GoalFields, GoalType, GoalView } from './goal-view'
-import { deadlineLabel, goalStatus, GoalProgressContent, statusLabels } from './goal-progress'
+import { goalStatus, GoalProgressContent, statusLabels } from './goal-progress'
 import styles from './goals.module.scss'
 
 type GoalsScreenProps = {
@@ -42,7 +40,6 @@ export function GoalsScreen({
   onEdit,
   feasibilityContext,
 }: GoalsScreenProps) {
-  const locale = useBrowserLocale()
   const [tab, setTab] = useState<(typeof tabs)[number]>('Active')
   const [filter, setFilter] = useState<'ALL' | GoalType>('ALL')
   const [editor, setEditor] = useState<GoalView | 'create' | null>(
@@ -53,9 +50,7 @@ export function GoalsScreen({
   const [deleting, setDeleting] = useState<GoalView | null>(null)
   const inTab = goals.filter((goal) => {
     const status = goalStatus(goal)
-    return tab === 'Active'
-      ? status === 'ACTIVE' || status === 'OVERDUE'
-      : status === tab.toUpperCase()
+    return tab === 'Active' ? status === 'ACTIVE' : status === tab.toUpperCase()
   })
   const visible = inTab.filter((goal) => filter === 'ALL' || goal.type === filter)
 
@@ -165,13 +160,11 @@ export function GoalsScreen({
                     </div>
                     <Badge
                       tone={
-                        status === 'OVERDUE'
-                          ? 'warning'
-                          : status === 'ARCHIVED'
-                            ? 'neutral'
-                            : status === 'ACHIEVED'
-                              ? 'success'
-                              : 'info'
+                        status === 'ARCHIVED'
+                          ? 'neutral'
+                          : status === 'ACHIEVED'
+                            ? 'success'
+                            : 'info'
                       }
                     >
                       {statusLabels[status]}
@@ -182,21 +175,7 @@ export function GoalsScreen({
                     {(goal.type === 'VOLUME' || goal.type === 'CONSISTENCY') && (
                       <span>Per {goal.measurementWindow.toLowerCase()}</span>
                     )}
-                    {goal.targetDate && (
-                      <span>
-                        <CalendarDays
-                          size={16}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                          focusable="false"
-                        />
-                        {formatLocalDate(goal.targetDate, locale)}
-                        {goal.progress?.daysRemaining !== null &&
-                          goal.progress?.daysRemaining !== undefined && (
-                            <> · {deadlineLabel(goal.progress.daysRemaining)}</>
-                          )}
-                      </span>
-                    )}
+
                     {(goal.type === 'PERFORMANCE' || goal.type === 'COMPLETION') && (
                       <span>{goal.distanceKm} km</span>
                     )}

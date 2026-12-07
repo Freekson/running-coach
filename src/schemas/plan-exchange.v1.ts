@@ -1,12 +1,18 @@
 import { z } from 'zod'
-import { goalInputSchema, localDateSchema } from '@/lib/goals'
+import { goalInputSchema, legacyGoalInputSchema, localDateSchema } from '@/lib/goals'
 import { planConstraintsSchema, timezoneSchema } from '@/lib/plan-constraints'
-import { dateWindowSchema, macroPlanSchema, planUuidSchema } from './plan-content.v1'
+import {
+  dateWindowSchema,
+  macroPlanSchema,
+  adaptiveMacroPlanSchema,
+  isLegacyMacro,
+  planUuidSchema,
+} from './plan-content.v1'
 import { trainingContextSchema } from './training-context.v1'
 import { workoutDefinitionSchema } from './workout-definition.v1'
 import { assessmentPrescriptionSchema } from '@/lib/plan-assessment'
 
-export const EXCHANGE_SCHEMA_VERSION = 1
+export const EXCHANGE_SCHEMA_VERSION = 2
 export const EXCHANGE_LIMITS = {
   requestBytes: 262144,
   responseBytes: 131072,
@@ -39,12 +45,12 @@ export const approvedRevisionSchema = z.strictObject({
   narrativePolicy: z.literal('withheld').optional(),
 })
 const requestFields = {
-  schemaVersion: z.literal(EXCHANGE_SCHEMA_VERSION),
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
   requestId: planUuidSchema,
   generatedAt: z.iso.datetime({ offset: true }),
   athleteLocalDate: localDateSchema,
   timezone: timezoneSchema,
-  goal: goalInputSchema,
+  goal: z.union([goalInputSchema, legacyGoalInputSchema]),
   measurementSystem: z.enum(['METRIC', 'IMPERIAL']).optional(),
   draft: z.strictObject({
     draftId: planUuidSchema,
@@ -87,7 +93,14 @@ export const exchangeRequestSchema = z
       return
     const issue = (path: (string | number)[], message: string) =>
       ctx.addIssue({ code: 'custom', path, message })
+    if (request.schemaVersion === 2 && !goalInputSchema.safeParse(request.goal).success)
+      issue(
+        ['goal'],
+        'Version 2 requires a deadline-free goal with an explicit consistency duration',
+      )
     const window = request.allowedDetailWindow
+    if (request.draft.constraints.eventDate && window.endDate > request.draft.constraints.eventDate)
+      issue(['allowedDetailWindow'], 'The detail window must fit the confirmed Plan event date')
     const length = days(window.endDate) - days(window.startDate) + 1
     if (
       length < 14 ||
@@ -237,13 +250,17 @@ export const exchangeRequestSchema = z
     }
   })
 const responseFields = {
-  schemaVersion: z.literal(EXCHANGE_SCHEMA_VERSION),
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
   requestId: planUuidSchema,
   draftVersion: z.number().int().nonnegative(),
   macroPlan: macroPlanSchema,
   detailWindow: dateWindowSchema,
   warnings: z.array(z.string().min(1).max(1000)).max(20).optional(),
 }
+export const exchangeRequestV2Schema = z.discriminatedUnion('mode', [
+  initialRequestSchema.extend({ schemaVersion: z.literal(2), goal: goalInputSchema }),
+  refreshRequestSchema.extend({ schemaVersion: z.literal(2), goal: goalInputSchema }),
+])
 export const workoutOperationSchema = z.discriminatedUnion('operation', [
   exchangeWorkoutSchema.extend({ operation: z.literal('create') }),
   exchangeWorkoutSchema.extend({ operation: z.literal('update') }),
@@ -261,6 +278,16 @@ export const exchangeResponseSchema = z.discriminatedUnion('mode', [
     baseRevisionId: planUuidSchema,
     baseRevisionNumber: z.number().int().positive(),
     operations: z.array(workoutOperationSchema).max(EXCHANGE_LIMITS.workouts),
+  }),
+])
+export const exchangeResponseV2Schema = z.discriminatedUnion('mode', [
+  exchangeResponseSchema.options[0].extend({
+    schemaVersion: z.literal(2),
+    macroPlan: adaptiveMacroPlanSchema,
+  }),
+  exchangeResponseSchema.options[1].extend({
+    schemaVersion: z.literal(2),
+    macroPlan: adaptiveMacroPlanSchema,
   }),
 ])
 export type ExchangeRequest = z.infer<typeof exchangeRequestSchema>
@@ -305,28 +332,93 @@ export function responseSchemaForRequest(input: unknown) {
     if (JSON.stringify(response.detailWindow) !== JSON.stringify(request.allowedDetailWindow))
       issue(['detailWindow'], 'Response must use the allowed detail window')
     const macro = response.macroPlan
-    if (macro.endDate < macro.startDate)
-      issue(['macroPlan', 'endDate'], 'Macro period must be ordered')
+    if (
+      request.mode === 'refresh' &&
+      macro.startDate !== request.currentApprovedRevision.macroPlan.startDate
+    )
+      issue(['macroPlan', 'startDate'], 'Refresh must preserve the approved Plan start date')
+    if (
+      request.schemaVersion === 2 &&
+      request.mode === 'initial' &&
+      macro.startDate !==
+        (request.draft.constraints.startDate ?? request.allowedDetailWindow.startDate)
+    )
+      issue(['macroPlan', 'startDate'], 'A new strategy must use the selected real Plan start date')
+    if (response.schemaVersion !== request.schemaVersion)
+      issue(['schemaVersion'], 'Response version must match the issued request')
+    if (request.schemaVersion === 2 && !adaptiveMacroPlanSchema.safeParse(macro).success)
+      issue(
+        ['macroPlan'],
+        'Version 2 requires relative adaptive estimates; calendar end dates are legacy only',
+      )
+    if (request.schemaVersion === 1 && !isLegacyMacro(macro))
+      issue(['macroPlan'], 'Version 1 requires its original date-bearing strategy format')
+    if (!isLegacyMacro(macro)) {
+      const limitedEvidence =
+        request.trainingContext.goalFeasibility?.confidence === 'low' ||
+        request.trainingContext.activityHistoryCoverage.status !== 'sufficient' ||
+        request.trainingContext.recentRunSamples.length < 3
+      if (
+        limitedEvidence &&
+        (macro.estimatedHorizon !== null ||
+          macro.phases.some((phase) => phase.estimatedDuration !== null))
+      )
+        issue(
+          ['macroPlan'],
+          'Estimate unavailable: use coarse readiness stages until sufficient recent running evidence supports week estimates',
+        )
+      if (limitedEvidence && macro.confidence === 'high')
+        issue(
+          ['macroPlan', 'confidence'],
+          'Limited recorded evidence cannot establish high-confidence readiness estimates',
+        )
+      if (
+        macro.confidence === 'unknown' &&
+        (macro.estimatedHorizon !== null ||
+          macro.phases.some((phase) => phase.estimatedDuration !== null))
+      )
+        issue(
+          ['macroPlan'],
+          'Unknown readiness requires unavailable estimates and coarse readiness stages',
+        )
+    }
     if (
       request.draft.constraints.startDate &&
       macro.startDate !== request.draft.constraints.startDate
     )
-      issue(['macroPlan', 'startDate'], 'Macro period must match draft start')
-    if (request.goal.targetDate && macro.endDate !== request.goal.targetDate)
-      issue(['macroPlan', 'endDate'], 'Macro period must cover the goal date')
-    let next = days(macro.startDate)
-    macro.phases.forEach((phase, index) => {
-      if (days(phase.startDate) !== next || phase.endDate < phase.startDate)
-        issue(['macroPlan', 'phases', index], 'Phases must be ordered without gaps or overlap')
-      next = days(phase.endDate) + 1
-    })
-    if (next !== days(macro.endDate) + 1)
-      issue(['macroPlan', 'phases'], 'Phases must cover the entire macro period')
+      issue(['macroPlan', 'startDate'], 'Strategy must match the plan start date')
+    if (isLegacyMacro(macro)) {
+      if (
+        request.schemaVersion === 1 &&
+        'targetDate' in request.goal &&
+        request.goal.targetDate &&
+        macro.endDate !== request.goal.targetDate
+      )
+        issue(
+          ['macroPlan', 'endDate'],
+          'Legacy macro period must match its issued legacy goal date',
+        )
+      if (macro.endDate < macro.startDate)
+        issue(['macroPlan', 'endDate'], 'Legacy macro period must be ordered')
+      let next = days(macro.startDate)
+      macro.phases.forEach((phase, index) => {
+        if (days(phase.startDate) !== next || phase.endDate < phase.startDate)
+          issue(['macroPlan', 'phases', index], 'Phases must be ordered without gaps or overlap')
+        next = days(phase.endDate) + 1
+      })
+      if (next !== days(macro.endDate) + 1)
+        issue(['macroPlan', 'phases'], 'Phases must cover the legacy macro period')
+    }
     if (
       response.detailWindow.startDate < macro.startDate ||
-      response.detailWindow.endDate > macro.endDate
+      (request.schemaVersion === 1 &&
+        isLegacyMacro(macro) &&
+        response.detailWindow.endDate > macro.endDate)
     )
-      issue(['detailWindow'], 'Detail window must be inside the macro period')
+      issue(['detailWindow'], 'Detail window must be inside the strategy period')
+    const eventDate = request.draft.constraints.eventDate
+    if (eventDate && response.detailWindow.endDate > eventDate)
+      issue(['detailWindow'], 'Detailed workouts must not extend beyond the confirmed event date')
     const ids = new Set<string>()
     const entries = response.mode === 'initial' ? response.workouts : response.operations
     const key = response.mode === 'initial' ? 'workouts' : 'operations'
@@ -404,7 +496,10 @@ export function responseSchemaForRequest(input: unknown) {
       if (
         !past &&
         !completed &&
-        (workout.scheduledDate < macro.startDate || workout.scheduledDate > macro.endDate)
+        (workout.scheduledDate < macro.startDate ||
+          (request.schemaVersion === 1 &&
+            isLegacyMacro(macro) &&
+            workout.scheduledDate > macro.endDate))
       )
         issue([key], 'Retained future commitments must fit the macro period')
       if (isRetainedProtected) continue

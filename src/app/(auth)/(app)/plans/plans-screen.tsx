@@ -65,7 +65,11 @@ export function PlansScreen({
       const result =
         choice.kind === 'cleanup'
           ? await actions.onCleanup(command)
-          : await actions.onEnd({ ...command, status: 'CANCELED', removeRemoteWorkouts: remote })
+          : await actions.onEnd({
+              ...command,
+              status: 'CANCELED',
+              removeRemoteWorkouts: remote,
+            })
       if (!result.success) {
         notify('error', result.error)
         return
@@ -224,7 +228,7 @@ export function PlansScreen({
           description={
             choice.kind === 'cleanup'
               ? 'Only future, uncompleted and unlocked sessions are eligible. Removal is not confirmed until the provider has been checked. Check Garmin Connect and your watch separately.'
-              : 'Future sessions will leave your active calendar and reminders. Recorded activities and saved versions stay intact.'
+              : 'Future sessions will leave your active calendar and reminders. Recorded activities and saved versions stay intact. Goal achievement is evaluated separately from completed activities.'
           }
           pending={pending}
           onClose={() => setChoice(undefined)}
@@ -243,7 +247,7 @@ export function PlansScreen({
             </>
           }
         >
-          {choice.kind === 'cancel' && (
+          {choice.kind !== 'cleanup' && (
             <Checkbox
               label="Also remove published future workouts from Intervals.icu"
               hint="Otherwise published workouts stay there. Removal may need reconnection or a manual retry; Garmin watch receipt is unverified."

@@ -1,5 +1,5 @@
-import requestJson from '@/../docs/fixtures/plan-exchange-v1/refresh.request.json'
-import responseJson from '@/../docs/fixtures/plan-exchange-v1/refresh.response.json'
+import requestJson from '@/../docs/fixtures/plan-exchange-v2/refresh.request.json'
+import responseJson from '@/../docs/fixtures/plan-exchange-v2/refresh.response.json'
 import type { ApprovedPlanChoice } from '@/lib/plan-refresh'
 import type { PlanImportResult } from '@/lib/plan-import'
 import { exchangeRequestSchema, exchangeResponseSchema } from '@/schemas/plan-exchange.v1'

@@ -1,3 +1,4 @@
+import { adaptiveMacroFixture } from './fixtures'
 import { randomUUID } from 'node:crypto'
 import { config } from 'dotenv'
 import type { PrismaClient } from '@prisma/client'
@@ -10,8 +11,6 @@ import { addHealthDays, healthLocalDay } from '@/lib/health-history'
 import { defaultExportConsent } from '@/lib/plan-export'
 import { planContentSchema } from '@/schemas/plan-content.v1'
 import { saveProviderApiKey } from '@/server/provider/vault'
-import { saveGoal } from '@/server/goals/goals'
-import { RefreshGoalConflictError, RefreshWindowError } from '../transaction'
 import { publicationProviderFixture } from '@/server/intervals/publication.fixtures'
 import {
   exchangeRequestSchema,
@@ -29,7 +28,7 @@ import {
   validateGeneratedPlan,
 } from '../revisions'
 import { definitionFixture } from '../fixtures'
-import { getIssuedPlanExport, issuePlanExport, openPlanExport } from './export'
+import { issuePlanExport, openPlanExport } from './export'
 import { previewPlanImport } from './import'
 import { approvePlanImport } from './approve'
 import { listApprovedPlans } from '../refresh'
@@ -84,15 +83,10 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
   }
   function responseFor(request: ExchangeRequest): ExchangeResponse {
     const common = {
-      schemaVersion: 1 as const,
+      schemaVersion: request.schemaVersion,
       requestId: request.requestId,
       draftVersion: request.draft.version,
-      macroPlan: {
-        startDate,
-        endDate: addHealthDays(today, 90),
-        strategy: 'Synthetic gradual progression',
-        phases: [{ startDate, endDate: addHealthDays(today, 90), label: 'Base', notes: '' }],
-      },
+      macroPlan: adaptiveMacroFixture(startDate),
       detailWindow: request.allowedDetailWindow,
     }
     return request.mode === 'initial'
@@ -165,7 +159,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       owner,
       { draftId: s.draft.id, expectedVersion: 0 },
       {
-        schemaVersion: 1,
+        schemaVersion: s.response.schemaVersion,
         macroPlan: s.response.macroPlan,
         detailWindow: s.response.detailWindow,
         workouts: s.response.workouts,
@@ -312,7 +306,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       owner,
       { draftId: concurrent.id, expectedVersion: 0 },
       {
-        schemaVersion: 1,
+        schemaVersion: s.response.schemaVersion,
         macroPlan: s.response.macroPlan,
         detailWindow: s.response.detailWindow,
         workouts: prior.map((w) => ({
@@ -409,111 +403,61 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       acknowledgedWarningIds: preview.preview.warnings.map((warning) => warning.id),
     }
   }
-  it('preserves the latest usable request when an undated-goal refresh exceeds its approved macro horizon', async () => {
+  it('refreshes beyond earlier estimates and legacy dates without rewriting approved history', async () => {
     const s = await refreshScenario()
-    await saveGoal(owner, { ...s.request.goal, targetDate: null }, s.goal.id)
-    const request = await issue(s.draft.id, s.draft.version)
-    if (request.mode !== 'refresh') throw new Error('Expected refresh')
-    const response = JSON.stringify(responseFor(request))
-    const command = commandFor(request, s.goal.id)
-    expect((await previewPlanImport(owner, command, response)).valid).toBe(true)
-    const before = await state(s.draft.id)
-    const revision = await getPlanRevision(owner, s.revision.planId, s.revision.id)
-    const requestsBefore = await prisma.planExchangeRequest.count({
-      where: { userId: owner.userId, draftId: s.draft.id },
+    const before = await getPlanRevision(owner, s.revision.planId, s.revision.id)
+    await prisma.goal.update({
+      where: { id: s.goal.id },
+      data: { targetDate: new Date(addHealthDays(today, 1)) },
     })
-    const macroEnd = request.currentApprovedRevision.macroPlan.endDate
-    for (const offset of [-5, 1]) {
-      const selection = {
-        draftId: s.draft.id,
-        expectedVersion: s.draft.version,
-        allowedDetailWindow: {
-          startDate: addHealthDays(macroEnd, offset),
-          endDate: addHealthDays(macroEnd, offset + 13),
-        },
-        consent: defaultExportConsent,
-      }
-      await expect(issuePlanExport(owner, selection)).rejects.toBeInstanceOf(RefreshWindowError)
-      await expect(issuePlanExport(other, selection)).rejects.toThrow('Resource not found')
-    }
-    expect(
-      await prisma.planExchangeRequest.count({
-        where: { userId: owner.userId, draftId: s.draft.id },
-      }),
-    ).toBe(requestsBefore)
-    expect((await getIssuedPlanExport(owner, request.requestId)).requestId).toBe(request.requestId)
-    expect((await previewPlanImport(owner, command, response)).valid).toBe(true)
-    expect(await state(s.draft.id)).toEqual(before)
-    expect(await getPlanRevision(owner, s.revision.planId, s.revision.id)).toEqual(revision)
-  })
-  it('blocks changed goal horizons before exporting or reviewing approval and preserves the approved revision', async () => {
-    const s = await refreshScenario()
-    const oldCommand = await approvalCommand(s)
-    const prior = await getPlanRevision(owner, s.revision.planId, s.revision.id)
-    const updatedGoal = await saveGoal(
+    const setup = await openPlanExport(
       owner,
-      { ...s.request.goal, targetDate: addHealthDays(today, 100) },
-      s.goal.id,
+      { goalId: s.goal.id },
+      { planId: s.revision.planId, expectedRevisionId: s.revision.id },
     )
-    const draftsBefore = await prisma.planDraft.count({ where: { userId: owner.userId } })
-    const requestsBefore = await prisma.planExchangeRequest.count({
-      where: { userId: owner.userId },
-    })
-    await expect(
-      openPlanExport(
-        owner,
-        { goalId: s.goal.id },
-        { planId: s.revision.planId, expectedRevisionId: s.revision.id },
-      ),
-    ).rejects.toBeInstanceOf(RefreshGoalConflictError)
-    await expect(issue(s.draft.id, 0)).rejects.toBeInstanceOf(RefreshGoalConflictError)
-    expect(await prisma.planExchangeRequest.count({ where: { userId: owner.userId } })).toBe(
-      requestsBefore,
-    )
-    expect(await prisma.planDraft.count({ where: { userId: owner.userId } })).toBe(draftsBefore)
-    // Emulate a fresh request issued by the older implementation after the edit.
-    const legacy = {
-      ...s.request,
-      requestId: randomUUID(),
-      goal: { ...s.request.goal, targetDate: updatedGoal.targetDate },
-    }
-    await prisma.planExchangeRequest.create({
-      data: {
-        id: legacy.requestId,
-        userId: owner.userId,
-        goalId: s.goal.id,
-        draftId: s.draft.id,
-        draftVersion: s.draft.version,
-        schemaVersion: 1,
-        generatedAt: new Date(legacy.generatedAt),
-        snapshot: legacy,
+    expect(setup.constraints.eventDate).toBeUndefined()
+    const selection = {
+      draftId: s.draft.id,
+      expectedVersion: s.draft.version,
+      allowedDetailWindow: {
+        startDate: addHealthDays(today, 100),
+        endDate: addHealthDays(today, 113),
       },
-    })
-    const response = responseFor(legacy)
-    response.macroPlan.endDate = updatedGoal.targetDate!
-    response.macroPlan.phases[0].endDate = updatedGoal.targetDate!
-    const command = { ...s.command, requestId: legacy.requestId }
-    const before = await state(s.draft.id)
-    const preview = await previewPlanImport(owner, command, JSON.stringify(response))
-    expect(preview.valid).toBe(false)
-    if (preview.valid) throw new Error('Expected an actionable conflict')
-    expect(preview.errors[0].code).toBe('goal_horizon_changed')
-    expect(preview.errors[0].expected).toContain('Create a new training plan')
-    expect(preview.repairPrompt).toBeNull()
+      consent: defaultExportConsent,
+    }
+    const artifact = await issuePlanExport(owner, selection)
+    const request = exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
+    expect(request.schemaVersion).toBe(2)
+    expect(request.goal).not.toHaveProperty('targetDate')
     expect(
       (
-        await approvePlanImport(
+        await previewPlanImport(
           owner,
-          { ...oldCommand, requestId: legacy.requestId },
-          JSON.stringify(response),
+          commandFor(request, s.goal.id),
+          JSON.stringify(responseFor(request)),
         )
-      ).approved,
-    ).toBe(false)
-    expect(await state(s.draft.id)).toEqual(before)
-    expect(await getPlanRevision(owner, s.revision.planId, s.revision.id)).toEqual(prior)
-    expect((await openPlanExport(owner, { goalId: s.goal.id }, { initialOnly: true })).mode).toBe(
-      'initial',
+      ).valid,
+    ).toBe(true)
+    await expect(issuePlanExport(other, selection)).rejects.toThrow('Resource not found')
+    expect(await getPlanRevision(owner, s.revision.planId, s.revision.id)).toEqual(before)
+  })
+  it('invalidates stale requests after a new export while preserving the same Plan and Goal', async () => {
+    const s = await refreshScenario()
+    const before = await getPlanRevision(owner, s.revision.planId, s.revision.id)
+    const artifact = await issuePlanExport(owner, {
+      draftId: s.draft.id,
+      expectedVersion: s.draft.version,
+      allowedDetailWindow: s.request.allowedDetailWindow,
+      consent: defaultExportConsent,
+    })
+    expect(artifact.requestId).not.toBe(s.request.requestId)
+    expect((await previewPlanImport(owner, s.command, JSON.stringify(s.response))).valid).toBe(
+      false,
     )
+    expect(await getPlanRevision(owner, s.revision.planId, s.revision.id)).toEqual(before)
+    const draft = await prisma.planDraft.findUniqueOrThrow({ where: { id: s.draft.id } })
+    expect(draft.planId).toBe(s.revision.planId)
+    expect(draft.goalId).toBe(s.goal.id)
   })
   it('RUN-37 requires explicit approval and all warning acknowledgements without writes', async () => {
     const s = await scenario()

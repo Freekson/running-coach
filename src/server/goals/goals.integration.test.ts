@@ -56,12 +56,12 @@ if (requested && !enabled) throw new Error('Isolated development/test database r
 
 const goalInput: GoalInput = {
   name: 'A synthetic goal',
-  type: 'PERFORMANCE',
+  type: 'COMPLETION',
   distanceMeters: 3000,
   targetTimeSeconds: null,
   targetCount: null,
   measurementWindow: null,
-  targetDate: '2027-03-15',
+  durationWeeks: null,
   surface: 'TRACK',
   elevationGainM: null,
 }
@@ -78,6 +78,37 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     await prisma.$disconnect()
   })
 
+  it('keeps a legacy Performance goal readable and owner-repairable while refusing planning without a target time', async () => {
+    const user = await prisma.user.create({ data: { authSubject: `${prefix}-target-repair` } })
+    const foreign = await prisma.user.create({
+      data: { authSubject: `${prefix}-target-repair-other`, role: 'ADMIN' },
+    })
+    const owner = getOwnerContext({ id: user.id, role: 'USER', email: null })
+    const other = getOwnerContext({ id: foreign.id, role: 'ADMIN', email: null })
+    const legacy = await prisma.goal.create({
+      data: {
+        userId: user.id,
+        name: 'Synthetic legacy performance',
+        type: 'PERFORMANCE',
+        distanceMeters: 3000,
+        surface: 'TRACK',
+        targetTimeSeconds: null,
+      },
+    })
+    expect(await getGoal(owner, legacy.id)).toMatchObject({
+      type: 'PERFORMANCE',
+      targetTimeSeconds: null,
+    })
+    await expect(createPlanDraft(owner, { goalId: legacy.id })).rejects.toThrow('Set a target time')
+    const repair = { ...goalInput, type: 'PERFORMANCE' as const, targetTimeSeconds: 900 }
+    await expect(saveGoal(other, repair, legacy.id)).rejects.toBeInstanceOf(
+      OwnedResourceNotFoundError,
+    )
+    await saveGoal(owner, repair, legacy.id)
+    expect(await createPlanDraft(owner, { goalId: legacy.id })).toMatchObject({ goalId: legacy.id })
+    expect((await getGoal(owner, legacy.id)).targetTimeSeconds).toBe(900)
+  })
+
   it.each<[Partial<GoalInput>, string]>([
     [{ type: 'PERFORMANCE', distanceMeters: 5000, targetTimeSeconds: 1500 }, '5 km under 25 min'],
     [{ type: 'COMPLETION', distanceMeters: 21097.5 }, 'Complete a half marathon'],
@@ -86,7 +117,13 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
       'Run 100 km per month',
     ],
     [
-      { type: 'CONSISTENCY', distanceMeters: null, targetCount: 4, measurementWindow: 'WEEK' },
+      {
+        type: 'CONSISTENCY',
+        durationWeeks: 8,
+        distanceMeters: null,
+        targetCount: 4,
+        measurementWindow: 'WEEK',
+      },
       'Run 4 times per week',
     ],
   ])(
@@ -108,7 +145,12 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     const otherUser = await prisma.user.create({ data: { authSubject: `${prefix}-other-names` } })
     const owner = getOwnerContext({ id: user.id, role: 'USER', email: null })
     const other = getOwnerContext({ id: otherUser.id, role: 'ADMIN', email: null })
-    const input = { ...goalInput, distanceMeters: 5000, targetTimeSeconds: 1500 }
+    const input = {
+      ...goalInput,
+      type: 'PERFORMANCE' as const,
+      distanceMeters: 5000,
+      targetTimeSeconds: 1500,
+    }
     const base = '5 km under 25 min'
     const custom = await saveGoal(owner, { ...input, name: `  ${base}  ` })
     await archiveGoal(owner, custom.id, true)
@@ -169,7 +211,7 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     const initial = await getGoalsSnapshot(owner)
     expect(initial.goals).toEqual([])
     expect(initial.ownerId).toBe(user.id)
-    const created = await saveGoalWithReceipt(owner, { ...goalInput, targetDate: null })
+    const created = await saveGoalWithReceipt(owner, { ...goalInput, durationWeeks: null })
     expect(created.receipt.ownerId).toBe(user.id)
     expect(seesGoalMutation(initial.snapshot, created.receipt.transactionId)).toBe(false)
     let state = acceptGoalMutation(createGoalState(initial), created.value.id, created)
@@ -223,7 +265,7 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     expect(state.confirmed.size).toBe(0)
     expect(goalStateRecords(state)).toEqual([])
 
-    const another = await saveGoalWithReceipt(owner, { ...goalInput, targetDate: null })
+    const another = await saveGoalWithReceipt(owner, { ...goalInput, durationWeeks: null })
     const archived = await archiveGoalWithReceipt(owner, another.value.id, true)
     const restored = await archiveGoalWithReceipt(owner, another.value.id, false)
     expect(seesGoalMutation(restored.receipt.snapshot, archived.receipt.transactionId)).toBe(true)
@@ -251,14 +293,15 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
       type: 'COMPLETION',
       surface: 'TRAIL',
       distanceMeters: 5000,
-      targetDate: null,
+      durationWeeks: null,
     })
     const performance = await saveGoal(owner, {
       ...goalInput,
+      type: 'PERFORMANCE',
       surface: 'TRAIL',
       distanceMeters: 5000,
       targetTimeSeconds: 1600,
-      targetDate: null,
+      durationWeeks: null,
     })
     const normalized = normalizeGarminActivitySummary(owner, {
       activityId: `${prefix}-surface`,
@@ -292,7 +335,7 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
       })
       expect((await getGoal(owner, goal.id)).name).toBe(goal.name)
     }
-    const archived = await saveGoal(owner, { ...goalInput, targetDate: null, surface: 'ROAD' })
+    const archived = await saveGoal(owner, { ...goalInput, durationWeeks: null, surface: 'ROAD' })
     await archiveGoal(owner, archived.id, true)
     await expect(saveGoal(owner, goalInput, archived.id)).rejects.toBeInstanceOf(GoalReadOnlyError)
     await archiveGoal(owner, archived.id, false)
@@ -315,7 +358,7 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
       type: 'VOLUME',
       distanceMeters: 10000,
       surface: 'ANY',
-      targetDate: null,
+      durationWeeks: null,
       measurementWindow: 'MONTH',
     }
     await saveGoal(ownerA, volume)
@@ -337,6 +380,10 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
         { ...activity, userId: a.id, sourceProvider: 'GARMIN', garminAccountId: 'unverified' },
         { ...activity, userId: a.id, startedAt: new Date('2026-10-30T00:00:00Z') },
       ],
+    })
+    await prisma.goal.updateMany({
+      where: { userId: { in: [ownerA.userId, ownerB.userId] } },
+      data: { createdAt: new Date('2026-11-01T00:00:00Z') },
     })
     const now = new Date('2026-11-14T06:00:00Z')
     expect((await listGoalsWithProgress(ownerA, now))[0].progress).toMatchObject({
@@ -399,6 +446,7 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     const consistency = await saveGoal(ownerA, {
       ...goalInput,
       type: 'CONSISTENCY',
+      durationWeeks: 8,
       distanceMeters: null,
       targetCount: 4,
       measurementWindow: 'WEEK',
@@ -415,7 +463,11 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     await archiveGoal(ownerA, aGoal.id, true)
     expect((await getGoal(ownerA, aGoal.id)).archived).toBe(true)
     await archiveGoal(ownerA, aGoal.id, false)
-    await saveGoal(ownerA, { ...goalInput, name: 'Updated', targetTimeSeconds: 600 }, aGoal.id)
+    await saveGoal(
+      ownerA,
+      { ...goalInput, type: 'PERFORMANCE', name: 'Updated', targetTimeSeconds: 600 },
+      aGoal.id,
+    )
     expect(await getGoal(ownerA, aGoal.id)).toMatchObject({
       name: 'Updated',
       archived: false,

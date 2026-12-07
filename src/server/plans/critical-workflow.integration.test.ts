@@ -1,3 +1,4 @@
+import { adaptiveMacroFixture } from './exchange/fixtures'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { config } from 'dotenv'
 import type { PrismaClient } from '@prisma/client'
@@ -159,7 +160,7 @@ describe.skipIf(!enabled)(
           targetTimeSeconds: null,
           targetCount: null,
           measurementWindow: null,
-          targetDate: addHealthDays(today, 90),
+          durationWeeks: null,
           surface: 'ANY',
           elevationGainM: null,
         })
@@ -184,16 +185,11 @@ describe.skipIf(!enabled)(
         expect(artifact.prompt).toContain(artifact.json)
         const exported = exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
         const response: ExchangeResponse = {
-          schemaVersion: 1,
+          schemaVersion: 2,
           mode: 'initial',
           requestId: exported.requestId,
           draftVersion: 0,
-          macroPlan: {
-            startDate,
-            endDate: addHealthDays(today, 90),
-            strategy: 'Synthetic progression',
-            phases: [{ startDate, endDate: addHealthDays(today, 90), label: 'Base', notes: '' }],
-          },
+          macroPlan: adaptiveMacroFixture(startDate),
           detailWindow: exported.allowedDetailWindow,
           workouts: [
             {

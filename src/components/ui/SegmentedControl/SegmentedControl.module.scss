@@ -1,5 +1,7 @@
 .control {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 0.25rem;
   padding: 0.25rem;
   min-width: 0;
@@ -8,9 +10,10 @@
   background: var(--color-bg);
 
   button {
-    flex: 1 0 auto;
-    min-width: 4.5rem;
-    white-space: nowrap;
+    flex: 1 1 auto;
+    min-width: min(4.5rem, 100%);
+    white-space: normal;
+    overflow-wrap: anywhere;
     border-color: transparent;
     border-radius: 0.5rem;
     background: transparent;

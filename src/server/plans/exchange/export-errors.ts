@@ -14,7 +14,7 @@ const messages = {
   strategy_start:
     'The workout window starts before your overall training schedule. Return to Goal & Schedule and check both start dates.',
   goal_date:
-    'The workout window ends after your goal date. Choose an earlier start or a shorter window in Goal & Schedule, or revise the goal date.',
+    'The workout window ends after your confirmed Plan event date. Choose an earlier start, a shorter window, or revise the event constraint in Goal & Schedule.',
   future_result:
     'A race or test result is dated in the future. Correct or remove it before preparing the prompt.',
   size: 'The prompt exceeds the 256 KiB export limit. Reduce the included optional data or notes and try again.',

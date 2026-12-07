@@ -56,6 +56,7 @@ export async function createPlanDraft(owner: OwnerContext, input: unknown) {
         userId,
         goalId: parsed.goalId,
         ...constraints,
+        eventDate: constraints.eventDate ? new Date(constraints.eventDate) : null,
         startDate: constraints.startDate ? new Date(`${constraints.startDate}T00:00:00Z`) : null,
       },
     })
@@ -116,6 +117,7 @@ export async function updatePlanDraftConstraints(
         where: { id: where.id, userId: where.userId, version: draft.version },
         data: {
           ...constraints,
+          eventDate: constraints.eventDate ? new Date(constraints.eventDate) : null,
           startDate: constraints.startDate ? new Date(`${constraints.startDate}T00:00:00Z`) : null,
           state: 'DRAFT',
           content: Prisma.DbNull,

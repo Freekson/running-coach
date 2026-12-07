@@ -14,18 +14,10 @@ export class PlanConflictError extends Error {
   }
 }
 
-export class RefreshGoalConflictError extends PlanConflictError {
-  constructor() {
-    super(
-      'The goal date changed since this plan was approved. Create a new training plan for the updated goal; your saved versions are preserved.',
-    )
-  }
-}
-
 export class RefreshWindowError extends Error {
   constructor(startDate: string, endDate: string) {
     super(
-      `Choose a future 14–28 day window within the approved macro period (${startDate} to ${endDate}), or create a new training plan to use different dates. No new request was issued; your previous request and saved versions are preserved.`,
+      `Choose a future 14–28 day window on or after the Plan start (${startDate}); the requested window ending ${endDate} is invalid. No new request was issued; your previous request and saved versions are preserved.`,
     )
   }
 }

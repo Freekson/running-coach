@@ -25,6 +25,7 @@ export const exportFormStateSchema = z.object({
       availableWeekdays: z.array(z.number()),
       maxSessionMinutes: z.number().nullable(),
       startDate: z.string().nullable(),
+      eventDate: z.string().nullable().optional(),
       timezone: z.string(),
     })
     .optional(),
@@ -58,7 +59,10 @@ function includesCoreData(consent: z.infer<typeof exportConsentSchema>) {
 function artifactIncludesCoreData(artifact: ExportFormState['result']) {
   if (!artifact) return true
   try {
-    const packet = artifactConsentSchema.parse(JSON.parse(artifact.json))
+    const parsed: unknown = JSON.parse(artifact.json)
+    if (!z.object({ request: z.object({ schemaVersion: z.literal(2) }) }).safeParse(parsed).success)
+      return false
+    const packet = artifactConsentSchema.parse(parsed)
     return includesCoreData(packet.request.consent)
   } catch {
     return false

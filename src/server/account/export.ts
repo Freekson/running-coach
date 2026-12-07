@@ -89,6 +89,7 @@ export async function exportAccount(owner: OwnerContext) {
             targetCount: true,
             measurementWindow: true,
             targetDate: true,
+            durationWeeks: true,
             surface: true,
             elevationGainM: true,
             archived: true,

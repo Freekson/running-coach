@@ -56,7 +56,8 @@ export async function endTrainingPlan(owner: OwnerContext, input: unknown, now =
         status: 'ACTIVE' as const,
       }),
       data: {
-        status: command.status,
+        status: 'CANCELED',
+        completionSource: null,
         endedAt: now,
         remoteCleanupRequested: command.removeRemoteWorkouts,
       },

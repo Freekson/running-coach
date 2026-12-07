@@ -66,7 +66,9 @@ it('does not trust injected owner fields, and surfaces stale conflicts without l
   expect(JSON.stringify(await endPlanAction(command))).not.toContain('PRIVATE')
 })
 
-it('rejects manual plan completion even from an authenticated stale client', async () => {
+it('rejects a forged or stale manual completion command before any lifecycle mutation', async () => {
   expect((await endPlanAction({ ...command, status: 'COMPLETED' })).success).toBe(false)
   expect(mocks.end).not.toHaveBeenCalled()
+  expect(mocks.cleanup).not.toHaveBeenCalled()
+  expect(mocks.invalidate).not.toHaveBeenCalled()
 })

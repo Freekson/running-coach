@@ -22,7 +22,6 @@ import type { PlanDraftResume } from '@/lib/plan-export'
 import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { useClientReady } from '@/lib/use-client-ready'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
-import { formatLocalDate } from '@/lib/local-date-format'
 import { EXCHANGE_LIMITS } from '@/schemas/plan-exchange.v1'
 import { PlanExportScreen } from '../../../goals/[id]/export/plan-export'
 import type { ExportFormState } from '../../../goals/[id]/export/plan-export-state'
@@ -720,7 +719,7 @@ function Wizard({
                     <h3>{goal.name}</h3>
                     <p>
                       {goalDistance && <>{goalDistance} · </>}
-                      {goal.targetDate ? formatLocalDate(goal.targetDate, locale) : 'No fixed date'}
+                      Open-ended goal
                     </p>
                   </div>
                   <CircleCheck size={20} strokeWidth={2} aria-hidden="true" />
@@ -811,6 +810,8 @@ function Wizard({
             </Card>
           )}
           <PlanExportScreen
+            allowEventDate={goal.type === 'COMPLETION' || goal.type === 'PERFORMANCE'}
+            legacyTargetDate={goal.legacyTargetDate}
             blocked={assessment?.status === 'blocked'}
             assessmentRecommended={
               !refresh && assessment?.assessmentRecommendation === 'optional_easy_session'
@@ -897,11 +898,6 @@ function Wizard({
               Revise goal
             </ButtonLink>
           )}
-          {validation.errors.some((issue) => issue.code === 'goal_horizon_changed') && (
-            <ButtonLink href="/training/plan/new" variant="secondary">
-              Create a new plan for the updated goal
-            </ButtonLink>
-          )}
           <ul>
             {validation.errors.map((issue, index) => (
               <li key={index}>
@@ -941,11 +937,9 @@ function Wizard({
             </>
           ) : (
             <p>
-              {validation.errors.some((issue) => issue.code === 'goal_horizon_changed')
-                ? 'Create a new plan for the updated goal. Your current response and saved versions remain preserved.'
-                : validation.errors.some((issue) => issue.code === 'goal_feasibility')
-                  ? 'Revise the target or choose a staged starter goal, then export a fresh request. Your approved history remains preserved.'
-                  : 'Return to step 1 and reopen the draft, then export a fresh request. Your current response and approved plans remain preserved.'}
+              {validation.errors.some((issue) => issue.code === 'goal_feasibility')
+                ? 'Revise the target or choose a staged starter goal, then export a fresh request. Your approved history remains preserved.'
+                : 'Return to step 1 and reopen the draft, then export a fresh request. Your current response and approved plans remain preserved.'}
             </p>
           )}
         </Card>
@@ -973,6 +967,7 @@ function Wizard({
               measurementSystem={state.setup?.measurementSystem}
               assessmentRecommendation={assessment?.assessmentRecommendation}
               goalAssessment={assessment}
+              eventDate={state.setup?.constraints.eventDate}
             />
           ) : (
             <Card>

@@ -11,7 +11,7 @@ it('round trips arbitrary distances, multi-hour times and optional fields throug
     targetTimeSeconds: 125999,
     targetCount: null,
     measurementWindow: null,
-    targetDate: '2027-05-10',
+    durationWeeks: null,
     surface: 'TRAIL' as const,
     elevationGainM: 3200,
   }
@@ -24,7 +24,7 @@ it('clears inapplicable fields after switching goal type', () => {
     type: 'COMPLETION' as const,
     distanceKm: '161',
     targetTime: '00:10:00',
-    targetDate: '',
+    durationWeeks: '8',
     surface: 'TRAIL' as const,
     elevationGainM: '',
     sessionsPerWeek: '4',
@@ -35,6 +35,6 @@ it('clears inapplicable fields after switching goal type', () => {
     targetTimeSeconds: null,
     targetCount: null,
     measurementWindow: null,
-    targetDate: null,
+    durationWeeks: null,
   })
 })

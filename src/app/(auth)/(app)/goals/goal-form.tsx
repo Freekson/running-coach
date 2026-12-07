@@ -4,9 +4,9 @@ import { useId, useState, type FormEvent } from 'react'
 import { z } from 'zod'
 import { CalendarDays, ChartNoAxesColumnIncreasing, Flag, Target } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
-import { DateField } from '@/components/ui/DateField'
 import { Dialog } from '@/components/ui/Dialog'
 import { FormField } from '@/components/ui/FormField'
+import { InfoTooltip } from '@/components/ui/InfoTooltip'
 import { Select } from '@/components/ui/Select'
 import type { GoalFields, GoalSurface, GoalType } from './goal-view'
 import { goalInput } from './goal-view'
@@ -54,7 +54,7 @@ const emptyGoal: GoalFields = {
   type: 'PERFORMANCE',
   distanceKm: '',
   targetTime: '',
-  targetDate: '',
+  durationWeeks: '8',
   surface: 'ANY',
   elevationGainM: '',
   sessionsPerWeek: '',
@@ -173,16 +173,10 @@ export function GoalForm({
           {fields.type === 'CONSISTENCY' ? (
             <FormField
               id={`${id}-sessions`}
-              label="Target runs"
+              label="Runs per week"
               type="number"
               min={1}
-              max={
-                fields.measurementWindow === 'WEEK'
-                  ? 7
-                  : fields.measurementWindow === 'MONTH'
-                    ? 31
-                    : 366
-              }
+              max={7}
               step={1}
               required
               value={fields.sessionsPerWeek}
@@ -207,7 +201,7 @@ export function GoalForm({
             <FormField
               id={`${id}-time`}
               label="Target time"
-              optional
+              required
               placeholder="00:10:00"
               pattern="[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]"
               title="Use hours:minutes:seconds, for example 00:10:00"
@@ -216,7 +210,7 @@ export function GoalForm({
               disabled={pending}
             />
           )}
-          {(fields.type === 'VOLUME' || fields.type === 'CONSISTENCY') && (
+          {fields.type === 'VOLUME' && (
             <Select
               id={`${id}-window`}
               label="Measurement window"
@@ -230,14 +224,26 @@ export function GoalForm({
               disabled={pending}
             />
           )}
-          <DateField
-            id={`${id}-date`}
-            label="Target date"
-            optional
-            value={fields.targetDate}
-            onChange={(value) => update('targetDate', value)}
-            disabled={pending}
-          />
+          {fields.type === 'CONSISTENCY' && (
+            <FormField
+              id={`${id}-duration`}
+              label="Duration (weeks)"
+              labelAction={
+                <InfoTooltip label="About consistency duration">
+                  Complete your weekly target for this many consecutive weeks. Measurement begins on
+                  the first Monday on or after goal creation.
+                </InfoTooltip>
+              }
+              type="number"
+              min={2}
+              max={104}
+              step={1}
+              required
+              value={fields.durationWeeks ?? '8'}
+              onChange={(event) => update('durationWeeks', event.target.value)}
+              disabled={pending}
+            />
+          )}
           <Select<GoalSurface>
             id={`${id}-surface`}
             label="Surface"
@@ -285,7 +291,6 @@ export function GoalForm({
                 update('distanceKm', String((alternative.distanceMeters ?? 5000) / 1000))
                 update('targetTime', '')
               }
-              if (alternative.targetDate) update('targetDate', alternative.targetDate)
               if (alternative.targetCount)
                 update('sessionsPerWeek', String(alternative.targetCount))
             }}

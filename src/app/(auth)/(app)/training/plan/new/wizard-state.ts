@@ -18,7 +18,7 @@ export const wizardStateSchema = z.object({
       mode: z.enum(['initial', 'refresh']).optional(),
       runningBackground: runningBackgroundSchema.optional(),
       goalName: z.string().max(160),
-      goalDate: z.string().nullable(),
+      goalDate: z.string().nullable().optional(),
       draftId: z.uuid(),
       version: z.number().int().nonnegative(),
       constraints: planConstraintsSchema,
@@ -65,7 +65,6 @@ export function readResumedWizard(
       return {
         ...reconcileWizardGoal(saved, {
           name: resume.setup.goalName,
-          targetDate: resume.setup.goalDate,
         }),
         setup: resume.setup,
       }
@@ -94,18 +93,9 @@ export function readWizard(storage: Pick<Storage, 'getItem'>, key: string): Wiza
 
 export function reconcileWizardGoal(
   state: WizardState,
-  goal: Pick<GoalRecord, 'name' | 'targetDate'> | undefined,
+  goal: Pick<GoalRecord, 'name'> | undefined,
 ): WizardState {
   if (!state.setup || !goal) return state
-  const dateChanged = state.setup.goalDate !== goal.targetDate
-  if (!dateChanged && state.setup.goalName === goal.name) return state
-  return {
-    ...state,
-    step: dateChanged ? 1 : state.step,
-    setup: { ...state.setup, goalName: goal.name, goalDate: goal.targetDate },
-    exportState:
-      dateChanged && state.exportState
-        ? { ...state.exportState, result: undefined, preparedRequest: undefined }
-        : state.exportState,
-  }
+  if (state.setup.goalName === goal.name) return state
+  return { ...state, setup: { ...state.setup, goalName: goal.name } }
 }

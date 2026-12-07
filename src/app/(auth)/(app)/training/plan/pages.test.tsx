@@ -130,9 +130,7 @@ it.each(['new', 'refresh'] as const)(
     })
     const context = page.props.children.props.feasibilityContext
     expect(context.today).toBe('2026-12-31')
-    expect(
-      evaluateGoalFeasibility({ ...wizardGoal, targetDate: '2026-12-31' }, context).status,
-    ).not.toBe('blocked')
+    expect(evaluateGoalFeasibility({ ...wizardGoal }, context).status).not.toBe('blocked')
     mocks.user.mockResolvedValue({ id: 'different-admin', role: 'ADMIN', email: null })
     if (mode === 'new') await NewPage()
     else await RefreshPage({ searchParams: Promise.resolve({}) })

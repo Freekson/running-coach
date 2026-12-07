@@ -9,6 +9,7 @@ import {
 } from './wizard-state'
 import { wizardSaved, wizardOwner, wizardGoal } from './plan-wizard.fixtures'
 import { normalizeExportFormState } from '../../../goals/[id]/export/plan-export-state'
+import legacyPacket from '@/../docs/fixtures/plan-exchange-v1/initial.package.json'
 
 it('restores recoverable inputs without trusting stored approval or validation', () => {
   const saved = { ...wizardSaved, step: 3, approved: true, validation: { valid: true } }
@@ -16,6 +17,24 @@ it('restores recoverable inputs without trusting stored approval or validation',
   expect(result).toEqual({ ...wizardSaved, step: 3 })
   expect(result).not.toHaveProperty('approved')
   expect(result).not.toHaveProperty('validation')
+})
+it('reissues a legacy v1 draft without converting dates or losing response text', () => {
+  const saved = {
+    ...wizardSaved,
+    step: 3,
+    setup: { ...wizardSaved.setup!, goalDate: '2027-01-31' },
+    exportState: {
+      ...wizardSaved.exportState!,
+      result: { ...wizardSaved.exportState!.result!, json: JSON.stringify(legacyPacket) },
+    },
+  }
+  const result = readWizard({ getItem: () => JSON.stringify(saved) }, 'legacy')
+  expect(result.step).toBe(2)
+  expect(result.exportState?.result).toBeUndefined()
+  expect(result.exportState?.preparedRequest).toBeUndefined()
+  expect(result.setup?.constraints.eventDate).toBeUndefined()
+  expect(result.text).toBe(saved.text)
+  expect(result.exportState?.constraints).toEqual(saved.exportState.constraints)
 })
 
 it('invalidates an old goal request when resuming an exact server draft after the goal date changes', () => {
@@ -26,8 +45,8 @@ it('invalidates an old goal request when resuming an exact server draft after th
   }
   const restored = readResumedWizard(storage, wizardOwner, { goalId: wizardGoal.id, setup })
   expect(restored.setup).toEqual(setup)
-  expect(restored.step).toBe(1)
-  expect(restored.exportState?.result).toBeUndefined()
+  expect(restored.step).toBe(wizardSaved.step)
+  expect(restored.exportState?.result).toEqual(wizardSaved.exportState?.result)
   expect(restored.exportState?.preparedRequest).toBeUndefined()
   expect(restored.text).toBe(wizardSaved.text)
 })
@@ -174,15 +193,14 @@ it.each(['2027-02-15', '2026-12-31', null])(
         },
       },
     }
-    const restored = reconcileWizardGoal(state, { ...wizardGoal, targetDate })
-    expect(restored.setup?.goalDate).toBe(targetDate)
-    expect(restored.step).toBe(1)
-    expect(restored.exportState?.result).toBeUndefined()
+    const goal = { ...wizardGoal, legacyTargetDate: targetDate }
+    const restored = reconcileWizardGoal(state, goal)
+    expect(restored.setup?.goalDate).toBe(state.setup?.goalDate)
+    expect(restored.step).toBe(state.step)
+    expect(restored.exportState?.result).toEqual(state.exportState?.result)
     expect(restored.text).toBe(state.text)
     expect(restored.exportState).toEqual({
       ...state.exportState,
-      result: undefined,
-      preparedRequest: undefined,
     })
     expect(restored.setup?.constraints).toEqual(state.setup?.constraints)
     expect(state.exportState?.result).toBeDefined()

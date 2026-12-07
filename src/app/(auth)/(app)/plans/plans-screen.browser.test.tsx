@@ -117,27 +117,27 @@ function browserCopy() {
   })
 }
 
-it.each(['Cancel plan'])(
-  'requires confirmation and keeps remote removal unchecked for %s',
-  async (label) => {
-    await render()
-    await button(label)
-    expect(onEnd).not.toHaveBeenCalled()
-    const dialog = host.querySelector('dialog[open]')!
-    expect(dialog.textContent).toContain('Recorded activities and saved versions stay intact')
-    const checkbox = dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!
-    expect(checkbox.checked).toBe(false)
-    await button(label, dialog)
-    expect(onEnd).toHaveBeenCalledWith({
-      planId: 'plan',
-      expectedRevisionId: 'revision',
-      confirm: true,
-      removeRemoteWorkouts: false,
-      status: 'CANCELED',
-    })
-    expect(refresh).toHaveBeenCalledOnce()
-  },
-)
+it('offers view, update, history and confirmed cancellation, with remote removal unchecked', async () => {
+  await render()
+  expect(host.querySelector('[aria-label*="Complete plan"]')).toBeNull()
+  expect(host.querySelector('a[aria-label="Update plan for Synthetic goal"]')).not.toBeNull()
+  expect(host.querySelector('a[aria-label="Plan history for Synthetic goal"]')).not.toBeNull()
+  await button('Cancel plan')
+  expect(onEnd).not.toHaveBeenCalled()
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('Recorded activities and saved versions stay intact')
+  const checkbox = dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!
+  expect(checkbox.checked).toBe(false)
+  await button('Cancel plan', dialog)
+  expect(onEnd).toHaveBeenCalledWith({
+    planId: 'plan',
+    expectedRevisionId: 'revision',
+    confirm: true,
+    removeRemoteWorkouts: false,
+    status: 'CANCELED',
+  })
+  expect(refresh).toHaveBeenCalledOnce()
+})
 it('submits remote cleanup only after explicit selection and retains failure for retry', async () => {
   onEnd.mockResolvedValue({ success: false, error: 'Reload Plans before trying again.' })
   await render()
@@ -184,7 +184,7 @@ it('filters past outcomes, separates history, and never offers terminal update/p
     Array.from(host.querySelectorAll('button')).some((button) => button.textContent === 'Publish'),
   ).toBe(false)
   expect(host.querySelector('a[aria-label^="Plan history"]')).not.toBeNull()
-  expect(host.textContent).toContain('Goal achievement is tracked separately')
+  expect(host.textContent).toContain('Goal achieved from recorded activities')
   await act(async () => host.querySelector<HTMLButtonElement>('#past-plan-status')!.click())
   await button('Canceled', host.querySelector('[role=listbox]')!)
   expect(host.textContent).not.toContain('Completed goal')
@@ -293,6 +293,36 @@ it('preserves explicit recovery of an older remote cleanup after automatic compl
   await button('Confirm remote cleanup', host.querySelector('dialog')!)
   expect(onCleanup).toHaveBeenCalledOnce()
 })
+
+it.each(['sent', 'partial', 'attention'] as const)(
+  'offers first-time cleanup for an automatically completed Plan with %s publications',
+  async (publication) => {
+    await render({
+      plans: [
+        {
+          ...plan,
+          status: 'COMPLETED',
+          publication,
+          cleanup: 'kept',
+          endedAt: '2027-01-04T12:00:00Z',
+        },
+      ],
+      drafts: [],
+    })
+    await button('Past')
+    expect(host.querySelector('[aria-label^="Cancel plan"]')).toBeNull()
+    expect(onCleanup).not.toHaveBeenCalled()
+    await button('Remove future workouts from Intervals.icu')
+    expect(onCleanup).not.toHaveBeenCalled()
+    await button('Confirm remote cleanup', host.querySelector('dialog')!)
+    expect(onCleanup).toHaveBeenCalledWith({
+      planId: plan.id,
+      expectedRevisionId: plan.revisionId,
+      confirm: true,
+    })
+    expect(onEnd).not.toHaveBeenCalled()
+  },
+)
 
 it('shows cancellation in the athlete zone across the year boundary without changing date-only detail', async () => {
   const ended = { ...plan, status: 'CANCELED' as const, endedAt: '2026-12-31T23:30:00Z' }

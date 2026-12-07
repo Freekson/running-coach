@@ -1,6 +1,6 @@
 import type { GoalRecord } from './goals'
 
-export type GoalStatus = 'ACTIVE' | 'ACHIEVED' | 'OVERDUE' | 'ARCHIVED'
+export type GoalStatus = 'ACTIVE' | 'ACHIEVED' | 'ARCHIVED'
 
 export type GoalProgress = {
   status: GoalStatus
@@ -11,6 +11,7 @@ export type GoalProgress = {
   distanceMeters: number
   elevationGainM: number
   runCount: number
+  completedWeeks?: number
   surfaceUnknownRunCount: number
   bestTimeSeconds: number | null
   percent: number | null

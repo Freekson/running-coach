@@ -8,7 +8,7 @@ import { addCalendarDays, calendarToday } from '@/lib/training-calendar'
 import type { PlanReminder } from '@/lib/plan-reminders'
 
 const reminderSnapshotSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
   macroPlan: macroPlanSchema,
   detailWindow: dateWindowSchema,
   constraints: z.object({ timezone: timezoneSchema }),
@@ -31,17 +31,20 @@ export function planReminderEvent(
   const today = calendarToday(constraints.timezone, now)
   // Refresh needs 14 future days. Warn by its last valid start opportunity,
   // even when the normal seven-day reminder would arrive too late.
-  const refreshByDate = addCalendarDays(macroPlan.endDate, -14)
+  const legacyEnd =
+    snapshot.schemaVersion === 1 && 'endDate' in macroPlan ? macroPlan.endDate : null
+  const refreshByDate = legacyEnd ? addCalendarDays(legacyEnd, -14) : detailWindow.endDate
+  const normalReminderDate = addCalendarDays(detailWindow.endDate, -7)
+  const reminderDate =
+    legacyEnd && refreshByDate < normalReminderDate ? refreshByDate : normalReminderDate
   if (
-    // The existing refresh flow rejects a changed dated goal horizon.
-    (plan.goalTargetDate !== null && plan.goalTargetDate !== macroPlan.endDate) ||
     detailWindow.startDate < macroPlan.startDate ||
-    detailWindow.endDate > macroPlan.endDate ||
+    ('endDate' in macroPlan && detailWindow.endDate > macroPlan.endDate) ||
     today < macroPlan.startDate ||
     today < detailWindow.startDate ||
-    today > macroPlan.endDate ||
-    detailWindow.endDate >= macroPlan.endDate ||
-    (detailWindow.endDate > addCalendarDays(today, 7) && today < refreshByDate)
+    ('endDate' in macroPlan && today > macroPlan.endDate) ||
+    ('endDate' in macroPlan && detailWindow.endDate >= macroPlan.endDate) ||
+    today < reminderDate
   )
     return null
 
@@ -55,6 +58,6 @@ export function planReminderEvent(
     timezone: constraints.timezone,
     exhausted: detailWindow.endDate < today,
     refreshByDate,
-    nextAction: today <= refreshByDate ? 'refresh' : 'review-plan',
+    nextAction: !legacyEnd || today <= refreshByDate ? 'refresh' : 'review-plan',
   }
 }

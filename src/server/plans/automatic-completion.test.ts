@@ -1,91 +1,91 @@
 import { expect, it, vi } from 'vitest'
+import type { GoalRecord } from '@/lib/goals'
 vi.mock('server-only', () => ({}))
-import { allPlanWorkoutsCompleted } from './automatic-completion'
-import { contentFixture, constraintsFixture } from './fixtures'
-const completedAt = new Date('2026-12-06T10:00:00Z')
-const content = contentFixture()
-const strategy = { schemaVersion: content.schemaVersion, macroPlan: content.macroPlan }
-const full = {
-  ...strategy,
-  detailWindow: { startDate: '2090-03-04', endDate: '2090-03-31' },
-  constraints: constraintsFixture,
-  goal: {},
+import { planCompletionReached } from './automatic-completion'
+
+const goal: GoalRecord = {
+  id: 'goal',
+  name: 'Synthetic goal',
+  type: 'COMPLETION',
+  distanceMeters: 10000,
+  targetTimeSeconds: null,
+  targetCount: null,
+  measurementWindow: null,
+  durationWeeks: null,
+  surface: 'ANY',
+  elevationGainM: null,
+  archived: false,
 }
-const blocks = [
-  { ...full, detailWindow: { startDate: '2090-01-01', endDate: '2090-01-28' } },
-  { ...full, detailWindow: { startDate: '2090-01-29', endDate: '2090-02-25' } },
-  { ...full, detailWindow: { startDate: '2090-02-26', endDate: '2090-03-25' } },
-  full,
-]
-const row = {
-  workoutId: content.workouts[0].workoutId,
-  cancelled: false,
-  workout: {
-    completedAt,
-    completionAt: completedAt,
-    completionFromActivity: false,
-    completedActivityId: null,
+
+it.each(['COMPLETION', 'PERFORMANCE', 'VOLUME'] as const)(
+  'completes %s only when activity evidence establishes Goal achievement',
+  (type) => {
+    for (const now of [new Date('2026-01-01'), new Date('2030-01-01')]) {
+      expect(planCompletionReached({ ...goal, type }, false, '2026-01-01', 'UTC', now)).toBe(false)
+      expect(planCompletionReached({ ...goal, type }, true, '2026-01-01', 'UTC', now)).toBe(true)
+    }
   },
-}
-it('requires a nonempty plan, full approved coverage and every required workout completed', () => {
-  expect(allPlanWorkoutsCompleted({ ...full, detailWindow: content.detailWindow }, [row])).toBe(
-    false,
-  )
-  expect(allPlanWorkoutsCompleted(full, [], blocks)).toBe(false)
+)
+
+it.each([false, true])(
+  'ends consistency after Duration regardless of achievement=%s',
+  (achieved) => {
+    const consistency: GoalRecord = { ...goal, type: 'CONSISTENCY', durationWeeks: 8 }
+    expect(
+      planCompletionReached(
+        consistency,
+        achieved,
+        '2026-10-12',
+        'UTC',
+        new Date('2026-12-06T23:59:59Z'),
+      ),
+    ).toBe(false)
+    expect(
+      planCompletionReached(
+        consistency,
+        achieved,
+        '2026-10-12',
+        'UTC',
+        new Date('2026-12-07T00:00:00Z'),
+      ),
+    ).toBe(true)
+  },
+)
+
+it('uses local calendar weeks across DST, rather than elapsed milliseconds', () => {
+  const consistency: GoalRecord = { ...goal, type: 'CONSISTENCY', durationWeeks: 2 }
   expect(
-    allPlanWorkoutsCompleted(
-      full,
-      [row, { ...row, workout: { ...row.workout, completedAt: null, completionAt: null } }],
-      blocks,
+    planCompletionReached(
+      consistency,
+      true,
+      '2026-03-02',
+      'America/New_York',
+      new Date('2026-03-16T03:59:59Z'),
     ),
   ).toBe(false)
-  expect(allPlanWorkoutsCompleted(full, [row], blocks)).toBe(true)
-  expect(allPlanWorkoutsCompleted(null, [row])).toBe(false)
-})
-it('does not count skipped, locked-only or corrected activity outcomes as completion', () => {
   expect(
-    allPlanWorkoutsCompleted(
-      { ...full, skippedWorkoutIds: [row.workoutId] },
-      [{ ...row, cancelled: true }],
-      blocks,
-    ),
-  ).toBe(false)
-  expect(
-    allPlanWorkoutsCompleted(
-      full,
-      [{ ...row, workout: { ...row.workout, completionFromActivity: true } }],
-      blocks,
-    ),
-  ).toBe(false)
-  expect(
-    allPlanWorkoutsCompleted(
-      full,
-      [{ ...row, workout: { ...row.workout, completedAt: null, completionAt: null } }],
-      blocks,
-    ),
-  ).toBe(false)
-  expect(
-    allPlanWorkoutsCompleted(
-      full,
-      [row, { ...row, workoutId: 'replaced-workout', cancelled: true }],
-      blocks,
+    planCompletionReached(
+      consistency,
+      false,
+      '2026-03-02',
+      'America/New_York',
+      new Date('2026-03-16T04:00:00Z'),
     ),
   ).toBe(true)
 })
 
-it('requires contiguous approved coverage of the entire macro period, including rest days', () => {
-  expect(allPlanWorkoutsCompleted(full, [row])).toBe(false)
-  expect(allPlanWorkoutsCompleted(full, [row], [blocks[0], full])).toBe(false)
-  expect(allPlanWorkoutsCompleted(full, [row], [blocks[1], blocks[2], full])).toBe(false)
-  const gap = { ...blocks[1], detailWindow: { ...blocks[1].detailWindow, startDate: '2090-01-30' } }
-  expect(allPlanWorkoutsCompleted(full, [row], [blocks[0], gap, blocks[2], full])).toBe(false)
-  expect(allPlanWorkoutsCompleted(full, [row], [full, blocks[2], blocks[0], blocks[1], full])).toBe(
-    true,
-  )
-  expect(allPlanWorkoutsCompleted(full, [row], [null, blocks[0], full])).toBe(false)
-  const single = {
-    ...full,
-    macroPlan: { ...full.macroPlan, startDate: full.detailWindow.startDate },
-  }
-  expect(allPlanWorkoutsCompleted(single, [row])).toBe(true)
+it('keeps a legacy consistency Plan active until its Duration is explicitly repaired', () => {
+  const now = new Date('2030-01-01')
+  expect(
+    planCompletionReached({ ...goal, type: 'CONSISTENCY' }, true, '2026-01-01', 'UTC', now),
+  ).toBe(false)
+  expect(
+    planCompletionReached(
+      { ...goal, type: 'CONSISTENCY', durationWeeks: 8, needsMeasurementRepair: true },
+      true,
+      '2026-01-01',
+      'UTC',
+      now,
+    ),
+  ).toBe(false)
 })

@@ -15,6 +15,7 @@ import { addHealthDays, healthLocalDay } from '@/lib/health-history'
 import { planConstraintsSchema, resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { localDateSchema } from '@/lib/goals'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
+import { formatLocalDate } from '@/lib/local-date-format'
 import {
   defaultExportConsent,
   type ExportArtifact,
@@ -31,6 +32,8 @@ import type { RunningBackground } from '@/lib/goal-feasibility'
 
 type Result<T> = { success: true; value: T } | { success: false; error: string }
 type Props = {
+  allowEventDate?: boolean
+  legacyTargetDate?: string | null
   blocked?: boolean
   assessmentRecommended?: boolean
   goalId: string
@@ -68,6 +71,8 @@ const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export function PlanExportScreen({
   goalId,
   goalName,
+  allowEventDate = false,
+  legacyTargetDate,
   initialSetup,
   onOpen,
   onPreview,
@@ -100,6 +105,9 @@ export function PlanExportScreen({
     preserveConstraints || initialSetup?.mode === 'refresh'
       ? initialSetup?.constraints
       : (initialState?.constraints ?? initialSetup?.constraints),
+  )
+  const [planningEvent, setPlanningEvent] = useState(
+    Boolean(initialSetup?.constraints.eventDate || initialState?.constraints?.eventDate),
   )
   const timezone = resolveAthleteTimezone(constraints?.timezone, setup?.constraints.timezone)
   const today = usePlanToday(timezone, setup?.today ?? '')
@@ -245,15 +253,17 @@ export function PlanExportScreen({
         reportError('Workouts cannot start before the overall strategy start date.')
         return
       }
-      if (setup.goalDate && addHealthDays(start, Number(length) - 1) > setup.goalDate) {
+      if (
+        constraints.eventDate &&
+        addHealthDays(start, Number(length) - 1) > constraints.eventDate
+      ) {
         reportError(
-          'Choose a start date and workout window that finish on or before your goal date.',
+          'Choose a start date and workout window that finish on or before your confirmed event date.',
         )
         return
       }
     }
-    const constraintsChanged =
-      !keepConstraints && JSON.stringify(constraints) !== JSON.stringify(setup.constraints)
+    const constraintsChanged = JSON.stringify(constraints) !== JSON.stringify(setup.constraints)
     const backgroundChanged =
       setup.runningBackground !== undefined && background.experience !== setup.runningBackground
     setPending(true)
@@ -283,6 +293,7 @@ export function PlanExportScreen({
             : {}),
         }
         setSetup(currentSetup)
+        setConstraints(saved.value.constraints)
       }
       if (stage === 'constraints') {
         onContinue?.(currentSetup)
@@ -445,8 +456,54 @@ export function PlanExportScreen({
                       {constraints.maxSessionMinutes ?? 'no maximum'} minutes per session. Available
                       weekdays:{' '}
                       {constraints.availableWeekdays.map((day) => weekdays[day]).join(', ')}. Your
-                      goal, saved schedule and training phases stay the same.
+                      goal and saved schedule stay the same. Phase estimates may be revised.
                     </p>
+                  )}
+                  {allowEventDate && (
+                    <>
+                      <Checkbox
+                        id="planning-event"
+                        label="Prepare for a dated race or event"
+                        checked={planningEvent}
+                        onChange={(e) => {
+                          setPlanningEvent(e.target.checked)
+                          invalidate()
+                          if (!e.target.checked) setConstraints({ ...constraints, eventDate: null })
+                        }}
+                      />
+                      {planningEvent && (
+                        <>
+                          <p>
+                            A real-world event date constrains this Plan. Your Goal stays
+                            open-ended. We check preparation feasibility against your running
+                            history.
+                          </p>
+                          <DateField
+                            id="plan-event-date"
+                            label="Event date"
+                            optional
+                            value={constraints.eventDate ?? ''}
+                            min={today}
+                            onChange={(value) => {
+                              invalidate()
+                              setConstraints({ ...constraints, eventDate: value || null })
+                            }}
+                          />
+                          {legacyTargetDate && !constraints.eventDate && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => {
+                                invalidate()
+                                setConstraints({ ...constraints, eventDate: legacyTargetDate })
+                              }}
+                            >
+                              Use previous date ({formatLocalDate(legacyTargetDate, locale)}) as my
+                              event date
+                            </Button>
+                          )}
+                        </>
+                      )}
+                    </>
                   )}
                   <div className={styles.scheduleGrid}>
                     {!keepConstraints && (
@@ -474,7 +531,7 @@ export function PlanExportScreen({
                       label={keepConstraints ? 'Next workouts start' : 'Plan starts'}
                       locale={locale}
                       min={laterStart({ ...setup, constraints }, today)}
-                      max={setup.goalDate ?? undefined}
+                      max={constraints.eventDate ?? undefined}
                       value={start}
                       onChange={(value) => {
                         invalidate()

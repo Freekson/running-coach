@@ -50,7 +50,7 @@ const goal: GoalWithProgress = {
   targetTimeSeconds: null,
   targetCount: null,
   measurementWindow: null,
-  targetDate: null,
+  durationWeeks: null,
   surface: 'ANY',
   elevationGainM: null,
   progress: {
@@ -103,16 +103,50 @@ async function submit() {
   )
 }
 
+it('requires an explicit Performance target time before submitting a new goal', async () => {
+  const saved = {
+    ...goal,
+    id: '00000000-0000-4000-8000-000000000003',
+    name: '5 km under 25 min',
+    type: 'PERFORMANCE' as const,
+    targetTimeSeconds: 1500,
+  }
+  actions.save.mockResolvedValue(mutation(saved))
+  await act(async () =>
+    root.render(<GoalsController snapshot={snapshot([goal])} editor="create" />),
+  )
+  await change('distance', '5')
+  expect(host.querySelector<HTMLInputElement>('input[id$="-time"]')!.required).toBe(true)
+  await submit()
+  expect(actions.save).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('Enter a target time')
+  await change('time', '00:25:00')
+  await submit()
+  expect(actions.save).toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'PERFORMANCE', targetTimeSeconds: 1500 }),
+    undefined,
+    navigator.language,
+    undefined,
+  )
+})
+
 it.each([undefined, 'create'] as const)(
   'shows the generated server name after unnamed creation from entry point %s',
   async (editor) => {
-    const saved = { ...goal, id: '00000000-0000-4000-8000-000000000002', name: 'Run 5 km' }
+    const saved = {
+      ...goal,
+      id: '00000000-0000-4000-8000-000000000002',
+      name: '5 km under 25 min',
+      type: 'PERFORMANCE' as const,
+      targetTimeSeconds: 1500,
+    }
     actions.save.mockResolvedValue(mutation(saved))
     await act(async () =>
       root.render(<GoalsController snapshot={snapshot([goal])} editor={editor} />),
     )
     if (!editor) await act(async () => button('New goal').click())
     await change('distance', '5')
+    await change('time', '00:25:00')
     await submit()
     expect(actions.save).toHaveBeenCalledWith(
       expect.objectContaining({ name: '', distanceMeters: 5000 }),
@@ -199,6 +233,7 @@ it('adds the server-created goal without reloading or replacing existing cards',
     id: '00000000-0000-4000-8000-000000000002',
     name: 'New synthetic goal',
     type: 'PERFORMANCE' as const,
+    targetTimeSeconds: 900,
     distanceMeters: 3000,
   }
   actions.save.mockResolvedValue(mutation(created))
@@ -207,6 +242,7 @@ it('adds the server-created goal without reloading or replacing existing cards',
   await act(async () => button('New goal').click())
   await change('name', created.name)
   await change('distance', '3')
+  await change('time', '00:15:00')
   await submit()
   expect(actions.save).toHaveBeenCalledOnce()
   expect(actions.save.mock.calls[0][0]).toMatchObject({
@@ -227,6 +263,7 @@ it('keeps one card when a server payload includes the created goal before its ac
     id: '00000000-0000-4000-8000-000000000002',
     name: 'Created during refresh',
     type: 'PERFORMANCE',
+    targetTimeSeconds: 900,
     distanceMeters: 3000,
   }
   let finish: (() => void) | undefined
@@ -241,6 +278,7 @@ it('keeps one card when a server payload includes the created goal before its ac
   await act(async () => button('New goal').click())
   await change('name', created.name)
   await change('distance', '3')
+  await change('time', '00:15:00')
   await submit()
   expect(button('Cancel').disabled).toBe(true)
   await act(async () =>
@@ -266,6 +304,7 @@ it('retains a successful creation when a stale but changed RSC payload arrives l
     id: 'created-late-read',
     name: 'Confirmed creation',
     type: 'PERFORMANCE',
+    targetTimeSeconds: 900,
     distanceMeters: 3000,
   }
   actions.save.mockResolvedValue(mutation(created))
@@ -273,6 +312,7 @@ it('retains a successful creation when a stale but changed RSC payload arrives l
   await act(async () => button('New goal').click())
   await change('name', created.name)
   await change('distance', '3')
+  await change('time', '00:15:00')
   await submit()
   const card = host.querySelector(`article[aria-labelledby="goal-${created.id}"]`)
   await act(async () =>
@@ -295,6 +335,7 @@ it('does not downgrade fresher achieved progress when an older save response res
     id: 'created-fresh-read',
     name: 'Fresh achieved goal',
     type: 'PERFORMANCE',
+    targetTimeSeconds: 900,
     distanceMeters: 3000,
   }
   let finish: (() => void) | undefined
@@ -308,6 +349,7 @@ it('does not downgrade fresher achieved progress when an older save response res
   await act(async () => button('New goal').click())
   await change('name', created.name)
   await change('distance', '3')
+  await change('time', '00:15:00')
   await submit()
   const achieved: GoalWithProgress = {
     ...created,

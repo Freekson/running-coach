@@ -38,6 +38,53 @@ afterEach(async () => {
 const click = async (element: HTMLElement) => {
   await act(async () => element.click())
 }
+it('distinguishes adaptive estimates, confirmed events and dated workouts', async () => {
+  const macroPlan = {
+    startDate: '2026-11-16',
+    strategy: 'Reassess after recorded progress.',
+    estimatedHorizon: null,
+    confidence: 'low' as const,
+    unknowns: ['More observations needed.'],
+    phases: [
+      {
+        label: 'Build readiness',
+        notes: '',
+        estimatedDuration: null,
+        readinessCriteria: 'Comfortable consistent training.',
+      },
+    ],
+  }
+  const data = {
+    ...historyFixture,
+    revision: {
+      ...historyFixture.revision,
+      macroPlan,
+      constraints: { ...historyFixture.revision.constraints, eventDate: '2027-03-21' },
+    },
+  }
+  await act(async () => root.render(<PlanHistoryScreen data={data} onSelectVersion={vi.fn()} />))
+  expect(host.textContent).toContain('Estimated horizon')
+  expect(host.textContent).toContain('Estimate unavailable')
+  expect(host.textContent).toContain('Confirmed event21 Mar 2027')
+  expect(host.textContent).toContain('Estimate confidence: low')
+  expect(host.textContent).toContain('More observations needed.')
+  expect(host.textContent).toContain('Saved workouts')
+  await act(async () =>
+    root.render(
+      <PlanHistoryScreen
+        data={{
+          ...data,
+          revision: {
+            ...data.revision,
+            macroPlan: { ...macroPlan, estimatedHorizon: { minWeeks: 12, maxWeeks: 18 } },
+          },
+        }}
+        onSelectVersion={vi.fn()}
+      />,
+    ),
+  )
+  expect(host.textContent).toContain('Estimated 12–18 weeks')
+})
 
 it('shows readable local version dates, phases and collapsed narrative without raw identifiers or JSON', async () => {
   await act(async () =>

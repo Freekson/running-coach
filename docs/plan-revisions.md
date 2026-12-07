@@ -1,5 +1,7 @@
 # Macro plans, rolling detail windows and approved revisions (RUN-33)
 
+RUN-100 supersedes the deadline and fixed macro-end assumptions below. See [deadline-free Goals, adaptive contracts and migration](adaptive-goals-and-plan-horizons.md) for current behavior; dated v1 examples remain historical compatibility references.
+
 RUN-33 extends RUN-32's existing owner-scoped `Goal` and `PlanDraft`. There is
 one draft/constraints subsystem. Profile scheduling preferences are copied only
 when creating an initial draft; subsequent edits and refresh drafts never write

@@ -31,7 +31,7 @@ const examples: GoalView[] = [
     type: 'PERFORMANCE',
     distanceKm: '3',
     targetTime: '00:10:00',
-    targetDate: '2027-03-15',
+    durationWeeks: '8',
     surface: 'TRACK',
     elevationGainM: '',
     sessionsPerWeek: '',
@@ -45,7 +45,7 @@ const examples: GoalView[] = [
     type: 'COMPLETION',
     distanceKm: '42.195',
     targetTime: '',
-    targetDate: '2027-06-20',
+    durationWeeks: '8',
     surface: 'ROAD',
     elevationGainM: '',
     sessionsPerWeek: '',
@@ -65,7 +65,7 @@ const examples: GoalView[] = [
     type: 'VOLUME',
     distanceKm: '100',
     targetTime: '',
-    targetDate: '2027-01-31',
+    durationWeeks: '8',
     surface: 'ANY',
     elevationGainM: '',
     sessionsPerWeek: '',
@@ -79,7 +79,7 @@ const examples: GoalView[] = [
     type: 'COMPLETION',
     distanceKm: '83.5',
     targetTime: '',
-    targetDate: '2026-10-11',
+    durationWeeks: '8',
     surface: 'TRAIL',
     elevationGainM: '2400',
     sessionsPerWeek: '',
@@ -92,7 +92,7 @@ const examples: GoalView[] = [
     type: 'CONSISTENCY',
     distanceKm: '',
     targetTime: '',
-    targetDate: '',
+    durationWeeks: '8',
     surface: 'ANY',
     elevationGainM: '',
     sessionsPerWeek: '4',
@@ -106,12 +106,12 @@ const examples: GoalView[] = [
     type: 'COMPLETION',
     distanceKm: '17.3',
     targetTime: '',
-    targetDate: '2026-11-10',
+    durationWeeks: '8',
     surface: 'TRAIL',
     elevationGainM: '',
     sessionsPerWeek: '',
     archived: false,
-    progress: { ...progress, status: 'OVERDUE', daysRemaining: -4, through: '2026-11-10' },
+    progress: { ...progress, status: 'ACTIVE', daysRemaining: -4, through: '2026-11-10' },
   },
   {
     id: 'achieved',
@@ -120,7 +120,7 @@ const examples: GoalView[] = [
     type: 'COMPLETION',
     distanceKm: '12.7',
     targetTime: '',
-    targetDate: '',
+    durationWeeks: '8',
     surface: 'ANY',
     elevationGainM: '',
     sessionsPerWeek: '',
@@ -177,7 +177,7 @@ function GoalsPreview({
                             : goal.progress.achieved
                               ? 'ACHIEVED'
                               : (goal.progress.daysRemaining ?? 0) < 0
-                                ? 'OVERDUE'
+                                ? 'ACTIVE'
                                 : 'ACTIVE',
                         }
                       : undefined,
@@ -220,7 +220,7 @@ export const UnknownSurface: Story = {
 export const DueToday: Story = {
   args: {
     initialGoals: [
-      { ...examples[0], targetDate: '2026-11-14', progress: { ...progress, daysRemaining: 0 } },
+      { ...examples[0], durationWeeks: '8', progress: { ...progress, daysRemaining: 0 } },
     ],
   },
 }
@@ -229,7 +229,7 @@ export const SingleDayWindow: Story = {
     initialGoals: [
       {
         ...examples[0],
-        targetDate: '2026-12-07',
+        durationWeeks: '8',
         progress: { ...progress, from: '2026-12-07', through: '2026-12-07', daysRemaining: 0 },
       },
     ],

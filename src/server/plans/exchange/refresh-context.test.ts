@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
 import {
   projectCommitment,
-  assertRefreshGoalHorizon,
+  readApprovedMacroStrategy,
   projectMacroPlan,
   selectRefreshCommitments,
   type StoredCommitment,
@@ -54,9 +54,9 @@ it('rejects an incompatible goal date without changing the approved macro strate
     phases: [{ startDate: '2026-11-01', endDate: '2026-12-31', label: 'Base', notes: '' }],
   }
   const original = structuredClone(macro)
-  expect(() => assertRefreshGoalHorizon(macro, '2027-01-07')).toThrow('Create a new training plan')
-  expect(() => assertRefreshGoalHorizon(macro, '2026-12-31')).not.toThrow()
-  expect(() => assertRefreshGoalHorizon(macro, null)).not.toThrow()
+  expect(() => readApprovedMacroStrategy(macro, '2027-01-07')).not.toThrow()
+  expect(() => readApprovedMacroStrategy(macro, '2026-12-31')).not.toThrow()
+  expect(() => readApprovedMacroStrategy(macro, null)).not.toThrow()
   expect(macro).toEqual(original)
 })
 

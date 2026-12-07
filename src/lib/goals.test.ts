@@ -1,20 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import { goalCreationInputSchema, goalInputSchema, type GoalInput } from './goals'
+import {
+  goalCreationInputSchema,
+  goalInputSchema,
+  storedGoalFieldsSchema,
+  legacyGoalInputSchema,
+  type GoalInput,
+} from './goals'
 import { planConstraintDefaults, planConstraintsSchema } from './plan-constraints'
 
 const base: GoalInput = {
   name: 'A running goal',
-  type: 'PERFORMANCE',
+  type: 'COMPLETION',
   distanceMeters: 3000,
   targetTimeSeconds: null,
   targetCount: null,
   measurementWindow: null,
-  targetDate: null,
+  durationWeeks: null,
   surface: 'ANY',
   elevationGainM: null,
 }
 
 describe('canonical goals', () => {
+  it('requires a target time for active Performance definitions while keeping legacy reads available', () => {
+    const incomplete = { ...base, type: 'PERFORMANCE' }
+    expect(goalInputSchema.safeParse(incomplete).success).toBe(false)
+    expect(goalCreationInputSchema.safeParse(incomplete).success).toBe(false)
+    expect(goalInputSchema.safeParse({ ...incomplete, targetTimeSeconds: 900 }).success).toBe(true)
+    expect(storedGoalFieldsSchema.safeParse(incomplete).success).toBe(true)
+    const { durationWeeks, ...legacy } = incomplete
+    void durationWeeks
+    expect(legacyGoalInputSchema.safeParse({ ...legacy, targetDate: null }).success).toBe(true)
+  })
   it.each(['', ' \t ', undefined])(
     'accepts a blank or omitted name only on creation: %s',
     (name) => {
@@ -47,20 +63,22 @@ describe('canonical goals', () => {
       goalInputSchema.safeParse({
         ...base,
         type: 'CONSISTENCY',
+        durationWeeks: 8,
         distanceMeters: null,
         targetCount: 4,
         measurementWindow: 'WEEK',
       }).success,
     ).toBe(true)
     expect(
-      goalInputSchema.safeParse({ ...base, type: 'CONSISTENCY', targetCount: 4 }).success,
+      goalInputSchema.safeParse({ ...base, type: 'CONSISTENCY', durationWeeks: 8, targetCount: 4 })
+        .success,
     ).toBe(false)
   })
   it.each([
     { distanceMeters: 0 },
     { distanceMeters: -5 },
     { distanceMeters: Infinity },
-    { targetDate: '2027-02-30' },
+    { targetDate: '2027-01-01' },
     { targetTimeSeconds: 0 },
     { elevationGainM: -1 },
     { userId: 'another-owner' },

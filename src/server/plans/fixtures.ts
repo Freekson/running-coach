@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { PlanConstraints } from '@/lib/plan-constraints'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
+import { z } from 'zod'
+import { legacyMacroPlanSchema } from '@/schemas/plan-content.v1'
 import type { PlanContent } from './content'
+type LegacyContent = Omit<PlanContent, 'macroPlan'> & {
+  macroPlan: z.infer<typeof legacyMacroPlanSchema>
+}
 
 export const constraintsFixture: PlanConstraints = {
   sessionsPerWeek: 3,
@@ -24,7 +29,7 @@ export const definitionFixture: WorkoutDefinition = {
   ],
 }
 
-export function contentFixture(): PlanContent {
+export function contentFixture(): LegacyContent {
   return {
     schemaVersion: 1,
     macroPlan: {

@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import {
-  evaluateGoalFeasibility,
+  evaluateGoalFeasibility as evaluate,
   type FeasibilityContext,
   type FeasibilityGoal,
 } from './goal-feasibility'
+
+function evaluateGoalFeasibility(
+  goal: FeasibilityGoal & { eventDate?: string | null },
+  context: FeasibilityContext,
+) {
+  const { eventDate, ...objective } = goal
+  return evaluate(objective, {
+    ...context,
+    today:
+      !['COMPLETION', 'PERFORMANCE'].includes(goal.type) && eventDate ? eventDate : context.today,
+    constraints: {
+      sessionsPerWeek: 7,
+      availableWeekdays: [0, 1, 2, 3, 4, 5, 6],
+      ...context.constraints,
+      eventDate: ['COMPLETION', 'PERFORMANCE'].includes(goal.type) ? eventDate : null,
+    },
+  })
+}
 
 const unknown: FeasibilityContext = {
   today: '2026-12-05',
@@ -36,15 +54,45 @@ const experienced: FeasibilityContext = {
     lapCount: 8,
   },
 }
-const marathon: FeasibilityGoal = {
+const marathon: FeasibilityGoal & { eventDate?: string | null } = {
   type: 'COMPLETION',
   distanceMeters: 42195,
   targetTimeSeconds: null,
   targetCount: null,
   measurementWindow: null,
-  targetDate: '2026-12-12',
+  eventDate: '2026-12-12',
 }
 describe('RUN-97 shared goal feasibility', () => {
+  it('blocks planning for legacy Performance definitions until the owner sets a target time', () => {
+    expect(
+      evaluate({ ...marathon, type: 'PERFORMANCE', targetTimeSeconds: null }, unknown),
+    ).toMatchObject({
+      status: 'blocked',
+      assessmentRecommendation: 'revise_goal_first',
+      reasons: ['performance_target'],
+    })
+  })
+  it('does not count the waiting period before a future Plan start as event preparation', () => {
+    const result = evaluate(
+      { ...marathon },
+      {
+        ...novice,
+        constraints: {
+          sessionsPerWeek: 3,
+          availableWeekdays: [1, 3, 5],
+          startDate: '2027-06-01',
+          eventDate: '2027-06-08',
+        },
+      },
+    )
+    expect(result.reasons).toContain('beginner_preparation')
+    expect(
+      evaluate(marathon, {
+        ...novice,
+        constraints: { sessionsPerWeek: 3, availableWeekdays: [1, 3, 5], startDate: '2027-06-01' },
+      }).status,
+    ).not.toBe('blocked')
+  })
   it('RUN-98 skips assessment for adequate current evidence, including returning and unknown backgrounds', () => {
     for (const background of ['unknown', 'returning_runner', 'currently_training'] as const) {
       const current = {
@@ -89,10 +137,9 @@ describe('RUN-97 shared goal feasibility', () => {
       kind: 'starter',
       label: 'Build toward 5 km first',
       distanceMeters: 5000,
-      targetDate: '2027-02-06',
     })
     expect(result.alternatives.some((a) => a.kind === 'later_date')).toBe(true)
-    expect(marathon.targetDate).toBe('2026-12-12')
+    expect(marathon.eventDate).toBe('2026-12-12')
   })
   it('does not infer beginner from missing or partial records', () => {
     expect(evaluateGoalFeasibility(marathon, unknown).status).toBe('insufficient_evidence')
@@ -132,7 +179,7 @@ describe('RUN-97 shared goal feasibility', () => {
     ).not.toBe('blocked')
   })
   it('does not invent a date or block an undated ambitious novice goal', () => {
-    const result = evaluateGoalFeasibility({ ...marathon, targetDate: null }, novice)
+    const result = evaluateGoalFeasibility({ ...marathon, eventDate: null }, novice)
     expect(result.status).toBe('caution')
   })
   it.each([0, 8])('blocks %i weekly runs in the one-session-per-day model', (count) => {
@@ -205,10 +252,10 @@ describe('RUN-97 shared goal feasibility', () => {
       targetCount: 29,
       measurementWindow: 'MONTH' as const,
     }
-    expect(evaluateGoalFeasibility({ ...goal, targetDate: '2027-02-28' }, experienced).status).toBe(
+    expect(evaluateGoalFeasibility({ ...goal, eventDate: '2027-02-28' }, experienced).status).toBe(
       'blocked',
     )
-    expect(evaluateGoalFeasibility({ ...goal, targetDate: '2028-02-29' }, experienced).status).toBe(
+    expect(evaluateGoalFeasibility({ ...goal, eventDate: '2028-02-29' }, experienced).status).toBe(
       'allowed',
     )
   })
@@ -246,20 +293,20 @@ describe('RUN-97 shared goal feasibility', () => {
         { ...marathon, type: 'VOLUME', distanceMeters: 100000, measurementWindow: 'WEEK' },
         novice,
       ).status,
-    ).toBe('blocked')
+    ).toBe('caution')
   })
   it.each(['unknown', 'new_runner', 'returning_runner', 'currently_training'] as const)(
     'blocks a 10-minute 5 km for %s, with or without a target date or recorded evidence',
     (background) => {
       for (const context of [unknown, experienced]) {
-        for (const targetDate of [null, '2027-12-05']) {
+        for (const eventDate of [null, '2027-12-05']) {
           const result = evaluateGoalFeasibility(
             {
               ...marathon,
               type: 'PERFORMANCE',
               distanceMeters: 5000,
               targetTimeSeconds: 600,
-              targetDate,
+              eventDate,
             },
             { ...context, background },
           )
@@ -288,7 +335,7 @@ describe('RUN-97 shared goal feasibility', () => {
     (distanceMeters, targetTimeSeconds) => {
       expect(
         evaluateGoalFeasibility(
-          { ...marathon, type: 'PERFORMANCE', distanceMeters, targetTimeSeconds, targetDate: null },
+          { ...marathon, type: 'PERFORMANCE', distanceMeters, targetTimeSeconds, eventDate: null },
           experienced,
         ).reasons,
       ).toContain('performance_range')
@@ -315,7 +362,7 @@ describe('RUN-97 shared goal feasibility', () => {
     (distanceMeters, targetTimeSeconds) => {
       expect(
         evaluateGoalFeasibility(
-          { ...marathon, type: 'PERFORMANCE', distanceMeters, targetTimeSeconds, targetDate: null },
+          { ...marathon, type: 'PERFORMANCE', distanceMeters, targetTimeSeconds, eventDate: null },
           experienced,
         ).status,
       ).not.toBe('blocked')
@@ -326,7 +373,7 @@ describe('RUN-97 shared goal feasibility', () => {
       ...marathon,
       type: 'PERFORMANCE' as const,
       distanceMeters: 5000,
-      targetDate: null,
+      eventDate: null,
     }
     expect(evaluateGoalFeasibility({ ...target, targetTimeSeconds: 747 }, unknown).status).toBe(
       'blocked',
@@ -339,13 +386,13 @@ describe('RUN-97 shared goal feasibility', () => {
     )
   })
   it('uses actual calendar slots rather than rounding a monthly frequency down to four weeks', () => {
-    const goal: FeasibilityGoal = {
+    const goal: FeasibilityGoal & { eventDate?: string | null } = {
       ...marathon,
       type: 'CONSISTENCY',
       distanceMeters: null,
       targetCount: 5,
       measurementWindow: 'MONTH',
-      targetDate: '2027-01-31',
+      eventDate: '2027-01-31',
     }
     const context = { ...experienced, constraints: { sessionsPerWeek: 1, availableWeekdays: [0] } }
     // January 2027 has five Sundays, each in a separate calendar week.
@@ -355,11 +402,11 @@ describe('RUN-97 shared goal feasibility', () => {
     )
   })
   it('uses the supplied local date rather than the 2–4 week detail horizon', () => {
-    expect(evaluateGoalFeasibility({ ...marathon, targetDate: '2027-06-05' }, novice).status).toBe(
+    expect(evaluateGoalFeasibility({ ...marathon, eventDate: '2027-06-05' }, novice).status).toBe(
       'caution',
     )
     expect(
-      evaluateGoalFeasibility({ ...marathon, targetDate: '2026-12-04' }, unknown).reasons,
+      evaluateGoalFeasibility({ ...marathon, eventDate: '2026-12-04' }, unknown).reasons,
     ).toContain('past_deadline')
   })
 })

@@ -9,7 +9,7 @@ import {
   type PlanContent,
 } from '@/schemas/plan-content.v1'
 import { localToday, mergePlanWorkouts, validatePlanContent, PlanValidationError } from '../content'
-import type { StoredCommitment } from './refresh-context'
+import { projectMacroPlan, type StoredCommitment } from './refresh-context'
 
 /** Use complete persisted definitions, never the privacy projection in an AI request. */
 export function buildImportProposal(
@@ -20,6 +20,11 @@ export function buildImportProposal(
   approvedMacro?: unknown,
   targetDate: string | null = null,
 ) {
+  if (
+    response.mode === 'refresh' &&
+    response.macroPlan.startDate !== macroPlanSchema.parse(approvedMacro).startDate
+  )
+    throw new PlanValidationError('Refresh must preserve the approved Plan start date')
   const previous = rows.map((row) => ({
     ...scheduledPlanWorkoutSchema.parse({
       workoutId: row.workoutId,
@@ -67,10 +72,14 @@ export function buildImportProposal(
     w.scheduledDate >= response.detailWindow.startDate &&
     w.scheduledDate <= response.detailWindow.endDate
   const content: PlanContent = {
-    schemaVersion: 1,
+    schemaVersion: response.schemaVersion,
     // RUN-38 refreshes near-term detail. Withheld labels must never replace the saved strategy.
     macroPlan:
-      response.mode === 'refresh' ? macroPlanSchema.parse(approvedMacro) : response.macroPlan,
+      response.mode === 'refresh' &&
+      (response.schemaVersion === 1 ||
+        JSON.stringify(response.macroPlan) === JSON.stringify(projectMacroPlan(approvedMacro)))
+        ? macroPlanSchema.parse(approvedMacro)
+        : response.macroPlan,
     detailWindow: response.detailWindow,
     // Tombstones already survive the merge; do not make accumulated cancellations
     // consume the bounded detail-content capacity on later refreshes.

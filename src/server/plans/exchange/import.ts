@@ -3,7 +3,7 @@ import { skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
-import { goalInputSchema } from '@/lib/goals'
+import { goalInputSchema, legacyGoalInputSchema } from '@/lib/goals'
 import { healthLocalDay } from '@/lib/health-history'
 import { planImportCommandSchema, type ImportError, type PlanImportResult } from '@/lib/plan-import'
 import { exchangeRequestSchema } from '@/schemas/plan-exchange.v1'
@@ -15,13 +15,7 @@ import {
 } from '@/server/authorization/ownership'
 import { constraintsFromDraft, PlanValidationError } from '../content'
 import { workoutCompletionAt } from '../completion'
-import {
-  planTransaction,
-  requireDraft,
-  PlanConflictError,
-  PlanStateError,
-  RefreshGoalConflictError,
-} from '../transaction'
+import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from '../transaction'
 import { assertExchangeCurrent } from './package'
 import { importError, invalidImport, schemaImportErrors } from './repair'
 import { validatePlanResponse } from './validation'
@@ -31,7 +25,7 @@ import {
   assertFeasibleProgression,
   GoalFeasibilityError,
 } from '@/server/goals/feasibility'
-import { assertRefreshGoalHorizon } from './refresh-context'
+import { readApprovedMacroStrategy } from './refresh-context'
 import { planSnapshotSchema } from '@/lib/plan-snapshot'
 import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
 import {
@@ -89,10 +83,13 @@ export async function previewPlanImport(
         measurementWindow: goal.measurementWindow,
         surface: goal.surface,
         elevationGainM: goal.elevationGainM,
-        targetDate: goal.targetDate?.toISOString().slice(0, 10) ?? null,
+        durationWeeks: goal.durationWeeks,
       })
       const feasibility = await assertGoalFeasible(owner, currentGoal, tx, {
-        constraints: constraintsFromDraft(draft),
+        constraints: {
+          ...constraintsFromDraft(draft),
+          ...(!draft.planId ? { startDate: request.allowedDetailWindow.startDate } : {}),
+        },
         timezone: draft.timezone,
         goalId: input.goalId,
         draftId: draft.id,
@@ -116,12 +113,21 @@ export async function previewPlanImport(
       if (draft.baseRevisionId !== (base?.id ?? null) || (plan?.currentRevisionId && !base))
         throw new PlanConflictError()
       if (base)
-        assertRefreshGoalHorizon(
+        readApprovedMacroStrategy(
           z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan,
-          currentGoal.targetDate,
+          null,
         )
+      const { durationWeeks: currentDuration, ...legacyCurrent } = currentGoal
+      void currentDuration
+      const comparableGoal =
+        request.schemaVersion === 1
+          ? legacyGoalInputSchema.parse({
+              ...legacyCurrent,
+              targetDate: 'targetDate' in request.goal ? request.goal.targetDate : null,
+            })
+          : currentGoal
       if (
-        JSON.stringify(currentGoal) !== JSON.stringify(request.goal) ||
+        JSON.stringify(comparableGoal) !== JSON.stringify(request.goal) ||
         JSON.stringify(constraintsFromDraft(draft)) !== JSON.stringify(request.draft.constraints)
       )
         throw new PlanConflictError()
@@ -245,7 +251,7 @@ export async function previewPlanImport(
         request.draft.constraints,
         now,
         base ? z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan : undefined,
-        currentGoal.targetDate,
+        null,
       )
       if (base && planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment) {
         if (request.trainingContext.planCalibration) {
@@ -309,11 +315,6 @@ export async function previewPlanImport(
             'Select an issued request for your own selected goal and draft',
           ),
         ],
-        false,
-      )
-    if (error instanceof RefreshGoalConflictError)
-      return invalidImport(
-        [importError('goal_horizon_changed', ['goal', 'targetDate'], error.message)],
         false,
       )
     if (error instanceof PlanConflictError || error instanceof PlanStateError)

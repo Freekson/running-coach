@@ -43,6 +43,7 @@ export function PlanReview({
   measurementSystem = 'METRIC',
   assessmentRecommendation,
   goalAssessment,
+  eventDate,
 }: {
   preview: Preview
   timezone: string
@@ -51,6 +52,7 @@ export function PlanReview({
   measurementSystem?: MeasurementSystem
   assessmentRecommendation?: GoalFeasibility['assessmentRecommendation']
   goalAssessment?: GoalFeasibility
+  eventDate?: string | null
 }) {
   const locale = useBrowserLocale()
   const response = preview.response
@@ -124,9 +126,13 @@ export function PlanReview({
         {goalAssessment?.status === 'caution' && <p role="status">{goalAssessment.message}</p>}
         <dl className={reviewStyles.overview}>
           <div>
-            <dt>Full plan</dt>
+            <dt>{'endDate' in macro ? 'Legacy strategy period' : 'Estimated horizon'}</dt>
             <dd>
-              {date(macro.startDate)} – {date(macro.endDate)}
+              {'endDate' in macro
+                ? `${date(macro.startDate)} – ${date(macro.endDate)} (legacy strategy)`
+                : macro.estimatedHorizon
+                  ? `Estimated ${macro.estimatedHorizon.minWeeks}–${macro.estimatedHorizon.maxWeeks} weeks · ${macro.confidence} confidence`
+                  : 'Estimate unavailable'}
             </dd>
           </div>
           <div>
@@ -135,6 +141,12 @@ export function PlanReview({
               {sessionsPerWeek ? `${sessions(sessionsPerWeek)}/week` : sessions(schedule.length)}
             </dd>
           </div>
+          {eventDate && (
+            <div>
+              <dt>Confirmed event</dt>
+              <dd>{date(eventDate)}</dd>
+            </div>
+          )}
           <div>
             <dt>Planned first 7 days</dt>
             <dd>
@@ -151,7 +163,9 @@ export function PlanReview({
           headingId="plan-phases-heading"
           description={
             preview.refresh
-              ? 'Your approved strategy stays the same. This update changes upcoming workouts.'
+              ? 'endDate' in macro
+                ? 'Your approved legacy strategy stays the same. This update changes upcoming workouts.'
+                : 'This update can revise estimates and upcoming workouts. Earlier versions stay unchanged.'
               : undefined
           }
         />
@@ -159,6 +173,16 @@ export function PlanReview({
           <details className={reviewStyles.prose}>
             <summary>Read training strategy</summary>
             <p>{macro.strategy}</p>
+            {'confidence' in macro && (
+              <>
+                <p>Estimate confidence: {macro.confidence}</p>
+                <ul>
+                  {macro.unknowns.map((unknown, index) => (
+                    <li key={index}>{unknown}</li>
+                  ))}
+                </ul>
+              </>
+            )}
           </details>
         )}
       </Card>

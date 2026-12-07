@@ -58,6 +58,10 @@ type Story = StoryObj<typeof meta>
 export const SavedPlans: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await expect(canvas.queryByRole('button', { name: /Complete plan/i })).not.toBeInTheDocument()
+    await expect(
+      canvas.getByRole('button', { name: 'Cancel plan for First comfortable 10 km' }),
+    ).toBeInTheDocument()
     canvas.getByRole('link', { name: 'Create plan' }).focus()
     await userEvent.tab()
     await userEvent.tab()
@@ -118,6 +122,15 @@ export const PastPlans: Story = {
           endedAt: '2026-12-06T00:15:00Z',
           cleanup: 'pending',
         },
+        {
+          ...data.plans[0],
+          id: 'completed-published',
+          goalName: 'Goal achieved before the published block ended',
+          status: 'COMPLETED',
+          publication: 'sent',
+          cleanup: 'kept',
+          endedAt: '2026-12-05T12:00:00Z',
+        },
       ],
       drafts: [],
     },
@@ -127,6 +140,9 @@ export const PastPlans: Story = {
     await userEvent.click(canvas.getByRole('radio', { name: 'Past' }))
     await expect(canvas.queryByRole('link', { name: 'Update plan' })).not.toBeInTheDocument()
     await expect(canvas.getByRole('button', { name: 'Retry remote cleanup' })).toBeVisible()
+    await expect(
+      canvas.getByRole('button', { name: 'Remove future workouts from Intervals.icu' }),
+    ).toBeVisible()
   },
 }
 export const CancelConfirmation: Story = {

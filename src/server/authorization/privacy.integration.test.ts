@@ -1,3 +1,4 @@
+import { adaptiveMacroFixture } from '@/server/plans/exchange/fixtures'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { config } from 'dotenv'
@@ -272,11 +273,11 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
     content.detailWindow = selection.allowedDetailWindow
     content.workouts[0].scheduledDate = addHealthDays(today, 2)
     const responseText = JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       mode: 'initial',
       requestId: exported.requestId,
       draftVersion: draft.version,
-      macroPlan: content.macroPlan,
+      macroPlan: adaptiveMacroFixture(content.macroPlan.startDate),
       detailWindow: content.detailWindow,
       workouts: content.workouts.map(({ workoutId, scheduledDate, definition }) => ({
         workoutId,
@@ -663,7 +664,7 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
         targetTimeSeconds: null,
         targetCount: null,
         measurementWindow: null,
-        targetDate: endDate,
+        durationWeeks: null,
         surface: 'ANY',
         elevationGainM: null,
       }

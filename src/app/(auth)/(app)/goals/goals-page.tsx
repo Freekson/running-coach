@@ -3,15 +3,13 @@ import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 
 import { notFound, redirect } from 'next/navigation'
 import { z } from 'zod'
-import { Card } from '@/components/ui/Card'
-import { ButtonLink } from '@/components/ui/Button'
 import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorization/ownership'
 import { getEditableGoal, GoalReadOnlyError, getGoalsSnapshot } from '@/server/goals/goals'
 import { getAppUser } from '../access'
 import { AccountUnavailable } from '../account-unavailable'
 import { GoalsController } from './goals-controller'
 import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
-import styles from './goals.module.scss'
+import { GoalsUnavailable } from './goals-unavailable'
 
 export async function renderGoalsPage(editor?: 'create' | { id: string }) {
   const user = await getAppUser()
@@ -34,18 +32,7 @@ export async function renderGoalsPage(editor?: 'create' | { id: string }) {
   } catch (error) {
     if (error instanceof OwnedResourceNotFoundError) notFound()
     if (error instanceof GoalReadOnlyError) redirect('/goals')
-    return (
-      <main className={styles.screen}>
-        <h1>Goals</h1>
-        <Card>
-          <h2>Goals unavailable</h2>
-          <p>Please try again. Your saved goals have not changed.</p>
-          <ButtonLink href="/goals" variant="secondary">
-            Try again
-          </ButtonLink>
-        </Card>
-      </main>
-    )
+    return <GoalsUnavailable />
   }
   return (
     <main>

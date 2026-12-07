@@ -13,20 +13,11 @@ import {
   type ChartPeriod,
   type WeightReading,
 } from '../settings/weight-history'
+import { localNoonOffsetMinutes } from '@/lib/local-time'
+import { calendarToday } from '@/lib/training-calendar'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import { useClientReady } from '@/lib/use-client-ready'
 import styles from '../settings/athlete-settings.module.scss'
-
-function todayLocal() {
-  const now = new Date()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${now.getFullYear()}-${month}-${day}`
-}
-
-function localOffsetMinutes(date: string) {
-  const [year, month, day] = date.split('-').map(Number)
-  return new Date(year, month - 1, day, 12).getTimezoneOffset()
-}
 
 export function WeightHistorySection({
   initialPeriod,
@@ -46,8 +37,9 @@ export function WeightHistorySection({
   const [weightMessage, setWeightMessage] = useState('')
   const [weightValue, setWeightValue] = useState('')
   const [weightDate, setWeightDate] = useState<string | null>(null)
+  const timezone = useAthleteTimezone()
   const clientReady = useClientReady()
-  const localToday = clientReady ? todayLocal() : ''
+  const localToday = clientReady && timezone ? calendarToday(timezone) : ''
   const selectedWeightDate = weightDate ?? localToday
   const weightAttempt = useRef<{
     id: string
@@ -59,9 +51,9 @@ export function WeightHistorySection({
 
   async function saveWeight(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (weightPending || !selectedWeightDate || !weightValue) return
+    if (weightPending || !selectedWeightDate || !weightValue || !timezone) return
     const value = Number(weightValue)
-    const timezoneOffsetMinutes = localOffsetMinutes(selectedWeightDate)
+    const timezoneOffsetMinutes = localNoonOffsetMinutes(selectedWeightDate, timezone)
     const attempt =
       weightAttempt.current?.value === value &&
       weightAttempt.current.unit === unit &&
@@ -121,7 +113,7 @@ export function WeightHistorySection({
         system={system}
         notice={weightOpen ? '' : weightMessage}
         onAdd={() => {
-          setWeightDate(todayLocal())
+          setWeightDate(localToday)
           setWeightMessage('')
           setWeightOpen(true)
         }}

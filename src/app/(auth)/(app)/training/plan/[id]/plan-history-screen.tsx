@@ -14,6 +14,8 @@ import {
   type ReadOnlyScheduleWorkout,
 } from '@/components/training/TrainingCalendar/read-only-calendar'
 import { formatLocalDate } from '@/lib/local-date-format'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
+import { formatLocalDateTime } from '@/lib/local-time'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { PlanContent } from '@/schemas/plan-content.v1'
 import type { PlanConstraints } from '@/lib/plan-constraints'
@@ -56,6 +58,7 @@ export function PlanHistoryScreen({
   publication?: ReactNode
   assessment?: ReactNode
 }) {
+  const timezone = useAthleteTimezone()
   const locale = useBrowserLocale()
   const { revision } = data
   const current = revision.id === data.currentRevisionId
@@ -71,11 +74,9 @@ export function PlanHistoryScreen({
       workout.scheduledDate >= revision.detailWindow.startDate &&
       workout.scheduledDate <= revision.detailWindow.endDate,
   ).length
-  const approval = new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: revision.constraints.timezone,
-  }).format(new Date(revision.approvedAt))
+  const approval = timezone
+    ? formatLocalDateTime(revision.approvedAt, timezone, locale)
+    : 'Loading local time…'
   return (
     <main className={`${styles.screen} ${review.review}`} aria-busy={pending || undefined}>
       <div className={styles.actions}>
@@ -149,7 +150,7 @@ export function PlanHistoryScreen({
         />
         <p>
           Version {revision.number} · Approved{' '}
-          <time dateTime={revision.approvedAt} title="Plan local time">
+          <time dateTime={revision.approvedAt} title="Approval time">
             {approval}
           </time>
         </p>

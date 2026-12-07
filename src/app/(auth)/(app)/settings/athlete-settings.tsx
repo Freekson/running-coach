@@ -18,6 +18,8 @@ import type { ProfilePatch } from '@/server/athlete/profile'
 import { useMeasurementSystem } from '../measurement-system-provider'
 import { useNavigationGuard } from '../navigation-guard'
 import { TrainingExperienceSelect, type TrainingExperience } from './training-experience-select'
+import { calendarToday } from '@/lib/training-calendar'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import { useClientReady } from '@/lib/use-client-ready'
 import { ProviderCredentials } from './provider-credentials'
 import { IntervalsConnection } from './intervals-connection'
@@ -45,13 +47,6 @@ const weekdays = [
   { value: 6, label: 'Sat', full: 'Saturday' },
   { value: 0, label: 'Sun', full: 'Sunday' },
 ]
-
-function todayLocal() {
-  const now = new Date()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${now.getFullYear()}-${month}-${day}`
-}
 
 export function AthleteSettingsRoute({
   initial,
@@ -115,8 +110,9 @@ export function AthleteSettings({
   const [profileMessage, setProfileMessage] = useState('')
   const [unitPending, setUnitPending] = useState(false)
   const [unitMessage, setUnitMessage] = useState('')
+  const timezone = useAthleteTimezone()
   const clientReady = useClientReady()
-  const localToday = clientReady ? todayLocal() : ''
+  const localToday = clientReady && timezone ? calendarToday(timezone) : ''
   const pendingNavigation = useRef<(() => void) | null>(null)
   const allowUnload = useRef(false)
   const current = { ...profile, ...patch }

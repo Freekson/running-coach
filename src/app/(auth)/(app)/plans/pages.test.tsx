@@ -16,6 +16,9 @@ vi.mock('@/server/auth/current-user', () => ({
   AccountUnavailableError: class extends Error {},
 }))
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
+vi.mock('@/server/athlete/browser-timezone', () => ({
+  getBrowserTimezone: async () => 'America/New_York',
+}))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   redirect: (path: string) => {
@@ -144,7 +147,7 @@ it('uses the canonical Plans wizard with approved plan choices and owner-validat
 })
 it('redirects an owned legacy request to the shared wizard with its goal context without creating anything', async () => {
   await expect(legacy()).rejects.toThrow(`Redirect /training/plan/new?goalId=${wizardGoal.id}`)
-  expect(mocks.goal).toHaveBeenCalledWith({ userId: 'owner' }, wizardGoal.id)
+  expect(mocks.goal).toHaveBeenCalledWith({ userId: 'owner' }, wizardGoal.id, 'America/New_York')
 })
 it('loads the exact server draft before rendering Continue, and fails closed for unavailable drafts', async () => {
   const resume = { goalId: wizardGoal.id, setup: wizardSetup }
@@ -169,7 +172,11 @@ it('rejects malformed, foreign and archived goal links without leaking private c
   mocks.user.mockResolvedValue({ id: 'different-admin', role: 'ADMIN', email: null })
   mocks.goal.mockRejectedValue(new OwnedResourceNotFoundError())
   await expect(legacy()).rejects.toThrow('Not found')
-  expect(mocks.goal).toHaveBeenLastCalledWith({ userId: 'different-admin' }, wizardGoal.id)
+  expect(mocks.goal).toHaveBeenLastCalledWith(
+    { userId: 'different-admin' },
+    wizardGoal.id,
+    'America/New_York',
+  )
   mocks.goal.mockRejectedValue(new GoalReadOnlyError())
   await expect(legacy()).rejects.toThrow('Redirect /goals')
 })

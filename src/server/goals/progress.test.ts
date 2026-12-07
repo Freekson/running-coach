@@ -280,6 +280,17 @@ describe('owner-scoped progress reads', () => {
       },
     ])
   })
+  it('uses the browser fallback for local deadlines only when the profile has no preference', async () => {
+    const at = new Date('2026-12-31T23:30:00Z')
+    const deadline = { ...goal, targetDate: '2026-12-31' }
+    db.rows.mockResolvedValue([])
+    const preferred = await withGoalProgress(other, [deadline], at, undefined, 'America/New_York')
+    expect(preferred[0].progress).toMatchObject({ timezone: 'Asia/Tokyo', daysRemaining: -1 })
+    db.profile.mockResolvedValue(null)
+    const fallback = await withGoalProgress(other, [deadline], at, undefined, 'America/New_York')
+    expect(fallback[0].progress).toMatchObject({ timezone: 'America/New_York', daysRemaining: 0 })
+    expect(db.profile.mock.calls[0][0].where).toEqual({ userId: other.userId })
+  })
   it('bounds periodic goal queries to their earliest local start and final deadline', async () => {
     await withGoalProgress(
       owner,

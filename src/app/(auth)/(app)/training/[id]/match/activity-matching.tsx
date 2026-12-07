@@ -16,6 +16,9 @@ import type {
   MatchCandidate,
 } from '@/lib/activity-matching'
 import { formatEstimate } from '@/lib/workout-estimate'
+import { formatLocalDate } from '@/lib/local-date-format'
+import { formatLocalDateTime } from '@/lib/local-time'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import styles from './activity-matching.module.scss'
 
 function value(number: number | null, unit: string) {
@@ -43,7 +46,8 @@ function Comparison({ data, planned }: { data: ActivityMatchingData; planned: Ma
     <Card as="section" className={styles.panel}>
       <SectionHeading icon={Link2} title="Planned vs actual" />
       <p>
-        {planned.name} · {planned.sport.toLowerCase()} · {planned.date} ({planned.timezone})
+        {planned.name} · {planned.sport.toLowerCase()} · {formatLocalDate(planned.date, 'en-US')} (
+        {planned.timezone})
       </p>
       <details className={styles.muted}>
         <summary>Comparison source</summary>
@@ -131,6 +135,7 @@ export function ActivityMatching({
   onReload,
   onSearch,
 }: ActivityMatchingProps) {
+  const timezone = useAthleteTimezone()
   const [selected, setSelected] = useState(data.suggestionWorkoutId ?? '')
   const [date, setDate] = useState(data.searchDate)
   const [pending, setPending] = useState(false)
@@ -186,12 +191,15 @@ export function ActivityMatching({
       <Card as="section" className={styles.panel}>
         <SectionHeading icon={Link2} title="Saved Garmin activity" />
         <p>
-          <time dateTime={data.startedAt}>{data.startedAt}</time> · Athlete-local date:{' '}
-          {data.localDate} ({data.timezone})
+          <time dateTime={data.startedAt}>
+            {timezone ? formatLocalDateTime(data.startedAt, timezone) : 'Loading local time…'}
+          </time>{' '}
+          · Athlete-local date: {formatLocalDate(data.localDate, 'en-US')} ({data.timezone})
         </p>
         <p className={styles.muted}>
           Garmin · {data.sourceRecordType} · Activity ID: {data.externalActivityId ?? 'Unavailable'}{' '}
-          · Imported: {data.importedAt}
+          · Imported:{' '}
+          {timezone ? formatLocalDateTime(data.importedAt, timezone) : 'Loading local time…'}
         </p>
         <p>
           Distance: {value(data.actual.distanceMeters, 'm')} · Timer:{' '}
@@ -277,8 +285,8 @@ export function ActivityMatching({
           </Button>
         </div>
         <p className={styles.muted}>
-          Showing compatible, unlinked sessions within 7 days of {data.searchDate}. Change the date
-          to find another session.
+          Showing compatible, unlinked sessions within 7 days of{' '}
+          {formatLocalDate(data.searchDate, 'en-US')}. Change the date to find another session.
         </p>
         {data.candidates.length ? (
           <fieldset
@@ -298,7 +306,7 @@ export function ActivityMatching({
                 <span>
                   <strong>{c.name}</strong>
                   <span>
-                    {c.date} · {c.timezone} · {c.sport.toLowerCase()}
+                    {formatLocalDate(c.date, 'en-US')} · {c.timezone} · {c.sport.toLowerCase()}
                   </span>
                   <span>
                     {formatEstimate(c.estimate.distanceMeters, 'distance')} ·{' '}

@@ -1,3 +1,6 @@
+'use client'
+
+import { useAthleteTimezoneReady } from '@/lib/use-athlete-timezone'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { Activity, ArrowRight, CalendarDays, Footprints } from 'lucide-react'
@@ -50,6 +53,13 @@ export function DashboardContent({
   sync,
   assessmentRefinements,
 }: DashboardContentProps) {
+  const timezoneReady = useAthleteTimezoneReady(timezone)
+  if (!timezoneReady)
+    return (
+      <main className={`app-page ${styles.page}`} aria-busy="true">
+        Loading dashboard…
+      </main>
+    )
   const date = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
     weekday: 'short',

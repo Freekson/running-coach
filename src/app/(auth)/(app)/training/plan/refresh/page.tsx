@@ -1,4 +1,5 @@
 import { getMeasurementSystem } from '@/server/athlete/profile'
+import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 import { getOwnerContext } from '@/server/authorization/ownership'
 import { listGoals } from '@/server/goals/goals'
 import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
@@ -19,11 +20,12 @@ export default async function RefreshPlanPage({
   const user = await getAppUser()
   if (!user) return <AccountUnavailable />
   const owner = getOwnerContext(user)
+  const browserTimezone = await getBrowserTimezone()
   const [plans, goals, measurement, feasibility] = await Promise.allSettled([
     listApprovedPlans(owner),
     listGoals(owner),
     getMeasurementSystem(owner),
-    readGoalFeasibilityContext(owner),
+    readGoalFeasibilityContext(owner, undefined, { browserTimezone }),
   ])
   const query = await searchParams
   const planId = query.planId

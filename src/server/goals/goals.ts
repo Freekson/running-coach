@@ -57,7 +57,10 @@ export async function listGoalsWithProgress(owner: OwnerContext, now = new Date(
   return withGoalProgress(owner, await listGoals(owner), now)
 }
 
-export async function getGoalsSnapshot(owner: OwnerContext): Promise<GoalSnapshot> {
+export async function getGoalsSnapshot(
+  owner: OwnerContext,
+  browserTimezone?: string,
+): Promise<GoalSnapshot> {
   const userId = ownerId(owner)
   const prisma = await getPrismaClient()
   return prisma.$transaction(
@@ -71,7 +74,7 @@ export async function getGoalsSnapshot(owner: OwnerContext): Promise<GoalSnapsho
       return {
         ...metadata,
         ownerId: userId,
-        goals: await withGoalProgress(owner, goals.map(serialize), now, tx),
+        goals: await withGoalProgress(owner, goals.map(serialize), now, tx, browserTimezone),
       }
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
@@ -84,8 +87,14 @@ export class GoalReadOnlyError extends Error {
   }
 }
 
-export async function getEditableGoal(owner: OwnerContext, id: string) {
-  const [goal] = await withGoalProgress(owner, [await getGoal(owner, id)])
+export async function getEditableGoal(owner: OwnerContext, id: string, browserTimezone?: string) {
+  const [goal] = await withGoalProgress(
+    owner,
+    [await getGoal(owner, id)],
+    new Date(),
+    undefined,
+    browserTimezone,
+  )
   if (goal.archived || goal.progress.achieved) throw new GoalReadOnlyError()
   return goal
 }
@@ -100,6 +109,7 @@ export async function saveGoalWithReceipt(
   id?: string,
   locale = 'en-US',
   background?: RunningBackground,
+  browserTimezone?: string,
 ) {
   const userId = ownerId(owner)
   const goalId = z.uuid().optional().parse(id)
@@ -128,10 +138,20 @@ export async function saveGoalWithReceipt(
     if (goalId !== undefined) {
       const current = await tx.goal.findFirst({ where: ownedIdWhere(owner, goalId) })
       if (!current) throw new OwnedResourceNotFoundError()
-      const [goal] = await withGoalProgress(owner, [serialize(current)], new Date(), tx)
+      const [goal] = await withGoalProgress(
+        owner,
+        [serialize(current)],
+        new Date(),
+        tx,
+        browserTimezone,
+      )
       if (goal.archived || goal.progress.achieved) throw new GoalReadOnlyError()
     }
-    await assertGoalFeasible(owner, parsed, tx, { background: reportedBackground, goalId })
+    await assertGoalFeasible(owner, parsed, tx, {
+      background: reportedBackground,
+      goalId,
+      browserTimezone,
+    })
     if (reportedBackground !== undefined)
       await tx.athleteProfile.upsert({
         where: { userId },
@@ -142,7 +162,13 @@ export async function saveGoalWithReceipt(
       goalId === undefined
         ? await tx.goal.create({ data: { ...data, name, userId } })
         : await tx.goal.update({ where: { userId_id: { userId, id: goalId } }, data })
-    const [goal] = await withGoalProgress(owner, [serialize(saved)], new Date(), tx)
+    const [goal] = await withGoalProgress(
+      owner,
+      [serialize(saved)],
+      new Date(),
+      tx,
+      browserTimezone,
+    )
     return { value: goal, receipt: await readGoalMutationReceipt(owner, tx) }
   })
 }
@@ -151,7 +177,12 @@ export async function archiveGoal(owner: OwnerContext, id: string, archived: unk
   return (await archiveGoalWithReceipt(owner, id, archived)).value
 }
 
-export async function archiveGoalWithReceipt(owner: OwnerContext, id: string, archived: unknown) {
+export async function archiveGoalWithReceipt(
+  owner: OwnerContext,
+  id: string,
+  archived: unknown,
+  browserTimezone?: string,
+) {
   const where = ownedIdWhere(owner, z.uuid().parse(id))
   const data = { archived: z.boolean().parse(archived) }
   const prisma = await getPrismaClient()
@@ -159,7 +190,13 @@ export async function archiveGoalWithReceipt(owner: OwnerContext, id: string, ar
     if (!(await tx.goal.updateMany({ where, data })).count) throw new OwnedResourceNotFoundError()
     const saved = await tx.goal.findFirst({ where })
     if (!saved) throw new OwnedResourceNotFoundError()
-    const [goal] = await withGoalProgress(owner, [serialize(saved)], new Date(), tx)
+    const [goal] = await withGoalProgress(
+      owner,
+      [serialize(saved)],
+      new Date(),
+      tx,
+      browserTimezone,
+    )
     return { value: goal, receipt: await readGoalMutationReceipt(owner, tx) }
   })
 }

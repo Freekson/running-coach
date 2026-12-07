@@ -4,7 +4,7 @@ import type { Prisma } from '@prisma/client'
 import type { GoalRecord } from '@/lib/goals'
 import type { GoalProgress, GoalWithProgress } from '@/lib/goal-progress'
 import { addHealthDays, healthLocalDay } from '@/lib/health-history'
-import { timezoneSchema } from '@/lib/plan-constraints'
+import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { ownerId, type OwnerContext } from '@/server/authorization/ownership'
 import { activityReadScope } from '@/server/activity/visibility'
 import { activityDayBoundary } from '@/server/activity/history'
@@ -160,6 +160,7 @@ export async function withGoalProgress(
   goals: readonly GoalRecord[],
   now = new Date(),
   client?: Prisma.TransactionClient,
+  browserTimezone?: string,
 ): Promise<GoalWithProgress[]> {
   const userId = ownerId(owner)
   if (!goals.length) return []
@@ -168,8 +169,7 @@ export async function withGoalProgress(
     prisma.athleteProfile.findUnique({ where: { userId }, select: { preferredTimezone: true } }),
     activityReadScope(owner, prisma),
   ])
-  const parsedZone = timezoneSchema.safeParse(profile?.preferredTimezone)
-  const timezone = parsedZone.success ? parsedZone.data : 'UTC'
+  const timezone = resolveAthleteTimezone(profile?.preferredTimezone, browserTimezone)
   const today = healthLocalDay(now.toISOString(), timezone)
   const windows = goals.map((goal) => goalWindow(goal, today))
   const from = windows.some((window) => window.from === null)

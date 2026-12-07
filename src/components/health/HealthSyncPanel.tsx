@@ -11,6 +11,7 @@ import { useToast } from '@/components/ui/Toast'
 import { garminSyncStateSchema, type GarminSyncState } from '@/lib/garmin-sync-state'
 import { garminAccountIssueMessage } from '@/lib/garmin-account-message'
 import { formatLocalDateTime } from '@/lib/local-time'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import { useClientReady } from '@/lib/use-client-ready'
 import styles from './health-sync-panel.module.scss'
 
@@ -21,18 +22,20 @@ const syncErrorSchema = z.object({
 const pendingSleepMessage =
   'Some Garmin sleep dates could not be verified. Other dates were saved; use Sync now to retry them.'
 
-function localDateTime(value: string, ready: boolean): string {
-  return ready ? (formatLocalDateTime(value) ?? 'Time unavailable') : 'Loading local time…'
+function localDateTime(value: string, ready: boolean, timezone?: string): string {
+  return ready
+    ? (formatLocalDateTime(value, timezone) ?? 'Time unavailable')
+    : 'Loading local time…'
 }
 
-function retrySuffix(value: string | null | undefined, ready = true): string {
+function retrySuffix(value: string | null | undefined, ready = true, timezone?: string): string {
   if (!value || !Number.isFinite(Date.parse(value))) return ' Try again later.'
-  return ` Retry after ${localDateTime(value, ready)}.`
+  return ` Retry after ${localDateTime(value, ready, timezone)}.`
 }
 
-function pausedMessage(state: GarminSyncState, ready: boolean): string {
+function pausedMessage(state: GarminSyncState, ready: boolean, timezone?: string): string {
   const reason = failureMessage(state.errorCode)
-  return `${reason}${retrySuffix(state.nextAttemptAt, ready)}`
+  return `${reason}${retrySuffix(state.nextAttemptAt, ready, timezone)}`
 }
 
 function failureMessage(code: string | null): string {
@@ -54,6 +57,7 @@ function responseFailureMessage(
   status: number,
   code: string | null,
   retryAt: string | null,
+  timezone?: string,
 ): string {
   const accountIssue = garminAccountIssueMessage(code)
   if (accountIssue) return accountIssue
@@ -66,9 +70,10 @@ function responseFailureMessage(
     return 'Key storage is not configured. Contact the site administrator.'
   if (status === 429) {
     if (code === 'APP_RATE_LIMITED')
-      return `Too many Garmin sync requests in one minute.${retrySuffix(retryAt)}`
-    if (code === 'PROVIDER_PAUSED') return `Garmin asked us to pause.${retrySuffix(retryAt)}`
-    return `Health sync is paused.${retrySuffix(retryAt)}`
+      return `Too many Garmin sync requests in one minute.${retrySuffix(retryAt, true, timezone)}`
+    if (code === 'PROVIDER_PAUSED')
+      return `Garmin asked us to pause.${retrySuffix(retryAt, true, timezone)}`
+    return `Health sync is paused.${retrySuffix(retryAt, true, timezone)}`
   }
   if (status === 409) return 'A health sync is already running, or the Garmin key needs attention.'
   return 'Health sync could not finish. Try again later.'
@@ -83,6 +88,7 @@ export function HealthSyncPanel({
 }) {
   const router = useRouter()
   const toast = useToast()
+  const timezone = useAthleteTimezone() ?? undefined
   const clientReady = useClientReady()
   const [override, setOverride] = useState<{
     initial: GarminSyncState
@@ -129,7 +135,7 @@ export function HealthSyncPanel({
           } catch {
             // A failed response may have no JSON body.
           }
-          const message = responseFailureMessage(response.status, responseCode, retryAt)
+          const message = responseFailureMessage(response.status, responseCode, retryAt, timezone)
           if (response.status === 429) {
             setNotice(message)
             toast('warning', message, 'garmin-health-sync')
@@ -153,7 +159,7 @@ export function HealthSyncPanel({
         ) {
           const message =
             next.status === 'PAUSED'
-              ? pausedMessage(next, clientReady)
+              ? pausedMessage(next, clientReady, timezone)
               : next.status === 'ACTION_REQUIRED'
                 ? (garminAccountIssueMessage(next.errorCode) ??
                   'Check your Garmin key in Settings before syncing again.')
@@ -241,7 +247,7 @@ export function HealthSyncPanel({
         <span className={styles.syncSummary} data-status={state.status}>
           <i aria-hidden="true" />
           {state.lastSuccessAt
-            ? `Synced · ${localDateTime(state.lastSuccessAt, clientReady)}`
+            ? `Synced · ${localDateTime(state.lastSuccessAt, clientReady, timezone)}`
             : state.status === 'SYNCING'
               ? 'Syncing Garmin health data'
               : hasSavedProgress

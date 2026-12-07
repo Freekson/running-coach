@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { CalendarDays, ChartNoAxesCombined, HeartPulse, Moon } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { SectionHeading } from '@/components/ui/SectionHeading'
@@ -12,6 +12,8 @@ import {
   type HealthPeriod,
   type HealthTrendRow,
 } from '@/lib/health-history'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
+import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { formatLocalDay, formatLocalTime } from '@/lib/local-time'
 import { useClientReady } from '@/lib/use-client-ready'
 import styles from './health-history-panel.module.scss'
@@ -29,9 +31,6 @@ function averagePeriodLabel(period: HealthPeriod): string {
   if (period === 365) return '1-year average'
   return `${period}-day average`
 }
-const subscribe = () => () => {}
-const clientTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-const serverTimezone = () => 'UTC'
 type SleepMode = 'duration' | 'score'
 type StageKey = 'light' | 'deep' | 'rem' | 'awake'
 type Stages = Record<StageKey, number>
@@ -431,7 +430,15 @@ function SleepChart({
   )
 }
 
-function LastNight({ point, localReady }: { point: HealthDayPoint | null; localReady: boolean }) {
+function LastNight({
+  point,
+  localReady,
+  timezone,
+}: {
+  point: HealthDayPoint | null
+  localReady: boolean
+  timezone: string
+}) {
   if (!point || point.sleepDurationMs == null)
     return (
       <Card as="section" className={styles.nightCard} aria-labelledby="last-night-heading">
@@ -444,8 +451,10 @@ function LastNight({ point, localReady }: { point: HealthDayPoint | null; localR
     )
   const stages = stagesFor(point)
   const totalStages = stages ? stages.light + stages.deep + stages.rem + stages.awake : 0
-  const start = localReady && point.sleepStartedAt ? formatLocalTime(point.sleepStartedAt) : null
-  const end = localReady && point.sleepEndedAt ? formatLocalTime(point.sleepEndedAt) : null
+  const start =
+    localReady && point.sleepStartedAt ? formatLocalTime(point.sleepStartedAt, timezone) : null
+  const end =
+    localReady && point.sleepEndedAt ? formatLocalTime(point.sleepEndedAt, timezone) : null
   return (
     <Card as="section" className={styles.nightCard} aria-labelledby="last-night-heading">
       <SectionHeading icon={Moon} id="last-night-heading" title="Last night's sleep" />
@@ -483,12 +492,12 @@ function LastNight({ point, localReady }: { point: HealthDayPoint | null; localR
           <div>
             <span>Sleep start</span>
             <strong>{start}</strong>
-            <span>{formatLocalDay(point.sleepStartedAt!)}</span>
+            <span>{formatLocalDay(point.sleepStartedAt!, timezone)}</span>
           </div>
           <div>
             <span>Sleep end</span>
             <strong>{end}</strong>
-            <span>{formatLocalDay(point.sleepEndedAt!)}</span>
+            <span>{formatLocalDay(point.sleepEndedAt!, timezone)}</span>
           </div>
         </div>
       )}
@@ -548,8 +557,9 @@ export function HealthHistoryPanel({
   const [sleepPeriod, setSleepPeriod] = useState<HealthPeriod>(30)
   const [sleepMode, setSleepMode] = useState<SleepMode>('duration')
   const clientReady = useClientReady()
-  const browserTimezone = useSyncExternalStore(subscribe, clientTimezone, serverTimezone)
-  const today = healthLocalDay(asOfInstant, preferredTimezone ?? browserTimezone)
+  const athleteTimezone = useAthleteTimezone()
+  const timezone = resolveAthleteTimezone(preferredTimezone, athleteTimezone)
+  const today = healthLocalDay(asOfInstant, timezone)
   const heartTrend = useMemo(
     () => buildHealthPeriod(rows, heartPeriod, today),
     [rows, heartPeriod, today],
@@ -577,6 +587,8 @@ export function HealthHistoryPanel({
     : null
   const scoreAverage = sleepTrend.sleepScoreAverage
   const sleepAverage = sleepTrend.sleepAverage
+  if (!preferredTimezone && !athleteTimezone)
+    return <div role="status">Loading health history…</div>
   return (
     <div className={styles.history}>
       <Card as="section" className={styles.trendCard} aria-labelledby="sleep-history-heading">
@@ -681,7 +693,7 @@ export function HealthHistoryPanel({
             includeYear={heartPeriod === 365 || heartPeriod === 'ALL'}
           />
         </Card>
-        <LastNight point={latestPoint} localReady={clientReady} />
+        <LastNight point={latestPoint} localReady={clientReady} timezone={timezone} />
       </div>
     </div>
   )

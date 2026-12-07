@@ -282,8 +282,8 @@ it('stacks verified sleep stages light, deep, REM and awake, and switches to sco
     [...segments.map((segment) => Number(segment.getAttribute('y')))].sort((a, b) => b - a),
   )
   expect(host.textContent).toContain('82')
-  expect(host.textContent).toContain(formatLocalTime('2026-11-07T22:00:00Z'))
-  expect(host.textContent).toContain(formatLocalDay('2026-11-07T22:00:00Z'))
+  expect(host.textContent).toContain(formatLocalTime('2026-11-07T22:00:00Z', 'UTC'))
+  expect(host.textContent).toContain(formatLocalDay('2026-11-07T22:00:00Z', 'UTC'))
   expect(host.textContent).not.toContain('Times shown in your local time zone.')
   expect(host.querySelector('[role="tooltip"]')).toBeNull()
   const sleepBar = host.querySelector<SVGGElement>('g[data-sleep-date="2026-11-08"]')!
@@ -370,4 +370,30 @@ it('leaves an old night unsegmented when stage totals are missing or inconsisten
   expect(host.querySelectorAll('g[data-sleep-date] rect[data-stage]')).toHaveLength(0)
   expect(host.querySelectorAll('g[data-sleep-date] rect')).toHaveLength(2)
   expect(host.textContent).toContain('Stage breakdown is unavailable for this night.')
+})
+
+it('formats sleep instants in the athlete zone and preserves the provider daily record', async () => {
+  await act(async () =>
+    root.render(
+      <HealthHistoryPanel
+        asOfInstant="2026-11-09T08:00:00Z"
+        preferredTimezone="America/New_York"
+        rows={[
+          {
+            date: '2026-11-08',
+            restingHrBpm: null,
+            sleepDurationMs: 24_000_000,
+            sleepStartedAt: '2026-11-07T22:00:00Z',
+            sleepEndedAt: '2026-11-08T05:20:00Z',
+            sleepTimezone: 'UTC',
+          },
+        ]}
+      />,
+    ),
+  )
+  const night = host.querySelector('[aria-labelledby="last-night-heading"]')!
+  expect(night.textContent).toContain('17:00')
+  expect(night.textContent).toContain('00:20')
+  expect(night.textContent).toContain('Nov 8, 2026')
+  expect(night.textContent).toContain('Nov 7')
 })

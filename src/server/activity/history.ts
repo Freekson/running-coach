@@ -11,16 +11,7 @@ import { ownerId, type OwnerContext } from '@/server/authorization/ownership'
 import { getPrismaClient } from '@/server/db/client'
 import { activityReadScope } from './visibility'
 import { buildDashboardWeeks, dashboardWeekStart } from '@/lib/dashboard'
-
-function validTimezone(value: string | null | undefined): string {
-  try {
-    if (value) {
-      new Intl.DateTimeFormat('en-US', { timeZone: value })
-      return value
-    }
-  } catch {}
-  return 'UTC'
-}
+import { browserTimezoneFromCookie, resolveAthleteTimezone } from '@/lib/plan-constraints'
 
 /** First instant of a calendar day, including DST changes and skipped local midnights. */
 export function activityDayBoundary(date: string, timezone: string): Date {
@@ -85,10 +76,10 @@ export async function getActivityHistory(
     activityReadScope(owner),
     prisma.athleteProfile.findUnique({ where: { userId }, select: { preferredTimezone: true } }),
   ])
-  const browserZone = activityTimezoneSchema.safeParse(options.timezone)
-  const timezone = browserZone.success
-    ? browserZone.data
-    : validTimezone(profile?.preferredTimezone)
+  const timezone = resolveAthleteTimezone(
+    profile?.preferredTimezone,
+    browserTimezoneFromCookie(options.timezone),
+  )
   const now = options.now ?? new Date()
   const today = healthLocalDay(now.toISOString(), timezone)
   const from =

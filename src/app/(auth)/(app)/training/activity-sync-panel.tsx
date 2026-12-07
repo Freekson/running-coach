@@ -10,6 +10,7 @@ import { garminSyncStateSchema, type GarminSyncState } from '@/lib/garmin-sync-s
 import { garminAccountIssueMessage } from '@/lib/garmin-account-message'
 import { formatLocalDateTime } from '@/lib/local-time'
 import { useClientReady } from '@/lib/use-client-ready'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import styles from './activity-sync-panel.module.scss'
 
 const endpoint = '/api/integrations/garmin/sync'
@@ -28,8 +29,13 @@ function pauseReason(code: string | null): string {
     return 'Activity sync could not validate the saved or received data.'
   return 'Activity sync is waiting before retrying.'
 }
-function retryMessage(code: string | null, retryAt: string | null, ready: boolean) {
-  return `${pauseReason(code)}${retryAt && Number.isFinite(Date.parse(retryAt)) ? ` Retry after ${ready ? (formatLocalDateTime(retryAt) ?? 'the retry time') : 'the retry time'}.` : ' Try again later.'}`
+function retryMessage(
+  code: string | null,
+  retryAt: string | null,
+  ready: boolean,
+  timezone?: string,
+) {
+  return `${pauseReason(code)}${retryAt && Number.isFinite(Date.parse(retryAt)) ? ` Retry after ${ready ? (formatLocalDateTime(retryAt, timezone) ?? 'the retry time') : 'the retry time'}.` : ' Try again later.'}`
 }
 
 function syncFailureMessage(status: number, code: string | null): string {
@@ -56,6 +62,7 @@ export function ActivitySyncPanel({
 }) {
   const { refresh } = useRouter()
   const toast = useToast()
+  const timezone = useAthleteTimezone() ?? undefined
   const clientReady = useClientReady()
   const [override, setOverride] = useState<{
     initial: GarminSyncState
@@ -141,7 +148,7 @@ export function ActivitySyncPanel({
           }
           const message =
             response.status === 429
-              ? retryMessage(code, retryAt, clientReady)
+              ? retryMessage(code, retryAt, clientReady, timezone)
               : syncFailureMessage(response.status, code)
           if (response.status === 429 && retryAt)
             setOverride({
@@ -165,7 +172,7 @@ export function ActivitySyncPanel({
         else if (next.status === 'PAUSED')
           toast(
             'warning',
-            retryMessage(next.errorCode, next.nextAttemptAt, clientReady),
+            retryMessage(next.errorCode, next.nextAttemptAt, clientReady, timezone),
             'garmin-activity-sync',
           )
         else if (next.status === 'ACTION_REQUIRED')
@@ -204,7 +211,7 @@ export function ActivitySyncPanel({
             : state.status === 'SYNCING' || pending
               ? 'Syncing Garmin activities'
               : timestamp
-                ? `${state.lastSuccessAt ? 'Synced' : 'Saved'} · ${clientReady ? (formatLocalDateTime(timestamp) ?? 'Time unavailable') : 'Loading local time…'}`
+                ? `${state.lastSuccessAt ? 'Synced' : 'Saved'} · ${clientReady ? (formatLocalDateTime(timestamp, timezone) ?? 'Time unavailable') : 'Loading local time…'}`
                 : 'Garmin activities not synced yet'}
         </span>
         {needsConnection ? (
@@ -238,7 +245,7 @@ export function ActivitySyncPanel({
       {!pending && !error && state.status === 'PAUSED' && (
         <p role="status">
           {paused
-            ? retryMessage(state.errorCode, state.nextAttemptAt, clientReady)
+            ? retryMessage(state.errorCode, state.nextAttemptAt, clientReady, timezone)
             : 'You can retry activity sync now.'}
         </p>
       )}

@@ -166,17 +166,41 @@ it.each([
   expect(db.activity.findMany.mock.calls[0][0].where.AND[1].distanceMeters).toEqual(expected)
 })
 
-it('uses the browser timezone for filtering ahead of a different profile timezone', async () => {
+it('prefers the profile timezone for filtering over a different browser timezone', async () => {
   await getActivityHistory(
     owner,
     { range: 'custom', from: '2026-11-12', to: '2026-11-12' },
     { timezone: 'America/Los_Angeles' },
   )
   expect(db.activity.findMany.mock.calls[0][0].where.AND[1].startedAt).toEqual({
-    gte: new Date('2026-11-12T08:00:00Z'),
-    lt: new Date('2026-11-13T08:00:00Z'),
+    gte: new Date('2026-11-11T15:00:00Z'),
+    lt: new Date('2026-11-12T15:00:00Z'),
   })
 })
+
+it.each(['Asia/Tokyo', 'Europe/Warsaw', 'America/New_York', 'UTC'])(
+  'uses a validated encoded browser fallback %s only without a saved preference',
+  async (zone) => {
+    db.athleteProfile.findUnique.mockResolvedValue(null)
+    const page = await getActivityHistory(
+      other,
+      { range: 'custom', from: '2026-12-31', to: '2026-12-31' },
+      { timezone: encodeURIComponent(zone) },
+    )
+    expect(page.timezone).toBe(zone)
+    expect(db.activity.findMany.mock.calls[0][0].where.AND).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ userId: other.userId }),
+        expect.objectContaining({
+          startedAt: {
+            gte: activityDayBoundary('2026-12-31', zone),
+            lt: activityDayBoundary('2027-01-01', zone),
+          },
+        }),
+      ]),
+    )
+  },
+)
 
 it('bounds date pickers by the first visible activity in local time, independently of filters', async () => {
   db.activity.aggregate.mockResolvedValue({
@@ -203,6 +227,7 @@ it('bounds date pickers by the first visible activity in local time, independent
 })
 
 it('uses 2020 as the calendar fallback for empty history and never exposes future years', async () => {
+  db.athleteProfile.findUnique.mockResolvedValue(null)
   const options = { now: new Date('2026-11-11T16:00:00Z'), timezone: 'America/Los_Angeles' }
   expect((await getActivityHistory(owner, {}, options)).dateBounds).toEqual({
     min: '2020-01-01',

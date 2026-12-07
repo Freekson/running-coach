@@ -1,3 +1,4 @@
+import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 import { z } from 'zod'
 import { notFound } from 'next/navigation'
 import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorization/ownership'
@@ -25,7 +26,7 @@ export default async function ActivityMatchPage({
   const owner = getOwnerContext(user)
   let data
   try {
-    data = await getActivityMatching(owner, { activityId: id, date })
+    data = await getActivityMatching(owner, { activityId: id, date }, await getBrowserTimezone())
   } catch (error) {
     if (error instanceof OwnedResourceNotFoundError) notFound()
     throw error

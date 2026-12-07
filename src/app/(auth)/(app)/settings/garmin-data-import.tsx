@@ -29,7 +29,9 @@ import { SectionHeading } from '@/components/ui/SectionHeading'
 import type { GarminImportStreamState, ImportStreamId } from '@/lib/garmin-import-state'
 import { useToast } from '@/components/ui/Toast'
 import { useClientReady } from '@/lib/use-client-ready'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import { GARMIN_HISTORY_YEARS } from '@/lib/garmin-import-window'
+import { formatLocalDate } from '@/lib/local-date-format'
 import { formatLocalDateTime } from '@/lib/local-time'
 import { nextGarminRateLimitRetryAt } from './garmin-import-retry'
 import { waitForRetry } from '@/lib/garmin-retry'
@@ -227,6 +229,7 @@ export function GarminDataImport({
   preferenceKey?: string
 }) {
   const toast = useToast()
+  const timezone = useAthleteTimezone()
   const clientReady = useClientReady()
   const [override, setOverride] = useState<{
     initial: GarminImportStreamState[]
@@ -645,7 +648,10 @@ export function GarminDataImport({
             {pending && waitingForRateLimit
               ? 'Retrying automatically after'
               : 'Try again after'}{' '}
-            {clientReady ? formatLocalDateTime(visibleRateLimitUntil) : 'the retry time'}.
+            {clientReady
+              ? formatLocalDateTime(visibleRateLimitUntil, timezone ?? undefined)
+              : 'the retry time'}
+            .
           </p>
         </div>
       )}
@@ -912,9 +918,10 @@ export function GarminDataImport({
                       {stream.recentSync.activityCount ?? 0} summaries imported {'\u00b7'}{' '}
                       {stream.recentSync.pagesFetched ?? 0} pages checked.
                       {stream.recentSync.startDate &&
-                        ` Window: ${stream.recentSync.startDate} \u2013 ${stream.recentSync.endDate}.`}
+                        stream.recentSync.endDate &&
+                        ` Window: ${formatLocalDate(stream.recentSync.startDate, 'en-US')} \u2013 ${formatLocalDate(stream.recentSync.endDate, 'en-US')}.`}
                       {stream.recentSync.retryAfter &&
-                        ` Retry after ${clientReady ? formatLocalDateTime(stream.recentSync.retryAfter) : 'the saved retry time'}.`}
+                        ` Retry after ${clientReady ? formatLocalDateTime(stream.recentSync.retryAfter, timezone ?? undefined) : 'the saved retry time'}.`}
                       {safeFailure(stream.recentSync.errorCode)}
                     </p>
                   )}
@@ -934,7 +941,8 @@ export function GarminDataImport({
                           <span>
                             <small>Coverage</small>
                             <strong>
-                              {stream.startDate} – {stream.endDate}
+                              {formatLocalDate(stream.startDate, 'en-US')} –{' '}
+                              {formatLocalDate(stream.endDate, 'en-US')}
                             </strong>
                           </span>
                         </div>
@@ -945,7 +953,8 @@ export function GarminDataImport({
                           <span>
                             <small>Current range</small>
                             <strong>
-                              {stream.currentRange.start} – {stream.currentRange.end}
+                              {formatLocalDate(stream.currentRange.start, 'en-US')} –{' '}
+                              {formatLocalDate(stream.currentRange.end, 'en-US')}
                             </strong>
                           </span>
                         </div>
@@ -955,7 +964,7 @@ export function GarminDataImport({
                           <Layers size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
                           <span>
                             <small>Last checkpoint</small>
-                            <strong>{stream.lastCheckedDate}</strong>
+                            <strong>{formatLocalDate(stream.lastCheckedDate, 'en-US')}</strong>
                           </span>
                         </div>
                       )}
@@ -966,7 +975,7 @@ export function GarminDataImport({
                             <small>Last sync</small>
                             <strong>
                               {clientReady
-                                ? formatLocalDateTime(stream.lastSyncAt)
+                                ? formatLocalDateTime(stream.lastSyncAt, timezone ?? undefined)
                                 : 'Loading local time'}
                             </strong>
                           </span>
@@ -988,13 +997,19 @@ export function GarminDataImport({
                           ? 'Garmin is rate limiting requests.'
                           : 'Import is waiting before the next request.'}{' '}
                       Try again after{' '}
-                      {clientReady ? formatLocalDateTime(blockedUntil) : 'the retry time'}.
+                      {clientReady
+                        ? formatLocalDateTime(blockedUntil, timezone ?? undefined)
+                        : 'the retry time'}
+                      .
                     </p>
                   )}
                   {separateReimportHint && (
                     <p id={reimportHintId} className={styles.backoff} role="status">
                       Reimport is waiting before the next request. Try again after{' '}
-                      {clientReady ? formatLocalDateTime(reimportBlockedUntil) : 'the retry time'}.
+                      {clientReady
+                        ? formatLocalDateTime(reimportBlockedUntil, timezone ?? undefined)
+                        : 'the retry time'}
+                      .
                     </p>
                   )}
                   {safeFailure(stream.errorCode) && !blockedUntil && (

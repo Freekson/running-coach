@@ -3,7 +3,7 @@ import { formatLocalDate } from './local-date-format'
 
 afterEach(() => vi.unstubAllEnvs())
 
-it.each(['Pacific/Honolulu', 'Asia/Tokyo', 'America/New_York'])(
+it.each(['Pacific/Honolulu', 'Asia/Tokyo', 'Europe/Warsaw', 'America/New_York', 'UTC'])(
   'formats a date-only value in the requested locale without shifting its day in %s',
   (timezone) => {
     vi.stubEnv('TZ', timezone)

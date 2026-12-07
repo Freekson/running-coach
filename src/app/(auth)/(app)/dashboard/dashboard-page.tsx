@@ -10,7 +10,8 @@ import {
   getDashboardActivityOverview,
   getDashboardRecentActivities,
 } from '@/server/activity/history'
-import { activityTimezoneCookie, activityTimezoneSchema } from '@/lib/activity-history'
+import { activityTimezoneCookie } from '@/lib/activity-history'
+import { browserTimezoneFromCookie, resolveAthleteTimezone } from '@/lib/plan-constraints'
 import { DashboardContent } from './dashboard-content'
 import { Suspense } from 'react'
 import { AssessmentRefinementRegion } from '../training/plan/assessment/assessment-region'
@@ -22,10 +23,10 @@ export default async function DashboardPage() {
   const now = new Date()
   const preferredTimezone = await getHealthPreferredTimezone(owner).catch(() => null)
   const browserTimezone = (await cookies()).get(activityTimezoneCookie)?.value
-  const timezone =
-    activityTimezoneSchema.safeParse(preferredTimezone).data ??
-    activityTimezoneSchema.safeParse(browserTimezone).data ??
-    'UTC'
+  const timezone = resolveAthleteTimezone(
+    preferredTimezone,
+    browserTimezoneFromCookie(browserTimezone),
+  )
   const [measurement, sync, overview, recent, health] = await Promise.allSettled([
     getMeasurementSystem(owner),
     getGarminIncrementalSyncState(owner),

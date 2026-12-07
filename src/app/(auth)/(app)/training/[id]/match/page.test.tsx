@@ -1,3 +1,6 @@
+vi.mock('@/server/athlete/browser-timezone', () => ({
+  getBrowserTimezone: async () => 'Asia/Tokyo',
+}))
 import { beforeEach, expect, it, vi } from 'vitest'
 import { matchingFixture } from './activity-matching.fixtures'
 
@@ -40,10 +43,14 @@ it('passes only the verified owner and validated date to the matching service', 
     ...props(),
     searchParams: Promise.resolve({ date: '2026-11-20', userId: 'victim' }),
   })
-  expect(matching).toHaveBeenCalledWith(expect.objectContaining({ userId: 'verified-owner' }), {
-    activityId: matchingFixture().activityId,
-    date: '2026-11-20',
-  })
+  expect(matching).toHaveBeenCalledWith(
+    expect.objectContaining({ userId: 'verified-owner' }),
+    {
+      activityId: matchingFixture().activityId,
+      date: '2026-11-20',
+    },
+    'Asia/Tokyo',
+  )
 })
 it('returns not found for a hidden or missing activity without exposing a comparison', async () => {
   matching.mockRejectedValue(new OwnedResourceNotFoundError())

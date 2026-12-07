@@ -39,6 +39,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  vi.restoreAllMocks()
 })
 function button(text: string) {
   const result = [...host.querySelectorAll('button')].find(
@@ -185,13 +186,57 @@ it('shows actual metrics, accessible progress bars and dates without a calculati
     '68%',
     '75%',
     '2 days left',
-    'Asia/Tokyo',
   ])
     expect(host.textContent).toContain(text)
   expect([...host.querySelectorAll('progress')].map((bar) => bar.value)).toEqual([68, 75])
   expect(host.querySelector('progress')?.getAttribute('aria-label')).toContain('progress')
   expect(host.querySelector('details')).toBeNull()
   expect(host.textContent).not.toContain('How progress is calculated')
+  expect(host.textContent).not.toContain('Asia/Tokyo')
+})
+
+it.each([
+  ['uk-UA', '7 груд.'],
+  ['en-GB', '7 Dec 2026'],
+])(
+  'uses browser locale %s for goal dates and shows a one-day window only once without a timezone',
+  async (locale, expected) => {
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue(locale)
+    await act(async () =>
+      root.render(
+        <GoalsScreen
+          goals={[
+            {
+              ...goal,
+              targetDate: '2026-12-07',
+              progress: { ...progress, from: '2026-12-07', through: '2026-12-07' },
+            },
+          ]}
+          onSave={vi.fn()}
+          onArchive={vi.fn()}
+        />,
+      ),
+    )
+    const windowLabel = host.querySelector('[class*="window"]')!.textContent!
+    expect(windowLabel).toContain(expected)
+    expect(windowLabel).not.toContain(' – ')
+    expect(host.querySelector('[class*="metadata"]')?.textContent).toContain(expected)
+    expect(host.textContent).not.toContain('Asia/Tokyo')
+  },
+)
+
+it('formats both ends of a goal window in the browser locale', async () => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('en-GB')
+  await act(async () =>
+    root.render(
+      <GoalsScreen
+        goals={[{ ...goal, progress: { ...progress, from: '2026-12-01', through: '2026-12-07' } }]}
+        onSave={vi.fn()}
+        onArchive={vi.fn()}
+      />,
+    ),
+  )
+  expect(host.querySelector('[class*="window"]')?.textContent).toBe('1 Dec 2026 – 7 Dec 2026')
 })
 
 it('handles deadline copy for today, singular and past days', () => {

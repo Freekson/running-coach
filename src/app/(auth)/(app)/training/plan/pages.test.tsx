@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   revision: vi.fn(),
   measurement: vi.fn(),
   resume: vi.fn(),
+  feasibility: vi.fn(),
+  browserTimezone: vi.fn(),
 }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: mocks.user,
@@ -18,6 +20,11 @@ vi.mock('@/server/auth/current-user', () => ({
 }))
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-running-coach-app-path': '/training/plan/refresh' }),
+}))
+vi.mock('@/server/athlete/browser-timezone', () => ({ getBrowserTimezone: mocks.browserTimezone }))
+vi.mock('@/server/goals/feasibility', async (original) => ({
+  ...(await original<typeof import('@/server/goals/feasibility')>()),
+  readGoalFeasibilityContext: mocks.feasibility,
 }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -35,6 +42,7 @@ vi.mock('@/server/plans/revisions', () => ({
 vi.mock('@/server/goals/goals', () => ({ listGoals: mocks.goals }))
 vi.mock('@/server/athlete/profile', () => ({ getMeasurementSystem: mocks.measurement }))
 import RefreshPage from './refresh/page'
+import NewPage from './new/page'
 import HistoryPage from './[id]/page'
 import HistoryLoading from './[id]/loading'
 import WizardLoading from './new/loading'
@@ -42,6 +50,9 @@ import { PlanWizardRoute } from './new/plan-wizard-route'
 import { refreshChoice, refreshPreview } from './refresh/plan-refresh.fixtures'
 import { wizardGoal, wizardSetup } from './new/plan-wizard.fixtures'
 import { OwnedResourceNotFoundError } from '@/server/authorization/ownership'
+import { evaluateGoalFeasibility } from '@/lib/goal-feasibility'
+import { unknownFeasibilityContext } from '@/lib/goal-feasibility.fixtures'
+import { calendarToday } from '@/lib/training-calendar'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -49,6 +60,8 @@ beforeEach(() => {
   mocks.plans.mockResolvedValue([refreshChoice])
   mocks.goals.mockResolvedValue([wizardGoal])
   mocks.measurement.mockResolvedValue('METRIC')
+  mocks.browserTimezone.mockResolvedValue('America/New_York')
+  mocks.feasibility.mockResolvedValue(undefined)
   mocks.plan.mockResolvedValue({
     status: 'ACTIVE',
     id: refreshChoice.id,
@@ -101,6 +114,33 @@ const history = () =>
     params: Promise.resolve({ id: refreshChoice.id }),
     searchParams: Promise.resolve({ revisionId: refreshChoice.revisionId }),
   })
+it.each(['new', 'refresh'] as const)(
+  'uses the authenticated browser fallback for the %s wizard deadline at UTC midnight',
+  async (mode) => {
+    mocks.feasibility.mockImplementation(async (_owner, _client, options) => ({
+      ...unknownFeasibilityContext,
+      today: calendarToday(options.browserTimezone ?? 'UTC', new Date('2027-01-01T01:00:00Z')),
+    }))
+    const page =
+      mode === 'new'
+        ? await NewPage()
+        : await RefreshPage({ searchParams: Promise.resolve({ planId: refreshChoice.id }) })
+    expect(mocks.feasibility).toHaveBeenCalledWith({ userId: 'owner' }, undefined, {
+      browserTimezone: 'America/New_York',
+    })
+    const context = page.props.children.props.feasibilityContext
+    expect(context.today).toBe('2026-12-31')
+    expect(
+      evaluateGoalFeasibility({ ...wizardGoal, targetDate: '2026-12-31' }, context).status,
+    ).not.toBe('blocked')
+    mocks.user.mockResolvedValue({ id: 'different-admin', role: 'ADMIN', email: null })
+    if (mode === 'new') await NewPage()
+    else await RefreshPage({ searchParams: Promise.resolve({}) })
+    expect(mocks.feasibility).toHaveBeenLastCalledWith({ userId: 'different-admin' }, undefined, {
+      browserTimezone: 'America/New_York',
+    })
+  },
+)
 it('uses a protected plan form skeleton without loading private draft data', async () => {
   const page = await WizardLoading()
   const html = renderToStaticMarkup(page.props.children)
@@ -129,6 +169,8 @@ it('requires authentication for both refresh selection and revision recovery', a
   await expect(WizardLoading()).rejects.toThrow('Redirect /sign-in')
   expect(mocks.plans).not.toHaveBeenCalled()
   expect(mocks.revision).not.toHaveBeenCalled()
+  expect(mocks.browserTimezone).not.toHaveBeenCalled()
+  expect(mocks.feasibility).not.toHaveBeenCalled()
 })
 it('loads the selected approved plan into the shared wizard with owner-scoped reads', async () => {
   const page = await RefreshPage({ searchParams: Promise.resolve({ planId: refreshChoice.id }) })

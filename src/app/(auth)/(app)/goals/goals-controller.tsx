@@ -5,6 +5,7 @@ import { GoalFeasibilityFeedbackError, type FeasibilityContext } from '@/lib/goa
 import type { GoalRecord } from '@/lib/goals'
 import type { GoalSnapshot } from '@/lib/goal-snapshot'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
+import { useAthleteTimezoneReady } from '@/lib/use-athlete-timezone'
 import { goalInput, goalView, type GoalFields } from './goal-view'
 import { GoalsScreen } from './goals-screen'
 import {
@@ -30,6 +31,7 @@ export function GoalsController({
   feasibilityContext?: FeasibilityContext
 }) {
   const locale = useBrowserLocale()
+  const timezoneReady = useAthleteTimezoneReady(snapshot.goals[0]?.progress.timezone)
   const [state, setState] = useState(() => createGoalState(snapshot))
   if (state.received !== snapshot) {
     setState(acceptGoalSnapshot(state, snapshot))
@@ -48,6 +50,7 @@ export function GoalsController({
     )
     setState((previous) => acceptGoalMutation(previous, result.value.id, result))
   }
+  if (!timezoneReady) return <main aria-busy="true">Loading goals…</main>
   return (
     <GoalsScreen
       feasibilityContext={feasibilityContext}

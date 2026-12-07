@@ -24,6 +24,24 @@ function reading(
 }
 
 describe('weight chart data', () => {
+  it('groups legacy instants in the athlete zone while preserving selected date-only readings', () => {
+    const legacy: WeightReading = {
+      id: 'legacy',
+      measuredAt: '2026-12-31T23:30:00Z',
+      measuredOn: null,
+      createdAt: '2027-01-01T01:00:00Z',
+      valueKg: 70,
+    }
+    const selected = { ...legacy, id: 'selected', measuredOn: '2026-12-31' }
+    const now = new Date('2027-01-01T02:00:00Z')
+    expect(readingDateKey(legacy, 'Asia/Tokyo')).toBe('2027-01-01')
+    expect(readingDateKey(legacy, 'America/New_York')).toBe('2026-12-31')
+    expect(readingDateKey(selected, 'Asia/Tokyo')).toBe('2026-12-31')
+    expect(
+      buildWeightChart([legacy, selected], '7D', now, 'Asia/Tokyo').points.map((p) => p.date),
+    ).toEqual(['2026-12-31', '2027-01-01'])
+    expect(buildWeightChart([legacy], '7D', now, 'America/New_York').endDate).toBe('2026-12-31')
+  })
   it('keeps a chosen calendar date independent of the timestamp timezone', () => {
     const chosen = {
       id: 'timezone-change',

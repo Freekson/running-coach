@@ -234,7 +234,7 @@ describe.skipIf(!enabled)('activity history on isolated PostgreSQL', () => {
     })
   })
 
-  it('excludes a marathon from Ultra and applies browser-local dates independently of the profile', async () => {
+  it('excludes a marathon from Ultra, prefers the profile and falls back to browser-local dates without rewriting instants', async () => {
     const startedAt = new Date('2026-11-11T16:00:00Z')
     await prisma.activity.createMany({
       data: [
@@ -269,7 +269,28 @@ describe.skipIf(!enabled)('activity history on isolated PostgreSQL', () => {
     expect((await getActivityHistory(owner, localDate, { timezone: 'Asia/Tokyo' })).total).toBe(2)
     expect(
       (await getActivityHistory(owner, localDate, { timezone: 'America/Los_Angeles' })).total,
-    ).toBe(0)
+    ).toBe(2)
+    await prisma.athleteProfile.update({
+      where: { userId: owner.userId },
+      data: { preferredTimezone: null },
+    })
+    try {
+      expect(
+        (await getActivityHistory(owner, localDate, { timezone: 'America%2FLos_Angeles' })).total,
+      ).toBe(0)
+      expect((await getActivityHistory(owner, localDate, { timezone: 'Asia%2FTokyo' })).total).toBe(
+        2,
+      )
+      const saved = await prisma.activity.findFirstOrThrow({
+        where: { userId: owner.userId, externalActivityId: 'ultra' },
+      })
+      expect(saved.startedAt).toEqual(startedAt)
+    } finally {
+      await prisma.athleteProfile.update({
+        where: { userId: owner.userId },
+        data: { preferredTimezone: 'Asia/Tokyo' },
+      })
+    }
     expect(
       (await getActivityHistory(other, { sport: 'RUNNING', minDistance: 'ultra' })).total,
     ).toBe(0)

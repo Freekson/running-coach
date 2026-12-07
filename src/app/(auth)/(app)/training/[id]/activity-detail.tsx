@@ -25,6 +25,8 @@ import { SectionHeading } from '@/components/ui/SectionHeading'
 import type { ActivityDetail } from '@/lib/activity-detail'
 import { activityChartErrors, activityDuration } from '@/lib/activity-detail'
 import { activitySportLabel, formatActivityMetrics } from '@/lib/activity-history'
+import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
+import { formatLocalDateTime } from '@/lib/local-time'
 import { useClientReady } from '@/lib/use-client-ready'
 import { useMeasurementSystem } from '../../measurement-system-provider'
 import { useActivityCharts } from './use-activity-charts'
@@ -54,6 +56,7 @@ export function ActivityDetailView({
   backHref?: string
 }) {
   const { system } = useMeasurementSystem()
+  const timezone = useAthleteTimezone() ?? undefined
   const clientReady = useClientReady()
   const [tab, setTab] = useState<Tab>('Overview')
   const fit = useActivityCharts(activity.id)
@@ -165,6 +168,8 @@ export function ActivityDetailView({
             <dd>
               {clientReady
                 ? new Intl.DateTimeFormat('en-US', {
+                    timeZone: timezone,
+                    hourCycle: 'h23',
                     dateStyle: 'medium',
                     timeStyle: 'medium',
                   }).format(new Date(activity.startedAt))
@@ -274,6 +279,8 @@ export function ActivityDetailView({
                 <CalendarDays size={16} aria-hidden="true" />
                 {clientReady
                   ? new Intl.DateTimeFormat('en-US', {
+                      timeZone: timezone,
+                      hourCycle: 'h23',
                       dateStyle: 'medium',
                       timeStyle: 'short',
                     }).format(new Date(activity.startedAt))
@@ -387,12 +394,7 @@ export function ActivityDetailView({
                 {fit.retryAt && (
                   <p>
                     Retry after{' '}
-                    {clientReady
-                      ? new Intl.DateTimeFormat('en-US', { timeStyle: 'medium' }).format(
-                          new Date(fit.retryAt),
-                        )
-                      : 'the cooldown'}
-                    .
+                    {clientReady ? formatLocalDateTime(fit.retryAt, timezone) : 'the cooldown'}.
                   </p>
                 )}
               </Card>

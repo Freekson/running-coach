@@ -1,4 +1,5 @@
 import 'server-only'
+import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 
 import { notFound, redirect } from 'next/navigation'
 import { z } from 'zod'
@@ -15,14 +16,18 @@ import styles from './goals.module.scss'
 export async function renderGoalsPage(editor?: 'create' | { id: string }) {
   const user = await getAppUser()
   if (!user) return <AccountUnavailable />
+  const browserTimezone = await getBrowserTimezone()
   const owner = getOwnerContext(user)
   if (typeof editor === 'object' && !z.uuid().safeParse(editor.id).success) notFound()
   let goals, initialEditor, feasibilityContext
   try {
     ;[goals, initialEditor, feasibilityContext] = await Promise.all([
-      getGoalsSnapshot(owner),
-      typeof editor === 'object' ? getEditableGoal(owner, editor.id) : Promise.resolve(editor),
+      getGoalsSnapshot(owner, browserTimezone),
+      typeof editor === 'object'
+        ? getEditableGoal(owner, editor.id, browserTimezone)
+        : Promise.resolve(editor),
       readGoalFeasibilityContext(owner, undefined, {
+        browserTimezone,
         goalId: typeof editor === 'object' ? editor.id : undefined,
       }),
     ])

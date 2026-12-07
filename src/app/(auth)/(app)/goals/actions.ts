@@ -1,5 +1,6 @@
 'use server'
 
+import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 import { z } from 'zod'
 import { AccountUnavailableError, getCurrentUser } from '@/server/auth/current-user'
 import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorization/ownership'
@@ -47,10 +48,14 @@ export async function saveGoalAction(
   locale?: string,
   background?: RunningBackground,
 ) {
-  return mutate((owner) => saveGoalWithReceipt(owner, input, id, locale, background))
+  return mutate(async (owner) =>
+    saveGoalWithReceipt(owner, input, id, locale, background, await getBrowserTimezone()),
+  )
 }
 export async function archiveGoalAction(id: string, archived: boolean) {
-  return mutate((owner) => archiveGoalWithReceipt(owner, id, archived))
+  return mutate(async (owner) =>
+    archiveGoalWithReceipt(owner, id, archived, await getBrowserTimezone()),
+  )
 }
 export async function deleteGoalAction(id: string) {
   return mutate((owner) => deleteGoalWithReceipt(owner, id))

@@ -14,6 +14,13 @@ type Story = StoryObj<typeof meta>
 
 export const Primary: Story = {}
 export const Secondary: Story = { args: { variant: 'secondary', children: 'Cancel' } }
+export const Destructive: Story = { args: { variant: 'destructive', children: 'Delete account' } }
+export const DestructiveDisabled: Story = {
+  args: { variant: 'destructive', children: 'Permanently delete account', disabled: true },
+}
+export const DestructiveLoading: Story = {
+  args: { variant: 'destructive', children: 'Permanently delete account', loading: true },
+}
 export const Compact: Story = { args: { size: 'compact', children: 'Add' } }
 export const WithLeadingIcon: Story = {
   render: () => (

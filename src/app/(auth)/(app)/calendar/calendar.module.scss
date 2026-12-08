@@ -1,0 +1,26 @@
+.calendar {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.header h1,
+.title {
+  margin: 0;
+  font-family: var(--font-heading), system-ui, sans-serif;
+  font-size: var(--type-size-page);
+  line-height: var(--type-leading-tight);
+}
+.header p,
+.caption {
+  color: var(--color-text-muted);
+}
+.caption {
+  font-size: var(--type-size-caption);
+  line-height: var(--type-leading-body);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.form {
+  display: grid;
+  gap: 1rem;
+}

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { SkeletonFields, SkeletonRegion } from '@/components/ui/Skeleton'
 import styles from './States.module.scss'
 
 export type EmptyStateProps = {
@@ -17,12 +18,18 @@ export function EmptyState({ title, description, action }: EmptyStateProps) {
   )
 }
 
-export type LoadingStateProps = { label: string }
+export type LoadingStateProps = { label: string; size?: 'default' | 'large' }
 
-export function LoadingState({ label }: LoadingStateProps) {
+export function LoadingState({ label, size = 'default' }: LoadingStateProps) {
+  if (size === 'large')
+    return (
+      <SkeletonRegion label={label}>
+        <SkeletonFields />
+      </SkeletonRegion>
+    )
   return (
     <div className={styles.loading} role="status" aria-live="polite">
-      <span className={styles.spinner} aria-hidden="true" />
+      <span className="button__spinner" aria-hidden="true" />
       <span>{label}</span>
     </div>
   )

@@ -22,6 +22,7 @@ enum UserStatus {
 enum IntegrationProvider {
   GARMIN
   INTERVALS
+  OPENAI
 }
 
 enum IntegrationAuthMethod {
@@ -73,11 +74,18 @@ model User {
   createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  profile                AthleteProfile?
-  integrationConnections IntegrationConnection[]
-  activities             Activity[]
-  dailyHealthMetrics     DailyHealthMetric[]
-  syncRuns               SyncRun[]
+  profile                     AthleteProfile?
+  bodyMeasurements            BodyMeasurement[]
+  integrationConnections      IntegrationConnection[]
+  activities                  Activity[]
+  activityDuplicateCandidates ActivityDuplicateCandidate[]
+  garminImportRateLimit       GarminImportRateLimit?
+  dailyHealthMetrics          DailyHealthMetric[]
+  syncRuns                    SyncRun[]
+  goals                       Goal[]
+  planDrafts                  PlanDraft[]
+  trainingPlans               TrainingPlan[]
+  workoutPublications         WorkoutPublication[]
 
   @@index([status])
   @@map("users")
@@ -174,15 +182,44 @@ model AuthRateLimit {
   @@map("auth_rate_limits")
 }
 
+// Minimal, pseudonymous deletion evidence for replay after a backup restore.
+// Deliberately has no FK: it must survive deletion of both account identities.
+model AccountDeletionReceipt {
+  userId          String   @id @map("user_id") @db.Uuid
+  authSubjectHash String   @map("auth_subject_hash") @db.Char(64)
+  deletedAt       DateTime @default(now()) @map("deleted_at") @db.Timestamptz(6)
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@index([expiresAt])
+  @@map("account_deletion_receipts")
+}
+
+model GarminImportRateLimit {
+  userId                String    @id @map("user_id") @db.Uuid
+  count                 Int
+  windowStartedAt       DateTime  @map("window_started_at") @db.Timestamptz(6)
+  providerRetryAt       DateTime? @map("provider_retry_at") @db.Timestamptz(6)
+  healthAttemptSequence BigInt    @default(0) @map("health_attempt_sequence")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("garmin_import_rate_limits")
+}
+
 model AthleteProfile {
   userId                     String    @id @map("user_id") @db.Uuid
   displayName                String?   @map("display_name")
   birthDate                  DateTime? @map("birth_date") @db.Date
+  // Legacy profiles may be null until their owner chooses MALE or FEMALE.
+  sex                        String?   @db.VarChar(32)
   heightCm                   Decimal?  @map("height_cm") @db.Decimal(5, 2)
-  experienceLevel            String?   @map("experience_level")
+  experienceLevel            String    @default("BEGINNER") @map("experience_level")
+  runningBackground          String?   @map("running_background") @db.VarChar(32)
   preferredTimezone          String?   @map("preferred_timezone")
-  distanceUnit               String?   @map("distance_unit")
-  weightUnit                 String?   @map("weight_unit")
+  // Kept for the migration compatibility window; measurementSystem is authoritative.
+  distanceUnit               String?   @map("distance_unit") @ignore
+  weightUnit                 String?   @map("weight_unit") @ignore
+  measurementSystem          String    @default("METRIC") @map("measurement_system") @db.VarChar(16)
   defaultTrainingDaysPerWeek Int?      @map("default_training_days_per_week") @db.SmallInt
   defaultAvailableWeekdays   Json?     @map("default_available_weekdays")
   updatedAt                  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -190,6 +227,278 @@ model AthleteProfile {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("athlete_profiles")
+}
+
+model Goal {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  name              String    @db.VarChar(160)
+  type              String    @db.VarChar(24)
+  distanceMeters    Decimal?  @map("distance_meters") @db.Decimal(12, 3)
+  targetTimeSeconds Int?      @map("target_time_seconds")
+  targetCount       Int?      @map("target_count")
+  measurementWindow String?   @map("measurement_window") @db.VarChar(16)
+  durationWeeks     Int?      @map("duration_weeks")
+  /// Legacy snapshot only. Never used as a planning constraint.
+  targetDate        DateTime? @map("target_date") @db.Date
+  surface           String    @db.VarChar(16)
+  elevationGainM    Int?      @map("elevation_gain_m")
+  archived          Boolean   @default(false)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planDrafts    PlanDraft[]
+  trainingPlans TrainingPlan[]
+
+  @@unique([userId, id])
+  @@index([userId, archived, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("goals")
+}
+
+// Scheduling values are copied from the profile, then owned independently by this draft.
+// Generated content never implies approval or publication.
+model PlanDraft {
+  id                     String    @id @default(uuid()) @db.Uuid
+  userId                 String    @map("user_id") @db.Uuid
+  goalId                 String    @map("goal_id") @db.Uuid
+  sessionsPerWeek        Int       @map("sessions_per_week") @db.SmallInt
+  availableWeekdays      Int[]     @map("available_weekdays")
+  maxSessionMinutes      Int?      @map("max_session_minutes")
+  startDate              DateTime? @map("start_date") @db.Date
+  eventDate              DateTime? @map("event_date") @db.Date
+  timezone               String    @db.VarChar(100)
+  state                  String    @default("DRAFT") @db.VarChar(16)
+  version                Int       @default(0)
+  content                Json?
+  validatedGoalUpdatedAt DateTime? @map("validated_goal_updated_at") @db.Timestamptz(6)
+  planId                 String?   @map("plan_id") @db.Uuid
+  baseRevisionId         String?   @map("base_revision_id") @db.Uuid
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user             User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal             Goal                  @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  plan             TrainingPlan?         @relation(fields: [userId, goalId, planId], references: [userId, goalId, id], onDelete: NoAction)
+  baseRevision     PlanRevision?         @relation("DraftBase", fields: [userId, planId, baseRevisionId], references: [userId, planId, id], onDelete: NoAction)
+  approvedRevision PlanRevision?         @relation("RevisionSource")
+  exchangeRequests PlanExchangeRequest[]
+
+  @@unique([userId, goalId, id])
+  @@unique([userId, planId, id])
+  @@index([userId, updatedAt(sort: Desc)])
+  @@index([userId, goalId])
+  @@map("plan_drafts")
+}
+
+// Issued consent-filtered snapshots bind later manual AI responses to a draft.
+model PlanExchangeRequest {
+  id               String   @id @db.Uuid
+  issuanceSequence BigInt   @unique @default(autoincrement()) @map("issuance_sequence")
+  userId           String   @map("user_id") @db.Uuid
+  goalId           String   @map("goal_id") @db.Uuid
+  draftId          String   @map("draft_id") @db.Uuid
+  draftVersion     Int      @map("draft_version")
+  schemaVersion    Int      @map("schema_version")
+  generatedAt      DateTime @map("generated_at") @db.Timestamptz(6)
+  snapshot         Json
+
+  draft PlanDraft @relation(fields: [userId, goalId, draftId], references: [userId, goalId, id], onDelete: Cascade, map: "plan_exchange_requests_draft_owner_fkey")
+
+  @@index([userId, draftId, issuanceSequence(sort: Desc)])
+  @@map("plan_exchange_requests")
+}
+
+enum PlanStatus {
+  ACTIVE
+  COMPLETED
+  CANCELED
+}
+
+model TrainingPlan {
+  id                      String     @id @default(uuid()) @db.Uuid
+  userId                  String     @map("user_id") @db.Uuid
+  goalId                  String     @map("goal_id") @db.Uuid
+  currentRevisionId       String?    @map("current_revision_id") @db.Uuid
+  status                  PlanStatus @default(ACTIVE)
+  completionSource        String?    @map("completion_source") @db.VarChar(16)
+  endedAt                 DateTime?  @map("ended_at") @db.Timestamptz(6)
+  remoteCleanupRequested  Boolean    @default(false) @map("remote_cleanup_requested")
+  remoteCleanupFinishedAt DateTime?  @map("remote_cleanup_finished_at") @db.Timestamptz(6)
+  remoteCleanupErrorCode  String?    @map("remote_cleanup_error_code") @db.VarChar(64)
+  createdAt               DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user            User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal            Goal                 @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  currentRevision PlanRevision?        @relation("CurrentRevision", fields: [userId, id, currentRevisionId], references: [userId, planId, id], onDelete: NoAction)
+  revisions       PlanRevision[]       @relation("PlanRevisions")
+  drafts          PlanDraft[]
+  workouts        PlannedWorkout[]
+  reminderStates  PlanReminderState[]
+  refinementState PlanRefinementState?
+
+  @@unique([userId, goalId, id])
+  @@unique([userId, id])
+  @@index([userId, updatedAt(sort: Desc)])
+  @@index([userId, status, endedAt(sort: Desc)], map: "training_plans_user_status_ended_idx")
+  @@map("training_plans")
+}
+
+// Suppression belongs to an owner and an immutable approved-plan event.
+model PlanReminderState {
+  userId       String    @map("user_id") @db.Uuid
+  planId       String    @map("plan_id") @db.Uuid
+  fingerprint  String    @db.VarChar(64)
+  dismissedAt  DateTime? @map("dismissed_at") @db.Timestamptz(6)
+  snoozedUntil DateTime? @map("snoozed_until") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plan TrainingPlan @relation(fields: [userId, planId], references: [userId, id], onDelete: Cascade)
+
+  @@id([userId, planId, fingerprint])
+  @@map("plan_reminder_states")
+}
+
+// Full revision membership is stored, including retained history, never inferred from pointers.
+model PlanRevision {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  goalId           String   @map("goal_id") @db.Uuid
+  planId           String   @map("plan_id") @db.Uuid
+  sourceDraftId    String   @unique @map("source_draft_id") @db.Uuid
+  parentRevisionId String?  @map("parent_revision_id") @db.Uuid
+  revisionNumber   Int      @map("revision_number")
+  snapshot         Json
+  approvedAt       DateTime @default(now()) @map("approved_at") @db.Timestamptz(6)
+
+  plan            TrainingPlan          @relation("PlanRevisions", fields: [userId, goalId, planId], references: [userId, goalId, id], onDelete: Cascade)
+  sourceDraft     PlanDraft             @relation("RevisionSource", fields: [userId, planId, sourceDraftId], references: [userId, planId, id], onDelete: NoAction)
+  parent          PlanRevision?         @relation("RevisionParent", fields: [userId, planId, parentRevisionId], references: [userId, planId, id], onDelete: NoAction)
+  children        PlanRevision[]        @relation("RevisionParent")
+  currentFor      TrainingPlan[]        @relation("CurrentRevision")
+  refreshDrafts   PlanDraft[]           @relation("DraftBase")
+  workouts        PlanRevisionWorkout[]
+  matchedWorkouts PlannedWorkout[]      @relation("MatchedRevision")
+
+  @@unique([userId, planId, id])
+  @@unique([userId, planId, sourceDraftId])
+  @@unique([planId, revisionNumber])
+  @@map("plan_revisions")
+}
+
+model PlannedWorkout {
+  id                     String    @id @default(uuid()) @db.Uuid
+  userId                 String    @map("user_id") @db.Uuid
+  planId                 String    @map("plan_id") @db.Uuid
+  completedAt            DateTime? @map("completed_at") @db.Timestamptz(6)
+  lockedAt               DateTime? @map("locked_at") @db.Timestamptz(6)
+  completedActivityId    String?   @map("completed_activity_id") @db.Uuid
+  completedRevisionId    String?   @map("completed_revision_id") @db.Uuid
+  completionAt           DateTime? @map("completion_at") @db.Timestamptz(6)
+  completionFromActivity Boolean   @default(false) @map("completion_from_activity")
+
+  plan              TrainingPlan          @relation(fields: [userId, planId], references: [userId, id], onDelete: Cascade)
+  revisions         PlanRevisionWorkout[]
+  completedActivity Activity?             @relation(fields: [userId, completedActivityId], references: [userId, id], onDelete: NoAction, map: "planned_workouts_completed_activity_owner_fkey")
+  completedRevision PlanRevision?         @relation("MatchedRevision", fields: [userId, planId, completedRevisionId], references: [userId, planId, id], onDelete: NoAction, map: "planned_workouts_completed_revision_owner_fkey")
+  feedback          WorkoutFeedback[]
+
+  @@unique([userId, planId, id])
+  @@unique([userId, completedActivityId])
+  @@map("planned_workouts")
+}
+
+model PlanRevisionWorkout {
+  userId        String   @map("user_id") @db.Uuid
+  planId        String   @map("plan_id") @db.Uuid
+  revisionId    String   @map("revision_id") @db.Uuid
+  workoutId     String   @map("workout_id") @db.Uuid
+  scheduledDate DateTime @map("scheduled_date") @db.Date
+  timezone      String   @db.VarChar(100)
+  definition    Json
+  cancelled     Boolean  @default(false)
+
+  revision PlanRevision   @relation(fields: [userId, planId, revisionId], references: [userId, planId, id], onDelete: Cascade)
+  workout  PlannedWorkout @relation(fields: [userId, planId, workoutId], references: [userId, planId, id], onDelete: NoAction)
+
+  @@id([revisionId, workoutId])
+  @@index([userId, planId, workoutId])
+  @@map("plan_revision_workouts")
+}
+
+// Publication intent only: never a second approved-plan/workout store.
+model WorkoutPublication {
+  id                   String              @id @default(uuid()) @db.Uuid
+  userId               String              @map("user_id") @db.Uuid
+  provider             IntegrationProvider @default(INTERVALS)
+  localWorkoutId       String              @map("local_workout_id") @db.Uuid
+  approvedRevisionId   String              @map("approved_revision_id") @db.Uuid
+  publishRevision      Int                 @map("publish_revision")
+  operation            String              @db.VarChar(16)
+  status               String              @default("QUEUED") @db.VarChar(24)
+  externalId           String              @map("external_id") @db.VarChar(128)
+  remoteEventId        Int?                @map("remote_event_id")
+  // Bind remote identity to the authenticated athlete, surviving same-account key rotation.
+  remoteAthleteId      String?             @map("remote_athlete_id") @db.VarChar(64)
+  payloadHash          String              @map("payload_hash") @db.Char(64)
+  payload              Json
+  // Last provider-confirmed prescription, retained independently of queued intent.
+  lastConfirmedPayload Json?               @map("last_confirmed_payload")
+  pendingWrite         Json?               @map("pending_write")
+  leaseToken           String?             @map("lease_token") @db.Uuid
+  leaseExpiresAt       DateTime?           @map("lease_expires_at") @db.Timestamptz(6)
+  attemptCount         Int                 @default(0) @map("attempt_count")
+  errorCode            String?             @map("error_code") @db.VarChar(48)
+  publishedAt          DateTime?           @map("published_at") @db.Timestamptz(6)
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attempts WorkoutPublicationAttempt[]
+
+  @@unique([userId, provider, localWorkoutId])
+  @@unique([userId, id])
+  @@unique([userId, provider, externalId])
+  @@unique([userId, provider, remoteAthleteId, remoteEventId])
+  @@index([userId, status, updatedAt])
+  @@map("workout_publications")
+}
+
+model WorkoutPublicationAttempt {
+  id              String    @id @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  publicationId   String    @map("publication_id") @db.Uuid
+  publishRevision Int       @map("publish_revision")
+  payloadHash     String    @map("payload_hash") @db.Char(64)
+  status          String    @db.VarChar(24)
+  errorCode       String?   @map("error_code") @db.VarChar(48)
+  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt      DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  publication WorkoutPublication @relation(fields: [userId, publicationId], references: [userId, id], onDelete: Cascade)
+
+  @@index([userId, publicationId, startedAt])
+  @@map("workout_publication_attempts")
+}
+
+model BodyMeasurement {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  measuredAt       DateTime  @map("measured_at") @db.Timestamptz(6)
+  measuredOn       DateTime? @map("measured_on") @db.Date
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  measurementType  String    @map("measurement_type") @db.VarChar(32)
+  value            Decimal   @db.Decimal(9, 2)
+  unit             String    @db.VarChar(16)
+  source           String    @db.VarChar(32)
+  sourceExternalId String?   @map("source_external_id")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, source, sourceExternalId])
+  @@index([userId, measurementType, measuredAt(sort: Desc), createdAt(sort: Desc), id(sort: Desc)], map: "body_measurements_owner_weight_order_idx")
+  @@map("body_measurements")
 }
 
 model IntegrationConnection {
@@ -212,6 +521,7 @@ model IntegrationConnection {
   syncRuns   SyncRun[]
 
   @@unique([userId, id])
+  @@unique([userId, provider])
   @@unique([userId, provider, externalAccountId])
   @@index([userId, provider, status])
   @@map("integration_connections")
@@ -234,13 +544,17 @@ model IntegrationCredential {
 }
 
 model SyncCursor {
-  id                 String    @id @default(uuid()) @db.Uuid
-  userId             String    @map("user_id") @db.Uuid
-  connectionId       String    @map("connection_id") @db.Uuid
-  dataType           String    @map("data_type")
-  cursorOrCheckpoint Json      @map("cursor_or_checkpoint")
-  lastSyncedAt       DateTime? @map("last_synced_at") @db.Timestamptz(6)
-  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                  String    @id @default(uuid()) @db.Uuid
+  userId              String    @map("user_id") @db.Uuid
+  connectionId        String    @map("connection_id") @db.Uuid
+  dataType            String    @map("data_type")
+  cursorOrCheckpoint  Json      @map("cursor_or_checkpoint")
+  lastSyncedAt        DateTime? @map("last_synced_at") @db.Timestamptz(6)
+  leaseToken          String?   @map("lease_token") @db.Uuid
+  leaseExpiresAt      DateTime? @map("lease_expires_at") @db.Timestamptz(6)
+  nextAttemptAt       DateTime? @map("next_attempt_at") @db.Timestamptz(6)
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   connection IntegrationConnection @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Cascade)
 
@@ -274,55 +588,173 @@ model SyncRun {
 }
 
 model Activity {
-  id                  String         @id @default(uuid()) @db.Uuid
-  userId              String         @map("user_id") @db.Uuid
-  sourceProvider      ActivitySource @map("source_provider")
-  externalActivityId  String?        @map("external_activity_id")
-  sportType           String         @map("sport_type")
-  surfaceType         String?        @map("surface_type")
-  startedAt           DateTime       @map("started_at") @db.Timestamptz(6)
-  sourceTimezone      String?        @map("source_timezone")
-  distanceMeters      Int?           @map("distance_meters")
-  elapsedMs           BigInt?        @map("elapsed_ms")
-  movingMs            BigInt?        @map("moving_ms")
-  avgHrBpm            Int?           @map("avg_hr_bpm")
-  maxHrBpm            Int?           @map("max_hr_bpm")
-  cadence             Decimal?       @db.Decimal(7, 2)
-  elevationGainMeters Decimal?       @map("elevation_gain_meters") @db.Decimal(9, 2)
-  elevationLossMeters Decimal?       @map("elevation_loss_meters") @db.Decimal(9, 2)
-  calories            Int?
-  activityTitle       String?        @map("activity_title")
-  rawObjectRef        String?        @map("raw_object_ref")
-  externalModifiedAt  DateTime?      @map("external_modified_at") @db.Timestamptz(6)
-  importedAt          DateTime       @default(now()) @map("imported_at") @db.Timestamptz(6)
-  updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                   String         @id @default(uuid()) @db.Uuid
+  userId               String         @map("user_id") @db.Uuid
+  sourceProvider       ActivitySource @map("source_provider")
+  garminAccountId      String         @default("LEGACY_UNVERIFIED") @map("garmin_account_id")
+  externalActivityId   String?        @map("external_activity_id")
+  externalActivityUuid String?        @map("external_activity_uuid")
+  sourceRecordType     String         @default("API_ACTIVITY") @map("source_record_type")
+  sportType            String         @map("sport_type")
+  sourceSportType      String?        @map("source_sport_type")
+  surfaceType          String?        @map("surface_type")
+  startedAt            DateTime       @map("started_at") @db.Timestamptz(6)
+  listStartedAt        DateTime       @map("list_started_at") @db.Timestamptz(6)
+  sourceTimezone       String?        @map("source_timezone")
+  distanceMeters       Decimal?       @map("distance_meters") @db.Decimal(12, 3)
+  totalMs              BigInt?        @map("total_ms")
+  elapsedMs            BigInt?        @map("elapsed_ms")
+  movingMs             BigInt?        @map("moving_ms")
+  avgSpeedMps          Decimal?       @map("avg_speed_mps") @db.Decimal(12, 6)
+  avgHrBpm             Int?           @map("avg_hr_bpm")
+  maxHrBpm             Int?           @map("max_hr_bpm")
+  cadence              Decimal?       @db.Decimal(7, 2)
+  elevationGainMeters  Decimal?       @map("elevation_gain_meters") @db.Decimal(9, 2)
+  elevationLossMeters  Decimal?       @map("elevation_loss_meters") @db.Decimal(9, 2)
+  calories             Int?
+  activityTitle        String?        @map("activity_title")
+  rawObjectRef         String?        @map("raw_object_ref")
+  gpsAssetRef          String?        @map("gps_asset_ref")
+  lapImportStatus      String         @default("UNAVAILABLE") @map("lap_import_status") @db.VarChar(24)
+  fitImportState       String         @default("PENDING") @map("fit_import_state") @db.VarChar(24)
+  fitImportErrorCode   String?        @map("fit_import_error_code") @db.VarChar(40)
+  fitImportAttempts    Int            @default(0) @map("fit_import_attempts")
+  fitNextAttemptAt     DateTime?      @map("fit_next_attempt_at") @db.Timestamptz(6)
+  fitCheckedAt         DateTime?      @map("fit_checked_at") @db.Timestamptz(6)
+  sourceObservedAt     DateTime?      @map("source_observed_at") @db.Timestamptz(6)
+  externalModifiedAt   DateTime?      @map("external_modified_at") @db.Timestamptz(6)
+  importedAt           DateTime       @default(now()) @map("imported_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                        User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  laps                        ActivityLap[]
+  duplicateCandidatesAsFirst  ActivityDuplicateCandidate[] @relation("DuplicateFirst")
+  duplicateCandidatesAsSecond ActivityDuplicateCandidate[] @relation("DuplicateSecond")
+  plannedWorkout              PlannedWorkout?
+  workoutFeedback             WorkoutFeedback[]
 
-  @@unique([userId, sourceProvider, externalActivityId])
-  @@index([userId, startedAt(sort: Desc)])
+  @@unique([userId, id])
+  @@unique([userId, sourceProvider, externalActivityId, garminAccountId], map: "activities_owner_provider_external_account_key")
+  @@index([userId, listStartedAt(sort: Desc), id(sort: Desc)])
+  @@index([userId, sourceProvider, garminAccountId, fitImportState, startedAt, id], map: "activities_fit_work_idx")
   @@map("activities")
 }
 
+model ActivityLap {
+  id                    String    @id @default(uuid()) @db.Uuid
+  userId                String    @map("user_id") @db.Uuid
+  activityId            String    @map("activity_id") @db.Uuid
+  lapIndex              Int       @map("lap_index")
+  sourceRecordType      String    @map("source_record_type") @db.VarChar(32)
+  startedAt             DateTime? @map("started_at") @db.Timestamptz(6)
+  distanceMeters        Decimal?  @map("distance_meters") @db.Decimal(12, 3)
+  elapsedMs             BigInt?   @map("elapsed_ms")
+  movingMs              BigInt?   @map("moving_ms")
+  avgHrBpm              Int?      @map("avg_hr_bpm")
+  avgSpeedMps           Decimal?  @map("avg_speed_mps") @db.Decimal(12, 6)
+  cadenceStepsPerMinute Decimal?  @map("cadence_steps_per_minute") @db.Decimal(7, 2)
+
+  endedAt                DateTime? @map("ended_at") @db.Timestamptz(6)
+  timerMs                BigInt?   @map("timer_ms")
+  maxHrBpm               Int?      @map("max_hr_bpm")
+  cadenceCyclesPerMinute Decimal?  @map("cadence_cycles_per_minute") @db.Decimal(7, 2)
+  avgPowerWatts          Decimal?  @map("avg_power_watts") @db.Decimal(9, 2)
+  maxPowerWatts          Decimal?  @map("max_power_watts") @db.Decimal(9, 2)
+  maxSpeedMps            Decimal?  @map("max_speed_mps") @db.Decimal(12, 6)
+  elevationGainMeters    Decimal?  @map("elevation_gain_meters") @db.Decimal(9, 2)
+  elevationLossMeters    Decimal?  @map("elevation_loss_meters") @db.Decimal(9, 2)
+
+  activity Activity @relation(fields: [userId, activityId], references: [userId, id], onDelete: Cascade)
+
+  @@unique([activityId, lapIndex])
+  @@index([userId, activityId])
+  @@map("activity_laps")
+}
+
+model ActivityDuplicateCandidate {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  firstActivityId  String   @map("first_activity_id") @db.Uuid
+  secondActivityId String   @map("second_activity_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  first  Activity @relation("DuplicateFirst", fields: [userId, firstActivityId], references: [userId, id], onDelete: Cascade)
+  second Activity @relation("DuplicateSecond", fields: [userId, secondActivityId], references: [userId, id], onDelete: Cascade)
+
+  @@unique([firstActivityId, secondActivityId], map: "activity_duplicate_candidates_pair_key")
+  @@index([userId, secondActivityId])
+  @@map("activity_duplicate_candidates")
+}
+
 model DailyHealthMetric {
-  id              String         @id @default(uuid()) @db.Uuid
-  userId          String         @map("user_id") @db.Uuid
-  sourceProvider  ActivitySource @map("source_provider")
-  localDate       DateTime       @map("local_date") @db.Date
-  sourceTimezone  String         @map("source_timezone")
-  restingHrBpm    Int?           @map("resting_hr_bpm")
-  hrvMs           Decimal?       @map("hrv_ms") @db.Decimal(9, 2)
-  sleepDurationMs BigInt?        @map("sleep_duration_ms")
-  sleepScore      Int?           @map("sleep_score")
-  steps           Int?
-  stress          Int?
-  bodyBattery     Int?           @map("body_battery")
-  rawMetadata     Json?          @map("raw_metadata")
-  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                     String         @id @default(uuid()) @db.Uuid
+  userId                 String         @map("user_id") @db.Uuid
+  sourceProvider         ActivitySource @map("source_provider")
+  garminAccountId        String?        @map("garmin_account_id")
+  localDate              DateTime       @map("local_date") @db.Date
+  sourceTimezone         String         @map("source_timezone")
+  credentialNonce        Bytes?         @map("credential_nonce")
+  sourceTimezoneBasis    String?        @map("source_timezone_basis")
+  restingHrBpm           Int?           @map("resting_hr_bpm")
+  hrvMs                  Decimal?       @map("hrv_ms") @db.Decimal(9, 2)
+  sleepDurationMs        BigInt?        @map("sleep_duration_ms")
+  sleepStartedAt         DateTime?      @map("sleep_started_at") @db.Timestamptz(6)
+  sleepEndedAt           DateTime?      @map("sleep_ended_at") @db.Timestamptz(6)
+  sleepLightMs           BigInt?        @map("sleep_light_ms")
+  sleepDeepMs            BigInt?        @map("sleep_deep_ms")
+  sleepRemMs             BigInt?        @map("sleep_rem_ms")
+  sleepAwakeMs           BigInt?        @map("sleep_awake_ms")
+  sleepSourceTimezone    String?        @map("sleep_source_timezone")
+  sleepTimezoneBasis     String?        @map("sleep_timezone_basis")
+  summaryFetchedAt       DateTime?      @map("summary_fetched_at") @db.Timestamptz(6)
+  sleepFetchedAt         DateTime?      @map("sleep_fetched_at") @db.Timestamptz(6)
+  summaryAttemptSequence BigInt?        @map("summary_attempt_sequence")
+  sleepAttemptSequence   BigInt?        @map("sleep_attempt_sequence")
+  sleepScore             Int?           @map("sleep_score")
+  steps                  Int?
+  stress                 Int?
+  bodyBattery            Int?           @map("body_battery")
+  rawMetadata            Json?          @map("raw_metadata")
+  updatedAt              DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, sourceProvider, localDate])
+  @@unique([userId, sourceProvider, localDate, credentialNonce], map: "daily_health_metrics_owner_provider_date_nonce_key")
+  @@unique([userId, sourceProvider, localDate, garminAccountId], map: "daily_health_metrics_owner_provider_date_account_key")
   @@index([userId, localDate(sort: Desc)])
   @@map("daily_health_metrics")
+}
+
+// Minimal sensitive feedback is tied to one owned workout/activity association.
+model WorkoutFeedback {
+  userId       String   @map("user_id") @db.Uuid
+  planId       String   @map("plan_id") @db.Uuid
+  workoutId    String   @map("workout_id") @db.Uuid
+  activityId   String   @map("activity_id") @db.Uuid
+  effort       String?  @db.VarChar(24)
+  discomfort   Boolean?
+  stoppedEarly Boolean? @map("stopped_early")
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  workout  PlannedWorkout @relation(fields: [userId, planId, workoutId], references: [userId, planId, id], onDelete: Cascade, map: "workout_feedback_workout_owner_fkey")
+  activity Activity       @relation(fields: [userId, activityId], references: [userId, id], onDelete: Cascade, map: "workout_feedback_activity_owner_fkey")
+
+  @@id([userId, workoutId, activityId])
+  @@index([userId, planId], map: "workout_feedback_user_plan_idx")
+  @@map("workout_feedback")
+}
+
+// Explicit Keep current plan acknowledges evidence without creating a revision.
+model PlanRefinementState {
+  userId                  String   @map("user_id") @db.Uuid
+  planId                  String   @map("plan_id") @db.Uuid
+  evidenceKey             String   @map("evidence_key") @db.VarChar(64)
+  acknowledgedActivityIds String[] @default([]) @map("acknowledged_activity_ids") @db.Uuid
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plan TrainingPlan @relation(fields: [userId, planId], references: [userId, id], onDelete: Cascade, map: "plan_refinement_states_plan_owner_fkey")
+
+  @@id([userId, planId])
+  @@map("plan_refinement_states")
 }

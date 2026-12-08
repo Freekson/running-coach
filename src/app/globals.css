@@ -14,11 +14,26 @@
   --color-primary-foreground: #101417;
   --color-focus: #75c8ad;
   --color-success: #80cdb0;
+  --color-info: #8ab4f8;
   --color-warning: #f5cb82;
-  --color-error: #f4a8a1;
+  --color-workout-skipped: #c5a5ef;
+  --color-error: #ff6b6b;
   --color-admin: #d4b0f9;
   --color-admin-surface: #342b48;
+  --color-sleep-deep: #568e9a;
+  --color-sleep-light: #88bdb0;
+  --color-sleep-rem: #a29ccc;
+  --color-sleep-awake: #c4a073;
+  --shadow-overlay: 0 4px 12px rgb(0 0 0 / 18%);
   --icon-gap: 8px;
+  --action-gap: 12px;
+  --card-padding: clamp(1.125rem, 2.5vw, 1.5rem);
+  --card-gap: 1rem;
+  --control-height: 40px;
+  --control-height-compact: 36px;
+  --control-padding-block: 7px;
+  --control-padding-inline: 12px;
+  --control-leading: 1.4;
   --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   --type-size-hero: clamp(2.25rem, 4vw, 4rem);
   --type-size-page: clamp(1.75rem, 3vw, 2.25rem);
@@ -36,6 +51,13 @@
   --type-leading-tight: 1.1;
   --type-leading-body: 1.55;
   --type-leading-compact: 1.4;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
 }
 
 * {
@@ -84,13 +106,14 @@ a:active {
   align-items: center;
   justify-content: center;
   gap: var(--icon-gap);
-  min-height: 40px;
-  padding: 9px 16px;
+  min-height: var(--control-height);
+  padding: var(--control-padding-block) var(--control-padding-inline);
   border: 1px solid transparent;
   border-radius: 10px;
   background: var(--color-primary);
   color: var(--color-primary-foreground);
   font: inherit;
+  line-height: var(--control-leading);
   font-weight: var(--type-weight-semibold);
   text-decoration: none;
   cursor: pointer;
@@ -99,8 +122,8 @@ a:active {
 }
 
 .button--compact {
-  min-height: 40px;
-  padding: 9px 16px;
+  min-height: var(--control-height-compact);
+  padding: 5px 10px;
 }
 
 .button__spinner {
@@ -120,7 +143,7 @@ a:active {
 
 @media (prefers-reduced-motion: reduce) {
   .button__spinner {
-    animation-duration: 2s;
+    animation: none;
   }
 }
 
@@ -150,12 +173,28 @@ a:active {
   color: var(--color-text);
 }
 
+.button--destructive {
+  border-color: var(--color-error);
+  background: var(--color-error);
+  color: var(--color-bg);
+}
+
+.button--destructive:hover {
+  background: color-mix(in srgb, var(--color-error) 88%, var(--color-text));
+  color: var(--color-bg);
+}
+
+.button--destructive:active {
+  background: color-mix(in srgb, var(--color-error) 82%, var(--color-surface));
+  color: var(--color-bg);
+}
+
 .button:disabled,
 .button[aria-disabled='true'] {
   border-color: var(--color-border);
   background: var(--color-surface-raised);
   color: var(--color-text-muted);
-  cursor: not-allowed;
+  cursor: default;
 }
 
 .card {
@@ -170,13 +209,25 @@ a:active {
 
 .field {
   width: 100%;
-  min-height: 40px;
-  padding: 7px 12px;
+  min-height: var(--control-height);
+  padding: var(--control-padding-block) var(--control-padding-inline);
   border: 1px solid var(--color-border-strong);
   border-radius: 8px;
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
+  line-height: var(--control-leading);
+}
+
+input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .field::placeholder {
@@ -192,7 +243,7 @@ a:active {
   border-color: var(--color-border);
   background: var(--color-surface-raised);
   color: var(--color-text-muted);
-  cursor: not-allowed;
+  cursor: default;
 }
 
 .field[aria-invalid='true'] {
@@ -209,6 +260,11 @@ a:active {
   font-size: var(--type-size-caption);
   font-weight: var(--type-weight-semibold);
   line-height: var(--type-leading-compact);
+}
+
+.badge--info {
+  color: var(--color-info);
+  background: color-mix(in srgb, var(--color-info) 12%, var(--color-surface-raised));
 }
 
 .badge--success {
@@ -263,7 +319,7 @@ a:active {
 }
 .app-page {
   display: grid;
-  gap: 24px;
+  gap: 20px;
   min-width: 0;
 }
 .app-page h1 {

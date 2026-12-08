@@ -102,7 +102,7 @@ role URL and `APP_DATABASE_ENV=production`, after independently checking the
 Neon project, then `pnpm auth:invite --production`. The explicit flag and
 `database_identity=PRODUCTION` check guard the command. Codex does not run it.
 
-ADMIN users can now open `/app/admin` to generate, copy, list, and revoke
+ADMIN users can now open `/admin` to generate, copy, list, and revoke
 invitations. New links appear once after generation; the list only shows their
 description, dates, and status. A replacement requires generating a new link.
 An invite shown as `Processing` can be checked individually from the admin
@@ -132,7 +132,7 @@ new links, but cannot reconstruct an old raw link from the hash.
 
 1. Generate a link through the trusted CLI and privately share it with the
    initial operator. Register normally. The new account starts `USER`.
-2. Sign in once at `/app` (which opens `/app/dashboard`) so the local `users`
+2. Sign in once and open Dashboard at `/` so the local `users`
    row is created. Verify the
    Better Auth user ID in the **matching** database's `auth_users` table and
    confirm its `users.auth_subject` maps to the intended internal user. For
@@ -162,8 +162,9 @@ passwords are not migrated.
 
 In both Preview and Production, use separate test identities and no real
 athlete data in Preview. Confirm unauthenticated `/api/me` returns 401 and
-both `/app` and `/app/dashboard` redirect to `/sign-in` with a safe `next`
-destination. After signing in, `/app` should open `/app/dashboard`. Try direct
+`/` and protected nested pages redirect to `/sign-in` with a safe `next`
+destination, preserving revision/draft query state. After signing in, `/` renders
+Dashboard. Legacy `/app/*` bookmarks redirect to canonical paths. Try direct
 signup without a token, with an
 expired/revoked link, then with a valid link; the first cases must return 403.
 Confirm a used link cannot create a second account. Sign in/out and repeat

@@ -13,6 +13,12 @@
   font-weight: var(--type-weight-regular);
 }
 
+.labelRow {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+}
+
 .hint {
   color: var(--color-text-muted);
   font-size: var(--type-size-caption);
@@ -21,4 +27,5 @@
 .error {
   color: var(--color-error);
   font-size: var(--type-size-caption);
+  font-weight: var(--type-weight-semibold);
 }

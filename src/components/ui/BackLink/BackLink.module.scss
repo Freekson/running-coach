@@ -1,0 +1,36 @@
+.back:global(.button) {
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--control-height);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--type-size-body);
+  font-weight: var(--type-weight-medium);
+  text-align: start;
+  white-space: normal;
+  justify-content: flex-start;
+  gap: var(--icon-gap);
+
+  svg {
+    flex: none;
+  }
+  span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  &:hover,
+  &:active {
+    background: transparent;
+    color: var(--color-primary-hover);
+  }
+  &:disabled,
+  &[aria-disabled='true'] {
+    background: transparent;
+    color: var(--color-text-muted);
+    opacity: 0.6;
+    cursor: default;
+  }
+}

@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef } from 'react'
+import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import styles from './FormField.module.scss'
 
 export type InputProps = ComponentPropsWithoutRef<'input'>
@@ -10,6 +10,7 @@ export function Input({ className, ...props }: InputProps) {
 export type FormFieldProps = Omit<InputProps, 'id' | 'aria-invalid' | 'aria-describedby'> & {
   id: string
   label: string
+  labelAction?: ReactNode
   optional?: boolean
   hint?: string
   error?: string
@@ -18,6 +19,7 @@ export type FormFieldProps = Omit<InputProps, 'id' | 'aria-invalid' | 'aria-desc
 export function FormField({
   id,
   label,
+  labelAction,
   optional = false,
   hint,
   error,
@@ -27,15 +29,18 @@ export function FormField({
 
   return (
     <div className={styles.fieldGroup}>
-      <label htmlFor={id}>
-        {label}
-        {optional && (
-          <>
-            {' '}
-            <span className={styles.optional}>(optional)</span>
-          </>
-        )}
-      </label>
+      <div className={styles.labelRow}>
+        <label htmlFor={id}>
+          {label}
+          {optional && (
+            <>
+              {' '}
+              <span className={styles.optional}>(optional)</span>
+            </>
+          )}
+        </label>
+        {labelAction}
+      </div>
       {hint && (
         <span className={styles.hint} id={`${id}-hint`}>
           {hint}

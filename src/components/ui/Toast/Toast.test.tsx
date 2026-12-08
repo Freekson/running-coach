@@ -15,8 +15,8 @@ describe('redirect notifications', () => {
   })
 
   it('builds only local redirect paths', () => {
-    expect(toastRedirectPath('/?next=%2Fapp', 'missing-invite')).toBe(
-      '/?next=%2Fapp&notice=missing-invite',
+    expect(toastRedirectPath('/?next=%2F', 'missing-invite')).toBe(
+      '/?next=%2F&notice=missing-invite',
     )
     expect(() => toastRedirectPath('https://external.example/', 'missing-invite')).toThrow()
   })

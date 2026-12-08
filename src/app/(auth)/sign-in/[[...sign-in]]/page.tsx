@@ -46,7 +46,7 @@ export default function SignInPage() {
   }
 
   return (
-    <section className="auth-page" aria-labelledby="sign-in-heading">
+    <main className="auth-page" aria-labelledby="sign-in-heading">
       <h1 id="sign-in-heading">Sign in</h1>
       <p>Running Coach is available to invited athletes only.</p>
       <form className="auth-form" onSubmit={signIn} aria-busy={pending || undefined}>
@@ -76,6 +76,6 @@ export default function SignInPage() {
       <p>
         Have an invitation? <Link href="/sign-up">Create your account</Link>.
       </p>
-    </section>
+    </main>
   )
 }

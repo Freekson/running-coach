@@ -1,6 +1,12 @@
 'use client'
 
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import { X } from 'lucide-react'
 import { Button } from '../Button'
 import styles from './Dialog.module.scss'
@@ -12,6 +18,8 @@ export type DialogProps = {
   icon?: ReactNode
   iconTone?: 'neutral' | 'success' | 'error'
   size?: 'default' | 'wide'
+  scroll?: 'dialog' | 'body'
+  className?: string
   children: ReactNode
   actions?: ReactNode
   onClose: () => void
@@ -25,14 +33,27 @@ export function Dialog({
   icon,
   iconTone = 'neutral',
   size = 'default',
+  scroll = 'dialog',
+  className,
   children,
   actions,
   onClose,
   pending = false,
 }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const pointerStartedOnBackdrop = useRef(false)
   const titleId = useId()
   const descriptionId = useId()
+  function isBackdropPointer(event: ReactPointerEvent<HTMLDialogElement>) {
+    if (event.button !== 0 || event.target !== event.currentTarget) return false
+    const bounds = event.currentTarget.getBoundingClientRect()
+    return (
+      event.clientX < bounds.left ||
+      event.clientX > bounds.right ||
+      event.clientY < bounds.top ||
+      event.clientY > bounds.bottom
+    )
+  }
   useEffect(() => {
     const element = dialog.current
     if (!element) return
@@ -45,7 +66,14 @@ export function Dialog({
   return (
     <dialog
       ref={dialog}
-      className={[styles.dialog, size === 'wide' && styles.wide].filter(Boolean).join(' ')}
+      className={[
+        styles.dialog,
+        size === 'wide' && styles.wide,
+        scroll === 'body' && styles.bodyScroll,
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       aria-busy={pending || undefined}
@@ -53,8 +81,16 @@ export function Dialog({
         event.preventDefault()
         if (!pending) onClose()
       }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && !pending) onClose()
+      onPointerDown={(event) => {
+        pointerStartedOnBackdrop.current = isBackdropPointer(event)
+      }}
+      onPointerUp={(event) => {
+        const shouldClose = pointerStartedOnBackdrop.current && isBackdropPointer(event)
+        pointerStartedOnBackdrop.current = false
+        if (shouldClose && !pending) onClose()
+      }}
+      onPointerCancel={() => {
+        pointerStartedOnBackdrop.current = false
       }}
     >
       <div className={styles.content}>
@@ -92,7 +128,7 @@ export function Dialog({
             {description}
           </p>
         )}
-        {children && <div>{children}</div>}
+        {children && <div className={styles.body}>{children}</div>}
         {actions && <footer className={styles.actions}>{actions}</footer>}
       </div>
     </dialog>
@@ -120,7 +156,7 @@ export function ConfirmDialog({
             Cancel
           </Button>
           <Button
-            className={variant === 'destructive' ? styles.destructive : undefined}
+            variant={variant === 'destructive' ? 'destructive' : 'primary'}
             onClick={onConfirm}
             loading={props.pending}
           >

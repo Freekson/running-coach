@@ -56,6 +56,8 @@ Trust boundaries:
 - The external chat must **never** receive access tokens, API keys, full private route data by default, or any other user's data.
 - Admin controls invitations and system health but does **not** automatically gain access to another athlete's health/activity records.
 
+MVP Training navigation is **Goals / Plans / Calendar / History**. AI-assisted plan creation starts in Plans. The standalone manual Workout Builder is retired (RUN-92); authenticated `/workouts` bookmarks redirect to Plans. Canonical workout schemas, generated-plan previews and provider publication remain part of the planning workflow. See [the retirement notes](workout-builder.md).
+
 ## 3. Application modules
 
 Organize by business domains within one repository (avoid a giant shared `services.ts`):
@@ -64,15 +66,15 @@ Organize by business domains within one repository (avoid a giant shared `servic
 src/
   app/
     (auth)/                         # public sign-in / invite acceptance
-      app/
-        layout.tsx                   # shared server-side session check for /app/*
-        page.tsx                     # /app -> /app/dashboard
-        dashboard/page.tsx           # authenticated placeholder until RUN-43
+      (app)/                        # authenticated pages, no URL prefix
+        layout.tsx                   # shared server-side session check
+        page.tsx                     # authenticated Dashboard at /
+        dashboard/dashboard-page.tsx # Dashboard implementation
     api/
       integrations/                 # connection and status endpoints
       sync/                         # manually-triggered bounded sync
       plans/                        # goal, plan, versions, import/export
-      workouts/                     # builder, previews, publishing
+      workouts/                     # approved structured-workout validation / publishing
       notifications/                # subscriptions, dismiss/snooze
       cron/daily/                   # protected scheduled dispatcher
   server/
@@ -102,29 +104,39 @@ docs/
 
 **Boundary rule:** route handlers authenticate and authorize, call domain services; domain services own transactions, invariant checks, provider orchestration, and error mapping. React components never directly call third-party services with credentials.
 
-### Authenticated route ownership (RUN-64)
+### Authenticated route ownership (RUN-64, RUN-93)
 
-`/app` is the permanent prefix for athlete and admin pages. Its nested layout
-checks the Better Auth session on the server, and each page verifies access
+The `(auth)/(app)` route group serves Dashboard at `/` and canonical athlete and
+admin pages without a URL prefix. Its layout checks the Better Auth session on
+the server, and each page verifies access
 before rendering private content because Next.js can reuse layouts during
-client navigation or render a child into a redirect response. Signed-in
-`/app` redirects to `/app/dashboard`; signed-out requests to `/app` or a nested
-page go to `/sign-in` with `/app/dashboard` as the safe return destination.
-Sign-in accepts only simple relative `/app` paths as return destinations.
+client navigation or render a child into a redirect response. Signed-out page
+requests go to `/sign-in` with a validated local return destination, including
+revision, draft and history query state. Successful sign-in defaults to `/`.
+Only known application paths are accepted; external URLs, encoded path
+separators, fragments and nested auth redirects fail closed. The proxy supplies
+the actual request path/query and redirects supported `/app/*` bookmarks with
+308 while preserving query parameters. API and auth namespaces are excluded.
 Individual pages and server services must still authorize data and role-specific
 actions; the layout does not replace owner checks or ADMIN checks.
 
-| Path             | Owner / status                                        |
-| ---------------- | ----------------------------------------------------- |
-| `/app/dashboard` | RUN-43; RUN-17 placeholder lives here until then      |
-| `/app/training`  | Future workout/training work; no page yet             |
-| `/app/calendar`  | RUN-31; no page yet                                   |
-| `/app/goals`     | RUN-32; no page yet                                   |
-| `/app/settings`  | RUN-19; no page yet                                   |
-| `/app/admin`     | RUN-18; no page yet; requires an explicit ADMIN check |
+The app shell uses a desktop sidebar and a fixed mobile bottom navigation for
+Dashboard, Training, Health, and Settings. On mobile, the header's account
+disclosure contains the signed-in identity, sign-out action, and Admin access
+for admins. Navigation and sign-out preserve the unsaved-settings guard.
 
-Public `/` and `/sign-in` stay outside the protected layout. `/api/me` keeps
-its separate session check and 401 response for unauthenticated requests.
+| Path        | Owner / status                                    |
+| ----------- | ------------------------------------------------- |
+| `/`         | RUN-43 Dashboard, authenticated at root by RUN-93 |
+| `/training` | RUN-44 activity history, filters and pagination   |
+| `/plans`    | Unified plans, exact drafts and terminal history  |
+| `/settings` | Owner profile and provider settings               |
+| `/admin`    | Invitations/users; explicit ADMIN check           |
+
+`/sign-in` and invite-only `/sign-up` stay outside the protected app layout.
+There is no public landing or Status page. `/api/health` is a fixed public
+liveness response; `/api/me` keeps its separate session check and 401 response
+for unauthenticated requests. DB readiness and operational diagnostics stay private.
 
 ## 4. Authentication & user lifecycle
 
@@ -134,7 +146,7 @@ Lifecycle:
 
 1. A trusted operator issues a seven-day single-use invitation link through the CLI; RUN-18 adds an ADMIN-only UI for this.
 2. User signs up, verifies contact as required, and receives an internal `User` row keyed by the verified external auth subject.
-3. User completes optional Athlete Profile; chooses units, timezone, default weekly training availability.
+3. User completes Athlete Profile and chooses units and default weekly training availability. The settings form requires height; local dates use the user's browser timezone.
 4. User explicitly connects each external provider.
 5. Account deletion disconnects integrations, revokes subscriptions, schedules tenant-data removal, and provides data export.
 
@@ -144,6 +156,15 @@ Authorization:
 - Read/write queries are filtered by ownership and nested relations are ownership-checked.
 - Admin role is only for invites/app operations. Any future coach sharing requires explicit consent and a separate permission model.
 - Verify against IDOR, cross-user file import, direct-link read, sync execution as another user, notification subscription takeover, and external publication.
+
+Current implementation: `getCurrentUser()` marks objects issued from a verified session. `getOwnerContext()` accepts only those objects and issues a runtime-checked owner context required by athlete services. `ownedWhere` scopes profile and weight queries. New resource-by-ID reads and writes should use `ownedIdWhere`, and new child writes that reference integration connections should first use `requireOwnedConnection`; database composite owner foreign keys provide a second check. ADMIN invitation access does not change the owner used by personal-data services. Account export is planned separately. RLS remains deferred until tenant context is proven safe with pooled connections.
+
+Ownership verification by feature:
+
+- RUN-20 exercises the existing profile and weight routes against PostgreSQL with two owners, including an ADMIN acting only on their own data. Weight creation is the current production child write.
+- RUN-21 must exercise a credential write with another owner's connection ID and verify that no credential is stored. The provider service must check `requireOwnedConnection` before writing and still use the composite owner foreign key.
+- RUN-51 must test the account export response for a USER and an ADMIN against a second owner's records. Each exported model query must be owner-scoped, and credentials must not appear in the export. RUN-20's projected-list query test is a helper contract, not export endpoint coverage.
+- Later sync child-write services must test guessed connection IDs through their service or route, in addition to the existing composite foreign-key test.
 
 Optional defense in depth: PostgreSQL RLS, **only after** verifying request-scoped tenant context with Prisma and Neon pooled connections. Do not assert RLS is active unless integration tests prove it; app authorization remains mandatory.
 

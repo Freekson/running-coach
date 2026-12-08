@@ -1,0 +1,86 @@
+.content {
+  animation: calendar-pulse 1.4s ease-in-out infinite alternate;
+}
+.control,
+.today,
+.period,
+.view,
+.weekday,
+.date,
+.badge,
+.line,
+.shortLine {
+  display: block;
+  max-width: 100%;
+  background: var(--color-surface-raised);
+  border-radius: 0.5rem;
+}
+.control {
+  width: var(--control-height);
+  height: var(--control-height);
+}
+.today {
+  width: 4rem;
+  height: var(--control-height);
+}
+.period {
+  width: 16rem;
+  height: 1.25rem;
+}
+.view {
+  width: 10rem;
+  height: calc(var(--control-height) + 0.5rem);
+}
+.weekday {
+  width: 2rem;
+  height: 1rem;
+  justify-self: center;
+}
+.date {
+  width: 1.25rem;
+  height: 1rem;
+  align-self: flex-end;
+}
+.session {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.625rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+}
+.badge {
+  width: 4rem;
+  height: 1.25rem;
+}
+.line {
+  width: 100%;
+  height: 0.875rem;
+}
+.shortLine {
+  width: 65%;
+  height: 0.875rem;
+}
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+@keyframes calendar-pulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .content {
+    animation: none;
+  }
+}

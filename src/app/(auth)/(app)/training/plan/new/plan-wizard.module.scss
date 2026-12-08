@@ -1,0 +1,276 @@
+.screen {
+  max-width: 72rem;
+  margin-inline: auto;
+  display: grid;
+  gap: var(--card-gap);
+  min-width: 0;
+
+  h1 {
+    font-size: var(--type-size-page);
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-heading);
+  }
+  p {
+    color: var(--color-text-muted);
+  }
+  p,
+  li,
+  h1,
+  h2,
+  h3,
+  h4,
+  summary,
+  label {
+    overflow-wrap: anywhere;
+  }
+  summary {
+    cursor: pointer;
+    padding-block: 0.5rem;
+  }
+  textarea {
+    width: 100%;
+    resize: vertical;
+  }
+  [hidden] {
+    display: none;
+  }
+}
+.stack {
+  padding: var(--card-padding);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--card-gap);
+  min-width: 0;
+
+  > p {
+    margin: 0;
+  }
+  > h3 {
+    margin: 0;
+    font-size: var(--type-size-card);
+  }
+}
+.exchangeSteps {
+  margin: 0;
+  padding-inline-start: 1.5rem;
+  display: grid;
+  gap: 0.5rem;
+  li {
+    padding-inline-start: 0.25rem;
+  }
+}
+.exchangeLayout {
+  display: grid;
+  gap: var(--card-gap);
+  min-width: 0;
+}
+.pasteResponse {
+  min-width: 0;
+  summary {
+    min-height: 2.75rem;
+  }
+  &[open] {
+    display: grid;
+    gap: 0.75rem;
+  }
+  label {
+    display: block;
+    margin-block: 0.75rem;
+  }
+}
+.screen > header {
+  display: grid;
+  gap: 0.5rem;
+
+  h1,
+  p {
+    margin: 0;
+  }
+}
+.screen > h2 {
+  margin: 0;
+}
+.topbar,
+.cardHeading,
+.setupFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
+  min-width: 0;
+}
+.topbar {
+  margin-bottom: 0.5rem;
+}
+.screen .textAction {
+  min-height: var(--control-height);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: var(--type-size-label);
+}
+.screen .textAction:hover {
+  color: var(--color-primary-hover);
+}
+.saveStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+}
+.saveStatus svg,
+.selectedGoal > svg {
+  flex: none;
+  color: var(--color-primary);
+}
+.selectedGoal {
+  padding: 1.125rem;
+  border-radius: 0.75rem;
+  background: var(--color-surface-raised);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--action-gap);
+  min-width: 0;
+
+  h3 {
+    margin: 0 0 0.5rem;
+    font-size: var(--type-size-body-large);
+  }
+  p {
+    margin: 0;
+  }
+  > div {
+    min-width: 0;
+  }
+}
+.setupFooter > span {
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+}
+.setupFooter .actions > :is(button, a, [role='link']) {
+  min-height: 2.75rem;
+  padding-inline: 1.25rem;
+  white-space: normal;
+}
+.setupFooter .actions > .backAction {
+  padding-inline: 0;
+}
+.continueAction {
+  position: relative;
+
+  :global(.button__spinner) {
+    position: absolute;
+    inset-inline-end: 1.25rem;
+  }
+
+  &[aria-busy='true'] > svg {
+    visibility: hidden;
+  }
+}
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
+}
+.steps {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  list-style: none;
+  padding: 0;
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+  li {
+    display: grid;
+    align-content: start;
+    gap: 0.75rem;
+  }
+  li::before {
+    content: '';
+    height: 4px;
+    border-radius: 2px;
+    background: var(--color-border-strong);
+  }
+  [aria-current='step']::before,
+  [data-complete]::before {
+    background: var(--color-primary);
+  }
+  [aria-current='step'] {
+    color: var(--color-primary);
+    font-weight: var(--type-weight-semibold);
+  }
+}
+@media (max-width: 480px) {
+  .setupFooter .actions {
+    width: 100%;
+  }
+  .setupFooter .actions > :is(button, a, [role='link']) {
+    flex: 1 1 9rem;
+  }
+}
+.day {
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  min-width: 0;
+}
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--icon-gap);
+  min-height: 2.75rem;
+}
+.choice input {
+  accent-color: var(--color-primary);
+  margin-top: 0.25rem;
+  flex-shrink: 0;
+}
+.screen .error {
+  color: var(--color-error);
+}
+.screen .warning {
+  color: var(--color-warning);
+}
+.tableWrap {
+  overflow-x: auto;
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-variant-numeric: tabular-nums;
+  }
+  caption {
+    text-align: left;
+    color: var(--color-text-muted);
+  }
+  th,
+  td {
+    text-align: left;
+    padding: 0.75rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+  td {
+    text-align: right;
+  }
+}

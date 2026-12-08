@@ -8,10 +8,12 @@ function DialogExample({
   destructive = false,
   loading = false,
   success = false,
+  scrollBody = false,
 }: {
   destructive?: boolean
   loading?: boolean
   success?: boolean
+  scrollBody?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(loading)
@@ -57,6 +59,7 @@ function DialogExample({
           }
           iconTone={success ? 'success' : 'neutral'}
           size={success ? 'wide' : 'default'}
+          scroll={scrollBody ? 'body' : 'dialog'}
           pending={pending}
           onClose={() => setOpen(false)}
           actions={
@@ -70,6 +73,13 @@ function DialogExample({
               ? 'Copy this link now. Closing this dialog clears it.'
               : 'Dialog content can contain forms and other controls.'}
           </p>
+          {scrollBody &&
+            Array.from({ length: 60 }, (_, index) => (
+              <p key={index}>
+                Long content paragraph {index + 1}. The header and actions stay visible while this
+                body scrolls.
+              </p>
+            ))}
         </Dialog>
       )}
     </>
@@ -79,6 +89,7 @@ const meta = { title: 'UI/Dialog', component: DialogExample } satisfies Meta<typ
 export default meta
 type Story = StoryObj<typeof meta>
 export const Ordinary: Story = {}
+export const ScrollingBody: Story = { args: { scrollBody: true } }
 export const Destructive: Story = { args: { destructive: true } }
 export const Success: Story = { args: { success: true } }
 export const Loading: Story = { args: { destructive: true, loading: true } }

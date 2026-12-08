@@ -1,0 +1,95 @@
+.panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.verificationActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.verificationActions p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.verificationActions [role='alert'] {
+  color: var(--color-error);
+}
+
+.topline {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.topline button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-gap);
+}
+
+.spinning {
+  animation: refresh-rotate 0.9s linear infinite;
+  transform-origin: center;
+}
+
+@keyframes refresh-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinning {
+    animation: none;
+  }
+}
+
+.syncSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+}
+
+.syncSummary i {
+  display: block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+}
+
+.syncSummary[data-status='SUCCESS'] i {
+  background: var(--color-success);
+}
+.syncSummary[data-status='PAUSED'] i,
+.syncSummary[data-status='PARTIAL_FAILURE'] i {
+  background: var(--color-warning);
+}
+
+.panel > p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+}
+
+.panel [role='alert'] {
+  color: var(--color-error);
+}
+
+@media (max-width: 600px) {
+  .topline {
+    justify-content: flex-start;
+  }
+}

@@ -1,0 +1,292 @@
+.calendar {
+  container-type: inline-size;
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.toolbar,
+.period,
+.navigation {
+  display: flex;
+  align-items: center;
+  gap: var(--action-gap);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.toolbar {
+  justify-content: space-between;
+
+  > [role='radiogroup'] {
+    width: 10rem;
+  }
+}
+.navigation {
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+}
+.periodTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--type-size-card);
+  overflow-wrap: anywhere;
+}
+.weekdays,
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.weekdays {
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+  text-align: center;
+}
+.days {
+  align-items: stretch;
+}
+.day {
+  min-width: 0;
+  min-height: 10rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  padding: 0.5rem;
+  background: var(--color-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.day[data-today] {
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.dayHeading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  margin: 0;
+  font-size: var(--type-size-filter);
+}
+.dayDate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-family: var(--font-body), system-ui, sans-serif;
+  font-weight: var(--type-weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+.day[data-other-month] {
+  background: var(--color-bg);
+}
+.day[data-other-month] .dayDate {
+  color: var(--color-text-muted);
+}
+.mobileDate {
+  display: none;
+}
+.session,
+.activity {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-surface-raised);
+  overflow-wrap: anywhere;
+}
+.session[data-status='completed'] {
+  border-inline-start: 3px solid var(--color-success);
+}
+.session[data-status='planned'],
+.session[data-status='proposed'] {
+  border-inline-start: 3px solid var(--color-info);
+}
+.session[data-status='saved'] {
+  border-inline-start: 3px solid var(--color-border-strong);
+}
+.session[data-status='cancelled'] {
+  border-inline-start: 3px solid var(--color-text-muted);
+}
+.session[data-status='skipped'] {
+  border-inline-start: 3px solid var(--color-workout-skipped);
+}
+.activity[data-status='linked'] {
+  border-inline-start: 3px solid var(--color-success);
+}
+.activity[data-status='unlinked'] {
+  border-inline-start: 3px solid var(--color-info);
+}
+.session[data-status='missed'] {
+  border-inline-start: 3px solid var(--color-warning);
+}
+.session[data-status='cancelled'] .sessionName {
+  text-decoration: line-through;
+}
+.sessionTrigger {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  padding: 0.625rem;
+  min-height: var(--control-height);
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.sessionTrigger:hover {
+  background: var(--color-surface-hover);
+}
+.sessionName {
+  font-weight: var(--type-weight-semibold);
+  font-size: var(--type-size-label);
+}
+.caption,
+.annotation,
+.rest {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+  line-height: var(--type-leading-body);
+}
+.session > .annotation {
+  margin: 0 0.625rem 0.5rem;
+}
+.session > a {
+  color: var(--color-primary);
+}
+.sessionActions :is(button, a) {
+  font-size: var(--type-size-body);
+  min-height: max(var(--control-height), 2.75rem);
+  padding-inline: 1rem;
+}
+.sessionActions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
+  width: 100%;
+}
+dialog.workoutDialog {
+  width: min(100% - 2rem, 52rem);
+  max-height: calc(100% - 2rem);
+  overflow: hidden;
+}
+dialog.workoutDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.workoutDialog > div {
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+  min-height: 0;
+  flex: 1;
+}
+dialog.workoutDialog > div > header,
+dialog.workoutDialog > div > footer {
+  flex: none;
+}
+dialog.workoutDialog > div > div {
+  min-height: 0;
+  overflow-y: auto;
+}
+.metadata {
+  display: flex;
+  align-items: center;
+  gap: var(--action-gap);
+  flex-wrap: wrap;
+  color: var(--color-text-muted);
+}
+.dateBlock {
+  display: grid;
+  gap: 0.375rem;
+}
+.metadata .skippedBadge {
+  color: var(--color-workout-skipped);
+  background: color-mix(in srgb, var(--color-workout-skipped) 12%, var(--color-surface-raised));
+}
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 480px) {
+  .sessionActions > :is(button, a) {
+    flex: 1 1 10rem;
+  }
+}
+.metrics {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.metrics > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0.75rem;
+  background: var(--color-surface-raised);
+  font-size: var(--type-size-label);
+  font-weight: var(--type-weight-semibold);
+}
+.metrics svg {
+  color: var(--color-primary);
+  flex: none;
+}
+.providerNotice {
+  color: var(--color-warning);
+  font-size: var(--type-size-label);
+  margin: 0;
+}
+.activity {
+  padding: 0.625rem;
+  font-size: var(--type-size-caption);
+  justify-items: start;
+}
+.rest {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 2rem;
+}
+.details {
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 1.25rem;
+}
+.details h3 {
+  margin: 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border);
+  font-size: var(--type-size-card);
+}
+@container (max-width: 64rem) {
+  .days {
+    grid-template-columns: 1fr;
+  }
+  .weekdays,
+  .dayNumber {
+    display: none;
+  }
+  .mobileDate {
+    display: inline;
+  }
+  .day {
+    min-height: 3.5rem;
+  }
+}

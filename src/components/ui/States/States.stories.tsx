@@ -18,7 +18,7 @@ export const Empty: Story = {}
 export const WithAction: Story = {
   args: {
     action: (
-      <ButtonLink href="/app" size="compact">
+      <ButtonLink href="/" size="compact">
         Review plan
       </ButtonLink>
     ),
@@ -36,4 +36,8 @@ export const LongTextMobile: Story = {
 }
 export const Loading: Story = {
   render: () => <LoadingState label="Loading workouts…" />,
+}
+
+export const LargeLoading: Story = {
+  render: () => <LoadingState label="Loading health data…" size="large" />,
 }

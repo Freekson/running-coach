@@ -15,6 +15,10 @@
 }
 .toolbar {
   justify-content: space-between;
+
+  > [role='radiogroup'] {
+    width: 10rem;
+  }
 }
 .navigation {
   flex-wrap: nowrap;

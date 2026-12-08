@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import Link from 'next/link'
+import { InlineSkeleton, Skeleton } from '@/components/ui/Skeleton'
 import { Card } from '@/components/ui/Card'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import type { HealthReading, HealthSnapshotData } from '@/lib/health-snapshot'
@@ -85,7 +86,9 @@ function Measurement({
         {label}
       </dt>
       <dd>
-        {reading ? (
+        {state === 'loading' ? (
+          <Skeleton shape="value" />
+        ) : reading ? (
           `${format(reading.value)}${unit ? ` ${unit}` : ''}`
         ) : compact ? (
           <>
@@ -100,12 +103,28 @@ function Measurement({
       </dd>
       {!compact && (
         <p>
-          {reading
-            ? `${formatLocalDate(reading.date, 'en-US')} · Garmin${stale ? ' · Older reading' : ''}`
-            : explanation}
+          {state === 'loading' ? (
+            <InlineSkeleton />
+          ) : reading ? (
+            `${formatLocalDate(reading.date, 'en-US')} · Garmin${stale ? ' · Older reading' : ''}`
+          ) : (
+            explanation
+          )}
         </p>
       )}
-      {compact && <p>{reading ? (stale ? 'Older reading' : null) : emptyLabel}</p>}
+      {compact && (
+        <p>
+          {state === 'loading' ? (
+            <InlineSkeleton />
+          ) : reading ? (
+            stale ? (
+              'Older reading'
+            ) : null
+          ) : (
+            emptyLabel
+          )}
+        </p>
+      )}
       {!compact && reading && <p>Date timezone: {reading.timezone} (inferred)</p>}
     </div>
   )
@@ -133,7 +152,6 @@ export function HealthSnapshot({
       as="section"
       className={`${styles.card} ${variant === 'compact' ? styles.compact : ''}`}
       aria-labelledby="health-snapshot-heading"
-      aria-busy={loading || undefined}
     >
       <SectionHeading
         icon={variant === 'compact' ? Heart : HeartPulse}
@@ -141,7 +159,12 @@ export function HealthSnapshot({
         title={variant === 'compact' ? 'Health snapshot' : 'Latest health measurements'}
         subtitle={variant === 'compact' ? 'Latest available' : 'Garmin daily health data'}
       />
-      <dl className={styles.grid}>
+      {loading && (
+        <span role="status" className={styles.visuallyHidden}>
+          Loading saved health data
+        </span>
+      )}
+      <dl className={styles.grid} aria-busy={loading || undefined}>
         <Measurement
           label={variant === 'compact' ? 'Resting HR' : 'Resting heart rate'}
           reading={loading ? null : (data?.restingHr ?? null)}
@@ -185,9 +208,19 @@ export function HealthSnapshot({
       </dl>
       {variant !== 'compact' && (
         <p className={styles.note}>
-          {data?.lastUpdatedAt
-            ? `Last Garmin health check: ${clientReady ? (formatLocalDateTime(data.lastUpdatedAt, timezone ?? undefined) ?? 'Time unavailable') : 'Loading local time…'}`
-            : 'No Garmin health check yet.'}
+          {data?.lastUpdatedAt ? (
+            <>
+              Last Garmin health check:{' '}
+              {clientReady ? (
+                (formatLocalDateTime(data.lastUpdatedAt, timezone ?? undefined) ??
+                'Time unavailable')
+              ) : (
+                <InlineSkeleton />
+              )}
+            </>
+          ) : (
+            'No Garmin health check yet.'
+          )}
         </p>
       )}
       {variant === 'compact' && (

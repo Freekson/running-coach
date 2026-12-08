@@ -1,5 +1,7 @@
 'use client'
 
+import { InlineSkeleton } from '@/components/ui/Skeleton'
+
 import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
@@ -974,9 +976,11 @@ export function GarminDataImport({
                           <span>
                             <small>Last sync</small>
                             <strong>
-                              {clientReady
-                                ? formatLocalDateTime(stream.lastSyncAt, timezone ?? undefined)
-                                : 'Loading local time'}
+                              {clientReady ? (
+                                formatLocalDateTime(stream.lastSyncAt, timezone ?? undefined)
+                              ) : (
+                                <InlineSkeleton />
+                              )}
                             </strong>
                           </span>
                         </div>

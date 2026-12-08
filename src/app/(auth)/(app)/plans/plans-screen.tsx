@@ -8,7 +8,8 @@ import { Dialog } from '@/components/ui/Dialog'
 import { Checkbox } from '@/components/ui/Checkbox'
 import { Select } from '@/components/ui/Select'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
-import { EmptyState, LoadingState } from '@/components/ui/States'
+import { EmptyState } from '@/components/ui/States'
+import { Skeleton, SkeletonRegion } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/Toast'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { PlansOverview } from '@/lib/plans-overview'
@@ -98,18 +99,21 @@ export function PlansScreen({
         )}
       </header>
       {loading ? (
-        <div aria-busy="true">
-          <LoadingState label="Loading your plans..." />
-          <div className={`${styles.planGrid} ${styles.list}`} aria-hidden="true">
+        <SkeletonRegion label="Loading your plans" className={styles.section}>
+          <Skeleton shape="control" />
+          <div className={`${styles.planGrid} ${styles.list}`}>
             {[1, 2, 3].map((id) => (
               <Card key={id} className={styles.planCard}>
-                <span className={styles.skeleton} />
-                <span className={styles.skeleton} />
-                <span className={styles.skeleton} />
+                <Skeleton shape="title" />
+                <Skeleton shape="short" />
+                <Skeleton shape="value" />
+                <Skeleton />
+                <Skeleton />
+                <Skeleton shape="control" />
               </Card>
             ))}
           </div>
-        </div>
+        </SkeletonRegion>
       ) : !data ? (
         <Card className={styles.planCard}>
           <EmptyState

@@ -1,4 +1,6 @@
 'use client'
+
+import { InlineSkeleton, Skeleton, SkeletonRegion } from '@/components/ui/Skeleton'
 import { useState, type KeyboardEvent } from 'react'
 import { BackLink } from '@/components/ui/BackLink'
 import {
@@ -166,14 +168,16 @@ export function ActivityDetailView({
           <div>
             <dt>Start time</dt>
             <dd>
-              {clientReady
-                ? new Intl.DateTimeFormat('en-US', {
-                    timeZone: timezone,
-                    hourCycle: 'h23',
-                    dateStyle: 'medium',
-                    timeStyle: 'medium',
-                  }).format(new Date(activity.startedAt))
-                : 'Loading local time…'}
+              {clientReady ? (
+                new Intl.DateTimeFormat('en-US', {
+                  timeZone: timezone,
+                  hourCycle: 'h23',
+                  dateStyle: 'medium',
+                  timeStyle: 'medium',
+                }).format(new Date(activity.startedAt))
+              ) : (
+                <InlineSkeleton />
+              )}
             </dd>
           </div>
           <div>
@@ -277,14 +281,16 @@ export function ActivityDetailView({
             <div className={styles.metadata}>
               <span>
                 <CalendarDays size={16} aria-hidden="true" />
-                {clientReady
-                  ? new Intl.DateTimeFormat('en-US', {
-                      timeZone: timezone,
-                      hourCycle: 'h23',
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                    }).format(new Date(activity.startedAt))
-                  : 'Loading local time…'}
+                {clientReady ? (
+                  new Intl.DateTimeFormat('en-US', {
+                    timeZone: timezone,
+                    hourCycle: 'h23',
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  }).format(new Date(activity.startedAt))
+                ) : (
+                  <InlineSkeleton />
+                )}
               </span>
               <span>{sport}</span>
             </div>
@@ -400,14 +406,14 @@ export function ActivityDetailView({
               </Card>
             )}
             {fit.pending && !fit.charts && (
-              <Card
-                className={styles.loadingCharts}
-                aria-busy="true"
-                aria-label="Loading workout charts"
-              >
-                {[0, 1, 2].map((index) => (
-                  <div key={index} className={styles.chartSkeleton} />
-                ))}
+              <Card className={styles.loadingCharts} aria-label="Loading workout charts">
+                <SkeletonRegion label="Loading workout charts">
+                  <div className={styles.panel}>
+                    {[0, 1, 2].map((index) => (
+                      <Skeleton key={index} shape="chart" />
+                    ))}
+                  </div>
+                </SkeletonRegion>
               </Card>
             )}
             {fit.charts ? (

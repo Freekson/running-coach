@@ -8,6 +8,7 @@ import { useBrowserLocale } from '@/lib/use-browser-locale'
 import { useAthleteTimezoneReady } from '@/lib/use-athlete-timezone'
 import { goalInput, goalView, type GoalFields } from './goal-view'
 import { GoalsScreen } from './goals-screen'
+import { GoalsSkeleton } from './goals-skeleton'
 import {
   acceptGoalMutation,
   acceptGoalSnapshot,
@@ -50,7 +51,7 @@ export function GoalsController({
     )
     setState((previous) => acceptGoalMutation(previous, result.value.id, result))
   }
-  if (!timezoneReady) return <main aria-busy="true">Loading goals…</main>
+  if (!timezoneReady) return <GoalsSkeleton />
   return (
     <GoalsScreen
       feasibilityContext={feasibilityContext}

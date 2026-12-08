@@ -179,15 +179,6 @@
 .filter {
   width: min(100%, 20rem);
 }
-.skeleton {
-  height: 1.25rem;
-  width: 80%;
-  border-radius: 4px;
-  background: var(--color-surface-hover);
-}
-.skeleton:last-child {
-  width: 55%;
-}
 .srOnly {
   position: absolute;
   width: 1px;

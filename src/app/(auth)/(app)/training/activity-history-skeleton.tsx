@@ -1,5 +1,6 @@
 import styles from './training.module.scss'
 import { Card } from '@/components/ui/Card'
+import { SkeletonRegion } from '@/components/ui/Skeleton'
 
 export function ActivityTableHead() {
   return (
@@ -17,25 +18,24 @@ export function ActivityTableHead() {
 
 export function ActivityHistorySkeleton({ rows = 10 }: { rows?: number }) {
   return (
-    <Card className={styles.history} aria-busy="true">
-      <span role="status" className={styles.visuallyHidden}>
-        Loading activities…
-      </span>
-      <div className={styles.filters} aria-hidden="true">
-        <h2>Activities</h2>
-        <div className={styles.filterFields}>
-          {Array.from({ length: 3 }, (_, index) => (
-            <span key={index} className={styles.skeletonControl} />
-          ))}
+    <Card className={styles.history}>
+      <SkeletonRegion label="Loading activities…">
+        <div className={styles.filters} aria-hidden="true">
+          <h2>Activities</h2>
+          <div className={styles.filterFields}>
+            {Array.from({ length: 3 }, (_, index) => (
+              <span key={index} className={styles.skeletonControl} />
+            ))}
+          </div>
         </div>
-      </div>
-      <table className={styles.table}>
-        <caption className={styles.visuallyHidden}>Imported activity history.</caption>
-        <ActivityTableHead />
-        <tbody>
-          <ActivitySkeletonRows rows={rows} />
-        </tbody>
-      </table>
+        <table className={styles.table}>
+          <caption className={styles.visuallyHidden}>Imported activity history.</caption>
+          <ActivityTableHead />
+          <tbody>
+            <ActivitySkeletonRows rows={rows} />
+          </tbody>
+        </table>
+      </SkeletonRegion>
     </Card>
   )
 }

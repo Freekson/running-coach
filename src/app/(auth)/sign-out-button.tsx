@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { LogOut } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
 import { useRouter } from 'next/navigation'
@@ -17,15 +17,27 @@ export function SignOutButton({
   const router = useRouter()
   const { requestLeave } = useNavigationGuard()
   const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const active = useRef(false)
   async function signOut() {
+    if (active.current) return
+    active.current = true
+    setPending(true)
     setError('')
-    const result = await authClient.signOut()
-    if (result.error) {
+    try {
+      const result = await authClient.signOut()
+      if (result.error) {
+        setError('Sign out failed. Please try again.')
+        return
+      }
+      router.replace('/sign-in')
+      router.refresh()
+    } catch {
       setError('Sign out failed. Please try again.')
-      return
+    } finally {
+      active.current = false
+      setPending(false)
     }
-    router.replace('/sign-in')
-    router.refresh()
   }
   return (
     <div>
@@ -33,6 +45,7 @@ export function SignOutButton({
         variant="secondary"
         size="compact"
         className={className}
+        loading={pending}
         onClick={() => {
           if (!requestLeave(() => void signOut())) void signOut()
         }}

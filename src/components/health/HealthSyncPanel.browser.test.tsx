@@ -47,7 +47,9 @@ it('waits for the browser timezone instead of showing a UTC time on the server',
       initial={{ ...idle, status: 'SUCCESS', lastSuccessAt: '2026-11-09T13:48:00Z' }}
     />,
   )
-  expect(markup).toContain('Synced · Loading local time')
+  expect(markup).toContain('Synced')
+  expect(markup).toContain('aria-hidden="true"')
+  expect(markup).not.toContain('Loading local time')
   expect(markup).not.toContain('13:48 UTC')
 })
 

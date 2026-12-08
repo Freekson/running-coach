@@ -120,12 +120,7 @@ export function ActivityHistory({
   const selectedSport =
     query.sport && !data.sports.includes(query.sport) ? [query.sport, ...data.sports] : data.sports
   return (
-    <Card
-      as="section"
-      className={styles.history}
-      aria-labelledby="activities-heading"
-      aria-busy={busy}
-    >
+    <Card as="section" className={styles.history} aria-labelledby="activities-heading">
       <div className={styles.filters}>
         <div className={styles.sectionHeader}>
           <SectionHeading
@@ -277,7 +272,12 @@ export function ActivityHistory({
           Loading activities…
         </span>
       )}
-      <div style={busy && reservedHeight ? { minHeight: reservedHeight } : undefined}>
+      <div
+        role="region"
+        aria-label="Activity history"
+        aria-busy={busy}
+        style={busy && reservedHeight ? { minHeight: reservedHeight } : undefined}
+      >
         {busy || data.items.length ? (
           <table ref={table} className={styles.table}>
             <caption className={styles.visuallyHidden}>Imported activity history.</caption>

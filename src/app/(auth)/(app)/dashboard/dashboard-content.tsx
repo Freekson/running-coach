@@ -18,6 +18,7 @@ import type { IncrementalSyncSnapshot } from '@/lib/garmin-incremental-sync'
 import type { MeasurementSystem } from '@/lib/measurement-system'
 import { TrainingOverview } from './training-overview'
 import { GarminSyncPanel } from './garmin-sync-panel'
+import { DashboardSkeleton } from './dashboard-skeleton'
 import styles from './dashboard.module.scss'
 
 export type DashboardContentProps = {
@@ -54,12 +55,7 @@ export function DashboardContent({
   assessmentRefinements,
 }: DashboardContentProps) {
   const timezoneReady = useAthleteTimezoneReady(timezone)
-  if (!timezoneReady)
-    return (
-      <main className={`app-page ${styles.page}`} aria-busy="true">
-        Loading dashboard…
-      </main>
-    )
+  if (!timezoneReady) return <DashboardSkeleton />
   const date = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
     weekday: 'short',

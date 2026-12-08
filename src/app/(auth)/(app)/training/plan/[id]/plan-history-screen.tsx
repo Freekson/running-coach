@@ -1,5 +1,7 @@
 'use client'
 
+import { InlineSkeleton } from '@/components/ui/Skeleton'
+
 import { BackLink } from '@/components/ui/BackLink'
 
 import type { ReactNode } from 'react'
@@ -79,9 +81,11 @@ export function PlanHistoryScreen({
       workout.scheduledDate >= revision.detailWindow.startDate &&
       workout.scheduledDate <= revision.detailWindow.endDate,
   ).length
-  const approval = timezone
-    ? formatLocalDateTime(revision.approvedAt, timezone, locale)
-    : 'Loading local time…'
+  const approval = timezone ? (
+    formatLocalDateTime(revision.approvedAt, timezone, locale)
+  ) : (
+    <InlineSkeleton />
+  )
   return (
     <main className={`${styles.screen} ${review.review}`} aria-busy={pending || undefined}>
       <div className={styles.actions}>

@@ -1,3 +1,4 @@
+import { InlineSkeleton } from '@/components/ui/Skeleton'
 import Link from 'next/link'
 import {
   CalendarDays,
@@ -106,7 +107,7 @@ export function PlanCard({
             <dd>
               {label}{' '}
               <time dateTime={plan.endedAt}>
-                {timezone ? formatLocalDateTime(plan.endedAt, timezone) : 'Loading local time…'}
+                {timezone ? formatLocalDateTime(plan.endedAt, timezone) : <InlineSkeleton />}
               </time>
             </dd>
           </div>

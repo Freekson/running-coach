@@ -145,8 +145,15 @@ it('loads charts only on demand, deduplicates requests and reuses data across ta
   expect(button('Load FIT charts').disabled).toBe(true)
   expect(button('Load FIT charts').querySelector('.button__spinner')).toBeNull()
   expect(
-    host.querySelector('[aria-label="Loading workout charts"]')?.getAttribute('aria-busy'),
+    host
+      .querySelector('[aria-label="Loading workout charts"] [aria-busy="true"]')
+      ?.getAttribute('aria-busy'),
   ).toBe('true')
+  expect(
+    host
+      .querySelector('[aria-label="Loading workout charts"] [role="status"]')
+      ?.closest('[aria-busy="true"]'),
+  ).toBeNull()
   expect(host.textContent).not.toContain('Loading recorded FIT charts')
   await act(async () => resolve(new Response(JSON.stringify(chartsFixture))))
   expect(button('Refresh FIT data').closest('[aria-busy="true"]')).toBeNull()
@@ -279,6 +286,22 @@ it('handles map errors, retries and missing configuration without hiding charts'
   await act(async () => root.render(<ActivityRoute samples={[...chartsFixture.samples]} />))
   expect(host.textContent).toContain('The map service is not configured')
   expect(mapMock.create).toHaveBeenCalledTimes(2)
+})
+
+it('replaces a stalled map skeleton with an actionable retry and keeps map controls inert', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  await act(async () => root.render(<ActivityRoute samples={chartsFixture.samples} />))
+  const region = host.querySelector('[aria-label="Workout route map"]')!
+  expect(region.hasAttribute('inert')).toBe(true)
+  expect(host.querySelector('[aria-label="Loading workout route map"]')).not.toBeNull()
+  await act(async () => vi.advanceTimersByTime(30_000))
+  expect(host.querySelector('[aria-label="Loading workout route map"]')).toBeNull()
+  expect(host.textContent).toContain('The map could not be loaded')
+  expect(button('Retry map').disabled).toBe(false)
+  expect(region.getAttribute('aria-busy')).toBe('false')
+  await act(async () => button('Retry map').click())
+  act(() => mapMock.events.get('load')!())
+  expect(region.hasAttribute('inert')).toBe(false)
 })
 
 it('keeps a loaded map usable when a tile fails during zoom or pan', async () => {

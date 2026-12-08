@@ -106,15 +106,19 @@ it('loads invitation and user pages independently', async () => {
   await act(async () => navs[0].querySelectorAll('button')[1].click())
   expect(fetchMock).toHaveBeenCalledWith('/api/admin/invitations?page=2&status=all', {
     cache: 'no-store',
+    signal: expect.any(AbortSignal),
   })
   expect(fetchMock).toHaveBeenCalledTimes(1)
   await act(async () => navs[1].querySelectorAll('button')[1].click())
-  expect(fetchMock).toHaveBeenCalledWith('/api/admin/users?page=2', { cache: 'no-store' })
+  expect(fetchMock).toHaveBeenCalledWith('/api/admin/users?page=2', {
+    cache: 'no-store',
+    signal: expect.any(AbortSignal),
+  })
   expect(host.textContent).toContain('2 / 3')
   expect(host.textContent).toContain('6–10 of 11')
 })
 
-it('keeps both list regions visible with centered loading indicators', async () => {
+it('keeps both list regions visible with compact progress in their pagers', async () => {
   let finishInvites: ((response: Response) => void) | undefined
   let finishUsers: ((response: Response) => void) | undefined
   const fetchMock = vi
@@ -137,8 +141,8 @@ it('keeps both list regions visible with centered loading indicators', async () 
   const userRegion = host.querySelector('[aria-label="Registered user rows"]')
   expect(inviteRegion?.getAttribute('aria-busy')).toBe('true')
   expect(userRegion?.getAttribute('aria-busy')).toBe('true')
-  expect(inviteRegion?.querySelector('[role="status"] span[aria-hidden="true"]')).not.toBeNull()
-  expect(userRegion?.querySelector('[role="status"] span[aria-hidden="true"]')).not.toBeNull()
+  expect(navs[0].querySelector('[role="status"] span[aria-hidden="true"]')).not.toBeNull()
+  expect(navs[1].querySelector('[role="status"] span[aria-hidden="true"]')).not.toBeNull()
   expect(inviteRegion?.querySelectorAll('tbody tr')).toHaveLength(5)
   expect(userRegion?.querySelectorAll('tbody tr')).toHaveLength(5)
   await act(async () => {
@@ -271,6 +275,91 @@ it('resets the invitation page on filter changes without loading users', async (
   )
   expect(fetchMock).toHaveBeenCalledWith('/api/admin/invitations?page=1&status=used', {
     cache: 'no-store',
+    signal: expect.any(AbortSignal),
   })
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('keeps saved rows while a delayed read settles and renders a genuine empty result', async () => {
+  let finish!: (response: Response) => void
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve
+        }),
+    ),
+  )
+  const region = host.querySelector('[aria-label="Invitation rows"]')!
+  await act(async () =>
+    host.querySelectorAll('nav[aria-label$="pages"]')[0].querySelectorAll('button')[1].click(),
+  )
+  expect(region.getAttribute('aria-busy')).toBe('true')
+  expect(region.textContent).toContain('Friend')
+  expect(button('Revoke invitation: Friend')?.disabled).toBe(true)
+  expect(host.textContent).toContain('Updating invitations')
+  await act(async () => finish(Response.json({ invitations: [], page: 2, total: 0, counts })))
+  expect(region.getAttribute('aria-busy')).toBeNull()
+  expect(region.textContent).toContain('No invitations yet')
+  expect(region.textContent).not.toContain('Friend')
+})
+
+it('clears progress after a timeout and offers an explicit retry', async () => {
+  const controller = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal)
+  const fetchMock = vi.fn(
+    (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('Timed out', 'TimeoutError')),
+          { once: true },
+        )
+      }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  await act(async () =>
+    host.querySelectorAll('nav[aria-label$="pages"]')[0].querySelectorAll('button')[1].click(),
+  )
+  await act(async () => controller.abort())
+  expect(host.querySelector('[aria-label="Invitation rows"]')?.getAttribute('aria-busy')).toBeNull()
+  expect(host.textContent).toContain('Could not load invitations')
+  expect(button('Retry')?.disabled).toBe(false)
+  fetchMock.mockImplementation(() =>
+    Promise.resolve(Response.json({ invitations: [], page: 1, total: 0, counts })),
+  )
+  await act(async () => button('Retry')?.click())
+  expect(host.textContent).toContain('No invitations yet')
+  expect(host.textContent).not.toContain('Could not load invitations')
+})
+
+it('blocks covered row actions after a rejected read and restores them after successful retry', async () => {
+  const fetchMock = vi.fn().mockRejectedValueOnce(new Error('Offline'))
+  vi.stubGlobal('fetch', fetchMock)
+  await act(async () =>
+    host.querySelectorAll('nav[aria-label$="pages"]')[0].querySelectorAll('button')[1].click(),
+  )
+  expect(host.querySelector('[aria-label="Invitation rows"] [role="alert"]')).not.toBeNull()
+  for (const name of ['Regenerate invitation link', 'Revoke invitation: Friend']) {
+    const action = button(name)!
+    expect(action.disabled).toBe(true)
+    action.focus()
+    expect(document.activeElement).not.toBe(action)
+    act(() => action.click())
+  }
+  expect(host.querySelector('dialog[open]')).toBeNull()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(button('Retry')?.disabled).toBe(false)
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ invitations: [invitation], page: 1, total: 11, counts }),
+  )
+  await act(async () => button('Retry')?.click())
+  expect(button('Regenerate invitation link')?.disabled).toBe(false)
+  const revoke = button('Revoke invitation: Friend')!
+  expect(revoke.disabled).toBe(false)
+  revoke.focus()
+  expect(document.activeElement).toBe(revoke)
+  act(() => revoke.click())
+  expect(host.querySelector('dialog[open]')).not.toBeNull()
 })

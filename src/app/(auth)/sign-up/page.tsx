@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { retainInvitationToken } from '@/lib/invitation-link'
 import { Button } from '@/components/ui/Button'
+import { AuthSkeleton } from '../auth-skeleton'
 import { FormField } from '@/components/ui/FormField'
 import { useToast } from '@/components/ui/Toast'
 import { toastRedirectPath } from '@/components/ui/Toast/toast-redirect'
@@ -172,7 +173,7 @@ function SignUpForm() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: inviteToken }),
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         })
         if (!response.ok) throw new Error('Invitation check failed')
         const result: unknown = await response.json()
@@ -305,7 +306,7 @@ function SignUpForm() {
     }
   }
 
-  if (state === 'checking') return <p role="status">Checking your invitation…</p>
+  if (state === 'checking') return <AuthSkeleton signup />
   if (state === 'retry' || state === 'processing') {
     return (
       <main className="auth-page">

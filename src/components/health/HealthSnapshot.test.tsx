@@ -82,9 +82,10 @@ it.each([
       />,
     )
     expect(markup.match(/<dd>/g)).toHaveLength(3)
-    expect(markup.match(new RegExp(`class="${styles.emptyValue}"`, 'g'))).toHaveLength(3)
-    expect(markup).toContain('aria-hidden="true">—</span>')
-    expect(markup).toContain(status)
+    if (!loading)
+      expect(markup.match(new RegExp(`class="${styles.emptyValue}"`, 'g'))).toHaveLength(3)
+    if (!loading) expect(markup).toContain('aria-hidden="true">—</span>')
+    if (!loading) expect(markup).toContain(status)
     expect(markup).toContain(explanation)
     expect(markup).not.toContain('0 bpm')
     expect(markup).not.toContain('0 /100')
@@ -190,7 +191,9 @@ it('shows each measured date, source, unit and last successful update', () => {
   expect(markup).toContain('Nov 7, 2026 · Garmin')
   expect(markup).toContain('Nov 6, 2026 · Garmin')
   expect(markup).toContain('Date timezone: Europe/Kyiv (inferred)')
-  expect(markup).toContain('Last Garmin health check: Loading local time')
+  expect(markup).toContain('Last Garmin health check:')
+  expect(markup).toContain('aria-hidden="true"')
+  expect(markup).not.toContain('Loading local time')
 })
 
 it('marks an old reading across the athlete-local midnight', () => {

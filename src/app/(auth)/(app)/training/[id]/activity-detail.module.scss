@@ -71,6 +71,11 @@
   gap: 18px 16px;
   padding-top: 22px;
 }
+.skeletonMetric {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
 .metric {
   display: flex;
   align-items: center;
@@ -407,6 +412,18 @@
   justify-content: center;
   background: var(--color-surface);
 }
+.mapLoading {
+  position: absolute;
+  inset: 0;
+  background: var(--color-surface);
+  pointer-events: none;
+}
+.mapLoading > div > span[aria-hidden='true'] {
+  height: 100%;
+}
+.mapLoading > div {
+  height: 100%;
+}
 .routeMap :global(.maplibregl-ctrl-group) {
   background: var(--color-surface-raised);
   border: 1px solid var(--color-border-strong);
@@ -602,23 +619,7 @@
   color: var(--color-text-muted);
   margin-bottom: 0;
 }
-.chartSkeleton {
-  height: 100px;
-  margin: 18px 0;
-  border-radius: 10px;
-  background: var(--color-surface-raised);
-  animation: pulse 1.5s infinite alternate;
-}
-@keyframes pulse {
-  from {
-    opacity: 0.5;
-  }
-  to {
-    opacity: 1;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .chartSkeleton,
   .spinning {
     animation: none;
   }

@@ -1,5 +1,7 @@
 'use client'
 
+import { InlineSkeleton } from '@/components/ui/Skeleton'
+
 import {
   useCallback,
   useEffect,
@@ -28,7 +30,7 @@ import { Card } from '@/components/ui/Card'
 import { CopyableField } from '@/components/ui/CopyableField'
 import { Dialog } from '@/components/ui/Dialog'
 import { FormField } from '@/components/ui/FormField'
-import { LoadingState } from '@/components/ui/States'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { useToast } from '@/components/ui/Toast'
 import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
@@ -83,21 +85,23 @@ function LocalTime({ value, short = false }: { value: string; short?: boolean })
   )
   return (
     <time dateTime={value}>
-      {browser
-        ? new Intl.DateTimeFormat(
-            undefined,
-            short
-              ? {
-                  timeZone: timezone,
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hourCycle: 'h23',
-                }
-              : { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone, hourCycle: 'h23' },
-          ).format(new Date(value))
-        : 'Loading local time…'}
+      {browser ? (
+        new Intl.DateTimeFormat(
+          undefined,
+          short
+            ? {
+                timeZone: timezone,
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hourCycle: 'h23',
+              }
+            : { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone, hourCycle: 'h23' },
+        ).format(new Date(value))
+      ) : (
+        <InlineSkeleton />
+      )}
     </time>
   )
 }
@@ -120,7 +124,13 @@ function Pager({
   const last = Math.min(page * PAGE_SIZE, total)
   return (
     <nav className={styles.pager} aria-label={`${label} pages`}>
-      <span role="status" aria-live="polite">
+      <span role="status" aria-live="polite" className={styles.pagerStatus}>
+        {loading && (
+          <>
+            <span className="button__spinner" aria-hidden="true" />
+            <span className={styles.visuallyHidden}>Updating {label.toLowerCase()}</span>
+          </>
+        )}
         {first}–{last} of {total}
       </span>
       <div className={styles.pagerActions}>
@@ -206,6 +216,7 @@ export function AdminManagement({
     try {
       const response = await fetch(`/api/admin/invitations?page=${page}&status=${status}`, {
         cache: 'no-store',
+        signal: AbortSignal.timeout(30_000),
       })
       if (!response.ok) throw new Error('Could not load invitations')
       const data: InvitePage = await response.json()
@@ -221,7 +232,10 @@ export function AdminManagement({
     setUserLoading(true)
     setUserError(false)
     try {
-      const response = await fetch(`/api/admin/users?page=${page}`, { cache: 'no-store' })
+      const response = await fetch(`/api/admin/users?page=${page}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(30_000),
+      })
       if (!response.ok) throw new Error('Could not load users')
       const data: UserPage = await response.json()
       if (requestId === userRequest.current) setUserData(data)
@@ -461,83 +475,80 @@ export function AdminManagement({
               </tr>
             </thead>
             <tbody>
-              {!inviteLoading &&
-                !inviteError &&
-                inviteData.invitations.map((item) => {
-                  const status = effectiveStatus(item)
-                  return (
-                    <tr key={item.id}>
-                      <td className={styles.primaryCell}>
-                        <strong>{item.label || 'Unlabeled invite'}</strong>
-                      </td>
-                      <td className={styles.dateCell}>
-                        <LocalTime value={item.createdAt} short />
-                      </td>
-                      <td className={styles.dateCell}>
-                        <LocalTime value={item.expiresAt} short />
-                      </td>
-                      <td>
-                        <Badge className={styles.tableBadge} tone={tones[status]}>
-                          {status[0].toUpperCase() + status.slice(1)}
-                        </Badge>
-                      </td>
-                      <td className={styles.actionCell}>
-                        {status === 'pending' && (
-                          <div className={styles.tableActions}>
-                            <Button
-                              variant="secondary"
-                              size="compact"
-                              className={styles.iconAction}
-                              aria-label="Regenerate invitation link"
-                              title="Regenerate invitation link"
-                              onClick={() => {
-                                setRegenerated(null)
-                                setDialog({ kind: 'regenerate', invitation: item })
-                              }}
-                            >
-                              <RotateCcw
-                                size={18}
-                                strokeWidth={2}
-                                aria-hidden="true"
-                                focusable="false"
-                              />
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="compact"
-                              className={styles.iconAction}
-                              aria-label={`Revoke invitation: ${item.label || 'unlabeled invite'}`}
-                              title="Revoke invitation"
-                              onClick={() => setDialog({ kind: 'revoke', invitation: item })}
-                            >
-                              <Ban size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-                            </Button>
-                          </div>
-                        )}
-                        {status === 'processing' && (
+              {inviteData.invitations.map((item) => {
+                const status = effectiveStatus(item)
+                return (
+                  <tr key={item.id}>
+                    <td className={styles.primaryCell}>
+                      <strong>{item.label || 'Unlabeled invite'}</strong>
+                    </td>
+                    <td className={styles.dateCell}>
+                      <LocalTime value={item.createdAt} short />
+                    </td>
+                    <td className={styles.dateCell}>
+                      <LocalTime value={item.expiresAt} short />
+                    </td>
+                    <td>
+                      <Badge className={styles.tableBadge} tone={tones[status]}>
+                        {status[0].toUpperCase() + status.slice(1)}
+                      </Badge>
+                    </td>
+                    <td className={styles.actionCell}>
+                      {status === 'pending' && (
+                        <div className={styles.tableActions}>
                           <Button
                             variant="secondary"
                             size="compact"
-                            onClick={() => void checkStatus(item.id)}
-                            aria-label={`Check status for ${item.label || 'unlabeled invite'}`}
+                            className={styles.iconAction}
+                            aria-label="Regenerate invitation link"
+                            title="Regenerate invitation link"
+                            disabled={inviteLoading || inviteError}
+                            onClick={() => {
+                              setRegenerated(null)
+                              setDialog({ kind: 'regenerate', invitation: item })
+                            }}
                           >
-                            Check status
+                            <RotateCcw
+                              size={18}
+                              strokeWidth={2}
+                              aria-hidden="true"
+                              focusable="false"
+                            />
                           </Button>
-                        )}
-                        {status !== 'pending' && status !== 'processing' && (
-                          <span aria-label="No actions">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            className={styles.iconAction}
+                            aria-label={`Revoke invitation: ${item.label || 'unlabeled invite'}`}
+                            title="Revoke invitation"
+                            disabled={inviteLoading || inviteError}
+                            onClick={() => setDialog({ kind: 'revoke', invitation: item })}
+                          >
+                            <Ban size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
+                          </Button>
+                        </div>
+                      )}
+                      {status === 'processing' && (
+                        <Button
+                          variant="secondary"
+                          size="compact"
+                          disabled={inviteLoading || inviteError || pending}
+                          onClick={() => void checkStatus(item.id)}
+                          aria-label={`Check status for ${item.label || 'unlabeled invite'}`}
+                        >
+                          Check status
+                        </Button>
+                      )}
+                      {status !== 'pending' && status !== 'processing' && (
+                        <span aria-label="No actions">—</span>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
               {Array.from(
                 {
-                  length: Math.max(
-                    0,
-                    PAGE_SIZE -
-                      (!inviteLoading && !inviteError ? inviteData.invitations.length : 0),
-                  ),
+                  length: Math.max(0, PAGE_SIZE - inviteData.invitations.length),
                 },
                 (_, index) => (
                   <tr
@@ -545,17 +556,12 @@ export function AdminManagement({
                     className={styles.placeholderRow}
                     aria-hidden="true"
                   >
-                    <td colSpan={5} />
+                    <td colSpan={5}>{inviteLoading && <Skeleton />}</td>
                   </tr>
                 ),
               )}
             </tbody>
           </table>
-          {inviteLoading && (
-            <div className={styles.tableOverlay}>
-              <LoadingState label="Loading invitations…" />
-            </div>
-          )}
           {inviteError && (
             <div className={styles.tableOverlay} role="alert">
               Could not load invitations.{' '}
@@ -604,31 +610,26 @@ export function AdminManagement({
               </tr>
             </thead>
             <tbody>
-              {!userLoading &&
-                !userError &&
-                userData.users.map((user) => (
-                  <tr key={user.id}>
-                    <td className={styles.primaryCell}>
-                      <strong>{user.email || `Account ${user.id.slice(0, 8)}`}</strong>
-                    </td>
-                    <td className={styles.dateCell}>
-                      <LocalTime value={user.createdAt} short />
-                    </td>
-                    <td>
-                      {user.role === 'ADMIN' ? (
-                        <AdminBadge />
-                      ) : (
-                        <Badge className={styles.tableBadge}>USER</Badge>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+              {userData.users.map((user) => (
+                <tr key={user.id}>
+                  <td className={styles.primaryCell}>
+                    <strong>{user.email || `Account ${user.id.slice(0, 8)}`}</strong>
+                  </td>
+                  <td className={styles.dateCell}>
+                    <LocalTime value={user.createdAt} short />
+                  </td>
+                  <td>
+                    {user.role === 'ADMIN' ? (
+                      <AdminBadge />
+                    ) : (
+                      <Badge className={styles.tableBadge}>USER</Badge>
+                    )}
+                  </td>
+                </tr>
+              ))}
               {Array.from(
                 {
-                  length: Math.max(
-                    0,
-                    PAGE_SIZE - (!userLoading && !userError ? userData.users.length : 0),
-                  ),
+                  length: Math.max(0, PAGE_SIZE - userData.users.length),
                 },
                 (_, index) => (
                   <tr
@@ -636,17 +637,12 @@ export function AdminManagement({
                     className={styles.placeholderRow}
                     aria-hidden="true"
                   >
-                    <td colSpan={3} />
+                    <td colSpan={3}>{userLoading && <Skeleton />}</td>
                   </tr>
                 ),
               )}
             </tbody>
           </table>
-          {userLoading && (
-            <div className={styles.tableOverlay}>
-              <LoadingState label="Loading registered users…" />
-            </div>
-          )}
           {userError && (
             <div className={styles.tableOverlay} role="alert">
               Could not load registered users.{' '}

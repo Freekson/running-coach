@@ -91,6 +91,23 @@ Training schedule presentation lives in `src/components/training/TrainingCalenda
 
 Before adding UI, search this catalog and feature components. Compose existing primitives and tokens. Extend the shared library only for a missing pattern with clear reuse, keep variants narrow and typed, and update its stories when behavior changes. Feature-specific compositions can remain local. Check focus, labels, error text, contrast, 320–375px widths, and 200% zoom.
 
+### Loading content
+
+Use `Skeleton`, `SkeletonFields`, `ChartSkeleton` and `SkeletonRegion` from
+`@/components/ui/Skeleton` to compose large loading layouts with the feature's
+existing grid, card and spacing styles. `SkeletonRegion` accepts `as="main"` for a
+page and exposes a hidden status, `aria-busy`, decorative content and an explicit
+reload after a stalled read. Keep links, inputs and buttons out of its decorative
+children. Loading announcements and recovery controls remain outside the busy
+subtree; the delayed recovery status has a persistent live region. Set
+`showRecovery={false}` for a decorative layout nested inside another skeleton.
+Use `InlineSkeleton` for a small value awaiting local-time hydration.
+Keep useful saved content during background refreshes and put compact progress in
+an existing header or action slot to avoid moving the content. `Button loading`
+and compact `LoadingState` share the same progress icon; their reduced-motion
+variant is static. See [the route audit](loading-state-audit.md) and Storybook's
+`App/Loading states` for the current compositions.
+
 - Primary action: `.button`; secondary action: `.button.button--secondary`. Default buttons share `--control-height` (40px) with fields, selects and date triggers; compact buttons use `--control-height-compact` (36px). Both minimums become 44px for coarse pointers. Vertical padding and line height use the shared control tokens, so icons and text controls stay aligned. These work on buttons and links. Use the native `disabled` attribute on buttons. `ButtonLink disabled` renders an inert link-like element without an `href` or click handler and adds `aria-disabled="true"`.
 - Text links use the global link colors. Navigation links use the header's navigation styling. Do not remove the global `:focus-visible` outline.
 - Text inputs, textareas, and selects use `.field` with a visible label and the shared `--control-height` minimum. Let controls grow for wrapped or zoomed text; do not fix their height. `aria-invalid="true"` adds an error border; pair it with an error message, since color alone does not explain a problem.

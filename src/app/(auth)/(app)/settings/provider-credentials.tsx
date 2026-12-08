@@ -358,10 +358,10 @@ function ProviderCredentialsPanel({
         <CredentialDialog
           id="garmin"
           title={saved ? 'Replace Garmin API key' : 'Connect Garmin'}
-          description="Generate a personal API key for your own Garmin account in the Garmin Developer Portal, then paste it below to import activities and health data."
+          description="Enter your Garmin API key to import activities and health data."
           helpUrl={helpUrl}
-          helpLabel="How to get a Garmin API key"
-          privacyNote="Stored encrypted. The saved key cannot be viewed again. Disconnecting here does not revoke it in Garmin Connect."
+          helpLabel="Open Garmin Personal API"
+          privacyNote="Stored encrypted. Saved keys cannot be viewed again."
           submitLabel={saved ? 'Save key' : 'Connect'}
           value={key}
           error={fieldError}

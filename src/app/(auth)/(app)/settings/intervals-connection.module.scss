@@ -1,37 +1,4 @@
-.guide {
-  display: grid;
-  gap: var(--card-gap);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.guide ol {
-  margin: 0;
-  padding-inline-start: var(--card-padding);
-}
-.guide li + li {
-  margin-top: var(--action-gap);
-}
-.guide p {
-  margin: 0;
-  color: var(--color-text-muted);
-}
-.guide a {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--icon-gap);
-}
-.guide a svg {
-  flex: none;
-}
 .error {
   color: var(--color-error);
   margin: var(--card-gap) 0 0;
-}
-
-.guide summary {
-  cursor: pointer;
-  color: var(--color-text);
-}
-.guide[open] > summary {
-  margin-bottom: var(--card-gap);
 }

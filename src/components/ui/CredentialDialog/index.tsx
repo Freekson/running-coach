@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Eye, EyeOff, ExternalLink, LockKeyhole } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
@@ -16,9 +16,9 @@ export type CredentialDialogProps = {
   privacyNote: string
   submitLabel: string
   value: string
+  hint?: string
   error?: string
   pending: boolean
-  children?: ReactNode
   onChange: (value: string) => void
   onClose: () => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
@@ -29,7 +29,9 @@ export function CredentialDialog(props: CredentialDialogProps) {
   const [visible, setVisible] = useState(false)
   const formId = `${props.id}-form`
   const inputId = `${props.id}-api-key`
+  const hintId = `${inputId}-hint`
   const errorId = `${inputId}-error`
+  const describedBy = [props.hint && hintId, props.error && errorId].filter(Boolean).join(' ')
   return (
     <Dialog
       open
@@ -75,7 +77,7 @@ export function CredentialDialog(props: CredentialDialogProps) {
             required
             disabled={props.pending}
             aria-invalid={props.error ? true : undefined}
-            aria-describedby={props.error ? errorId : undefined}
+            aria-describedby={describedBy || undefined}
           />
           <Button
             type="button"
@@ -103,11 +105,15 @@ export function CredentialDialog(props: CredentialDialogProps) {
           <LockKeyhole size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
           {props.privacyNote}
         </p>
+        {props.hint && (
+          <p id={hintId} className={styles.note}>
+            {props.hint}
+          </p>
+        )}
         <a href={props.helpUrl} target="_blank" rel="noopener noreferrer" className={styles.help}>
           {props.helpLabel}
           <ExternalLink size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
         </a>
-        {props.children}
       </form>
     </Dialog>
   )

@@ -8,9 +8,9 @@ const meta = {
   args: {
     id: 'example',
     title: 'Connect Intervals.icu',
-    description: 'Check calendar access before saving your personal key.',
+    description: 'Enter your Intervals.icu API key to connect your workout calendar.',
     helpUrl: 'https://intervals.icu/settings',
-    helpLabel: 'How to get an Intervals.icu API key',
+    helpLabel: 'Open Intervals.icu settings',
     privacyNote: 'Stored encrypted. Saved keys cannot be viewed again.',
     submitLabel: 'Connect',
     value: '',
@@ -34,25 +34,15 @@ export const Checking: Story = { args: { pending: true } }
 export const Garmin: Story = {
   args: {
     title: 'Connect Garmin',
-    description: 'Import your activities and health data.',
+    description: 'Enter your Garmin API key to import activities and health data.',
     helpUrl: 'https://developer.garmin.com/gc-developer-program/personal/personal-api',
-    helpLabel: 'How to get a Garmin API key',
+    helpLabel: 'Open Garmin Personal API',
     submitLabel: 'Connect',
   },
 }
 
-export const SetupGuidance: Story = {
-  args: {
-    children: (
-      <details>
-        <summary>Setup &amp; Garmin delivery</summary>
-        <p>
-          Enable Upload planned workouts in Intervals.icu. Check the workout on your watch; receipt
-          remains unverified.
-        </p>
-      </details>
-    ),
-  },
+export const Replace: Story = {
+  args: { title: 'Replace Intervals.icu API key', submitLabel: 'Save key' },
 }
 
 export const SaveOutcomeUnknown: Story = {

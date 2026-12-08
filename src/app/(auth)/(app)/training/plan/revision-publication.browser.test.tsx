@@ -51,6 +51,14 @@ async function render() {
 
 it('makes no calls on mount and previews each remote change before individual confirmation', async () => {
   await render()
+  expect(host.textContent).toContain('approve upload permissions')
+  expect(host.textContent).toContain('next 7 days')
+  expect(host.textContent).toContain('API success does not confirm watch receipt')
+  const providerSettings = host.querySelector<HTMLAnchorElement>(
+    'a[href="https://intervals.icu/settings"]',
+  )!
+  expect(providerSettings.textContent).toBe('Open Intervals.icu settings')
+  expect(providerSettings.target).toBe('_blank')
   expect(actions.onPreview).not.toHaveBeenCalled()
   expect(actions.onSend).not.toHaveBeenCalled()
   await click(button('Review Intervals.icu changes'))

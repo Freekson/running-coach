@@ -152,7 +152,12 @@ export function RevisionPublication({
         publication, retained separately from pending changes. This preview does not read the live
         remote calendar. The outbox rechecks remote state when sending.
       </p>
-      <p>{intervalsDownstreamGuidance}</p>
+      <p>
+        {intervalsDownstreamGuidance}{' '}
+        <a href="https://intervals.icu/settings" target="_blank" rel="noopener noreferrer">
+          Open Intervals.icu settings
+        </a>
+      </p>
       <div className={styles.actions}>
         <ButtonLink href="/settings" variant="secondary" disabled={pending}>
           Manage Intervals.icu connection

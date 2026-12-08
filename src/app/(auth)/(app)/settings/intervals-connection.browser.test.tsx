@@ -65,7 +65,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-it('keeps setup and forwarding help inside the credential modal for new and existing connections', async () => {
+it('keeps Connect and Replace focused on a credential with a truthful settings link', async () => {
   expect(host.querySelector('details')).toBeNull()
   expect(host.querySelector('dialog')).toBeNull()
   expect(host.textContent).toContain('Not connected')
@@ -75,14 +75,16 @@ it('keeps setup and forwarding help inside the credential modal for new and exis
   const dialog = host.querySelector('dialog')!
   expect(dialog.hasAttribute('open')).toBe(true)
   expect(dialog.getAttribute('aria-labelledby')).toBeTruthy()
-  expect(dialog.textContent).toContain('Developer Settings')
-  const setup = dialog.querySelector('details')!
-  expect(setup.open).toBe(false)
-  expect(setup.querySelector('summary')!.textContent).toBe('Setup & Garmin delivery')
-  expect(setup.textContent).toContain('Upload planned workouts')
-  expect(setup.textContent).toContain('next 7 days')
-  expect(setup.textContent).toContain('approving a plan do not publish')
+  expect(dialog.textContent).toContain(
+    'Enter your Intervals.icu API key to connect your workout calendar.',
+  )
+  expect(dialog.textContent).toContain('Stored encrypted. Saved keys cannot be viewed again.')
+  expect(dialog.querySelector('details, ol')).toBeNull()
+  expect(dialog.textContent).not.toMatch(
+    /Upload planned workouts|Setup & Garmin|Disconnect removes|Paste it below/,
+  )
   expect(dialog.querySelector('a')?.href).toBe('https://intervals.icu/settings')
+  expect(dialog.querySelector('a')?.textContent).toBe('Open Intervals.icu settings')
   await act(async () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })))
   expect(host.querySelector('dialog')).toBeNull()
   await act(async () =>
@@ -93,7 +95,9 @@ it('keeps setup and forwarding help inside the credential modal for new and exis
     ),
   )
   await act(async () => button('Replace key').click())
-  expect(host.querySelector('dialog details')).not.toBeNull()
+  expect(host.querySelector('dialog details, dialog ol')).toBeNull()
+  expect(host.querySelector('dialog h2')?.textContent).toBe('Replace Intervals.icu API key')
+  expect(button('Save key')).toBeTruthy()
   expect(host.querySelector<HTMLInputElement>('input')!.value).toBe('')
   expect(fetchMock).not.toHaveBeenCalled()
 })

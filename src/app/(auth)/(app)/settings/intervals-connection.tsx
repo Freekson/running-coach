@@ -24,7 +24,7 @@ import {
   type ProviderConnectionStatus,
 } from '@/lib/provider-connection-status'
 import styles from './provider-credentials.module.scss'
-import helpStyles from './intervals-connection.module.scss'
+import connectionStyles from './intervals-connection.module.scss'
 
 const endpoint = '/api/integrations/intervals'
 const validationTtlMs = 5 * 60_000
@@ -345,12 +345,12 @@ function IntervalsConnectionPanel({ initial }: { initial: ProviderConnectionStat
           </div>
         </div>
         {error && !removeOpen && (
-          <p role="alert" className={helpStyles.error}>
+          <p role="alert" className={connectionStyles.error}>
             {error}
           </p>
         )}
         {issue && !error && (
-          <p role="alert" className={helpStyles.error}>
+          <p role="alert" className={connectionStyles.error}>
             Calendar access needs attention. Replace your key or retry verification.
           </p>
         )}
@@ -359,10 +359,11 @@ function IntervalsConnectionPanel({ initial }: { initial: ProviderConnectionStat
         <CredentialDialog
           id="intervals"
           title={saved ? 'Replace Intervals.icu API key' : 'Connect Intervals.icu'}
-          description="In your own Intervals.icu Settings, open Developer Settings and generate or copy your personal API key. Paste it below. Calendar access is checked before replacing the saved key."
+          description="Enter your Intervals.icu API key to connect your workout calendar."
+          hint="Settings → Developer Settings → API key"
           helpUrl="https://intervals.icu/settings"
-          helpLabel="How to get an Intervals.icu API key"
-          privacyNote="Personal keys grant broad access. Stored encrypted; saved keys cannot be viewed again. Connecting does not publish workouts or change fitness settings. Disconnecting does not revoke the key at Intervals.icu."
+          helpLabel="Open Intervals.icu settings"
+          privacyNote="Stored encrypted. Saved keys cannot be viewed again."
           submitLabel={saved ? 'Save key' : 'Connect'}
           value={apiKey}
           pending={Boolean(pending)}
@@ -373,37 +374,7 @@ function IntervalsConnectionPanel({ initial }: { initial: ProviderConnectionStat
           }}
           onClose={closeKey}
           onSubmit={save}
-        >
-          <details className={helpStyles.guide}>
-            <summary>Setup &amp; Garmin delivery</summary>
-            <ol>
-              <li>
-                In Intervals.icu Settings, Connections, Garmin Connect, connect your own Garmin
-                account. Enable <strong>Upload planned workouts</strong>, approve upload permissions
-                and check sport filters.
-              </li>
-              <li>
-                Explicitly Publish from an approved plan. Publish checks delivery settings and asks
-                before adding missing Run threshold pace or zones, which may affect zones and load
-                estimates. Connecting and approving a plan do not publish workouts.
-              </li>
-              <li>
-                Intervals.icu may forward workouts within approximately the next 7 days. Sync with
-                Garmin Connect and check the date, steps and targets on your watch. Calendar access,
-                Garmin forwarding and watch receipt are separate; forwarding and watch delivery are
-                not verified here.
-              </li>
-            </ol>
-            <p>
-              Garmin Activity/Health imports are separate, manually initiated and require no
-              Intervals.icu account.
-            </p>
-            <p>
-              Disconnect removes only the local key. Published workouts and forwarding remain in
-              Intervals.icu. Regenerate or clear the key there to revoke it.
-            </p>
-          </details>
-        </CredentialDialog>
+        />
       )}
       {removeOpen && (
         <ConfirmDialog

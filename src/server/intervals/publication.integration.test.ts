@@ -21,6 +21,7 @@ import {
   type ApprovedPublicationWorkout,
   type ApprovedWorkoutReader,
 } from './publication-contract'
+import { IntervalsPaceConsentRequiredError } from './pace-consent'
 import { intervalsPublicationClient } from './publication-client'
 import { approvedPublicationFixture, publicationProviderFixture } from './publication.fixtures'
 
@@ -530,6 +531,77 @@ describe.skipIf(!enabled)('RUN-41 durable outbox on PostgreSQL and local provide
         (call) => call.path.startsWith('/sport-settings') && call.method !== 'GET',
       ),
     ).toBe(false)
+  })
+
+  it('pauses before settings/calendar writes until consent and preserves the idempotent outbox', async () => {
+    const ctx = await setup()
+    ctx.source.workout.steps = [
+      {
+        type: 'step',
+        termination: { type: 'time', durationSeconds: 600 },
+        target: { type: 'pace', minSecondsPerKm: 300, maxSecondsPerKm: 330 },
+      },
+    ]
+    ctx.provider.control.paceExport = true
+    ctx.provider.control.runSettings.threshold_pace = null
+    ctx.provider.control.runSettings.pace_zones = null
+    const queued = await ctx.queue()
+    const confirmation = await ctx.dispatch(queued).catch((error: unknown) => {
+      if (!(error instanceof IntervalsPaceConsentRequiredError)) throw error
+      return error.confirmation
+    })
+    if (!('token' in confirmation)) throw new Error('Expected settings consent')
+    expect(ctx.provider.calls.every((call) => call.method === 'GET')).toBe(true)
+    expect(ctx.provider.control.runSettings.threshold_pace).toBeNull()
+    expect(ctx.provider.events.get(ctx.key)?.size).toBe(0)
+    expect(await ctx.service.list(ctx.owner)).toEqual([
+      expect.objectContaining({
+        status: 'FAILED',
+        publishedAt: null,
+        errorCode: 'CONFIGURATION_CONFIRMATION_REQUIRED',
+      }),
+    ])
+    await expect(
+      ctx.service.dispatch(ctx.other, {
+        publicationId: queued.id,
+        publishRevision: 1,
+        paceConsent: confirmation,
+      }),
+    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    // Declining here requires no request; the provider remains unchanged.
+    const result = await ctx.service.dispatch(ctx.owner, {
+      publicationId: queued.id,
+      publishRevision: 1,
+      paceConsent: confirmation,
+    })
+    expect(result).toMatchObject({ status: 'PUBLISHED', watch: 'UNVERIFIED', publishRevision: 1 })
+    expect(
+      ctx.provider.calls.filter(
+        (call) => call.method === 'PUT' && call.path.startsWith('/sport-settings'),
+      ),
+    ).toHaveLength(1)
+    expect(ctx.provider.events.get(ctx.key)?.size).toBe(1)
+    await ctx.dispatch(queued)
+    expect(ctx.provider.events.get(ctx.key)?.size).toBe(1)
+  })
+
+  it('preserves incompatible settings and reports the actionable preflight failure without publishing', async () => {
+    const ctx = await setup()
+    ctx.source.workout.steps = [
+      {
+        type: 'step',
+        termination: { type: 'time', durationSeconds: 600 },
+        target: { type: 'pace', minSecondsPerKm: 300, maxSecondsPerKm: 330 },
+      },
+    ]
+    ctx.provider.control.runSettings.pace_zones = [100, 80]
+    expect(await ctx.dispatch(await ctx.queue())).toMatchObject({
+      status: 'FAILED',
+      publishedAt: null,
+      errorCode: 'CONFIGURATION_CONFLICT',
+    })
+    expect(ctx.provider.control.runSettings.pace_zones).toEqual([100, 80])
+    expect(ctx.provider.calls.every((call) => call.method === 'GET')).toBe(true)
   })
 
   it('can cancel an existing event without converting a tombstone definition to provider format', async () => {

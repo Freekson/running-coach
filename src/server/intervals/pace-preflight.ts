@@ -19,8 +19,16 @@ import {
 import { claimIntervalsPaceLease, paceStatus, saveIntervalsPaceLease } from './pace-state'
 import { mapWorkoutToIntervals } from './workout-mapping'
 import { readIntervalsPaceReference, type PaceReference } from './pace-reference'
+import type { IntervalsPaceConsent } from '@/lib/intervals-pace-consent'
+import { requireIntervalsPaceConsent } from './pace-consent'
 
-type Options = { fetcher?: typeof fetch; now?: () => Date; timeoutMs?: number }
+type Options = {
+  fetcher?: typeof fetch
+  now?: () => Date
+  timeoutMs?: number
+  paceConsent?: IntervalsPaceConsent
+  consentContext?: string
+}
 
 /** Explicit delivery preparation only. No calendar writes and no Garmin calls.
  * The returned credential binding is server-only; routes expose summary alone. */
@@ -35,6 +43,17 @@ export async function preflightIntervalsPace(owner: OwnerContext, options: Optio
       await requestIntervalsPaceSettings(snapshot.key, options),
     )
     const patch = missingIntervalsPaceSettings(before)
+    if (Object.keys(patch).length) {
+      requireIntervalsPaceConsent({
+        userId: ownerId(owner),
+        nonce: snapshot.nonce,
+        context: options.consentContext ?? 'delivery-preparation',
+        before,
+        patch,
+        now: now(),
+        consent: options.paceConsent,
+      })
+    }
     const priorReference = await readIntervalsPaceReference(owner, lease.connectionId, before.id)
     const retainedTechnical =
       priorReference !== null &&

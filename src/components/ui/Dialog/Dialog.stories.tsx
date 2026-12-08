@@ -94,3 +94,14 @@ export const Destructive: Story = { args: { destructive: true } }
 export const Success: Story = { args: { success: true } }
 export const Loading: Story = { args: { destructive: true, loading: true } }
 export const Mobile: Story = { globals: { viewport: { value: 'mobile1', isRotated: false } } }
+
+export const KeyboardFocusRestoration: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'Open the dialog, move focus with Tab, then press Escape. Focus returns to Open dialog.',
+      },
+    },
+  },
+}

@@ -89,11 +89,14 @@ export async function connectIntervals(owner: OwnerContext, apiKey: string) {
   if (!apiKeySchema.safeParse(apiKey).success) throw new IntervalsConnectionError('INVALID_KEY')
   const expectedConnectionVersion = await beginProviderApiKeyWrite(owner, 'INTERVALS')
   await verifyIntervalsApiKey(apiKey)
-  return saveProviderApiKey(owner, 'INTERVALS', apiKey, { expectedConnectionVersion })
+  return saveProviderApiKey(owner, 'INTERVALS', apiKey, {
+    expectedConnectionVersion,
+    verifiedIntervalsCalendar: true,
+  })
 }
 
 export async function testIntervalsConnection(owner: OwnerContext) {
-  const snapshot = await readProviderApiKeySnapshot(owner, 'INTERVALS')
+  const snapshot = await readProviderApiKeySnapshot(owner, 'INTERVALS', { forVerification: true })
   try {
     await verifyIntervalsApiKey(snapshot.key)
   } catch (error) {

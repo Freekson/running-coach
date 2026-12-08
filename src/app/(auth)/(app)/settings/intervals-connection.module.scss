@@ -1,76 +1,37 @@
-.card {
+.guide {
   display: grid;
   gap: var(--card-gap);
   min-width: 0;
-  padding: var(--card-padding);
   overflow-wrap: anywhere;
 }
-
-.header,
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--action-gap);
-}
-
-.header {
-  justify-content: space-between;
-}
-
-.card p,
-.form p,
-.guide li {
-  color: var(--color-text-muted);
+.guide ol {
   margin: 0;
+  padding-inline-start: var(--card-padding);
 }
-
-.guide {
-  min-width: 0;
+.guide li + li {
+  margin-top: var(--action-gap);
 }
-
-.preparation {
-  display: grid;
-  justify-items: start;
-  gap: var(--action-gap);
-  min-width: 0;
+.guide p {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+.guide a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-gap);
+}
+.guide a svg {
+  flex: none;
+}
+.error {
+  color: var(--color-error);
+  margin: var(--card-gap) 0 0;
 }
 
 .guide summary {
   cursor: pointer;
   color: var(--color-text);
 }
-
-.guide p,
-.guide a,
-.guide li {
-  margin-top: var(--action-gap);
-}
-
-.guide ol {
-  margin: 0;
-  padding-inline-start: var(--card-padding);
-}
-
-.guide a {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--icon-gap);
-}
-
-.form {
-  display: grid;
-  gap: var(--card-gap);
-}
-
-.card .error,
-.form .error {
-  color: var(--color-error);
-}
-
-@media (max-width: 600px) {
-  .actions {
-    align-items: stretch;
-    flex-direction: column;
-  }
+.guide[open] > summary {
+  margin-bottom: var(--card-gap);
 }

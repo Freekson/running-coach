@@ -24,6 +24,7 @@ import { previewRevisionPublication, sendRevisionPublication } from '@/server/pl
 import { PublicationError } from '@/server/intervals/publication-contract'
 import { IntervalsWorkoutMappingError } from '@/server/intervals/workout-mapping'
 import { GoalFeasibilityError } from '@/server/goals/feasibility'
+import { IntervalsPaceConsentRequiredError } from '@/server/intervals/pace-consent'
 
 async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
   try {
@@ -31,6 +32,8 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
     if (!user) return { success: false as const, error: 'Sign in to create a plan.' }
     return { success: true as const, value: await operation(getOwnerContext(user)) }
   } catch (error) {
+    if (error instanceof IntervalsPaceConsentRequiredError)
+      return { success: false as const, error: error.message, paceConfirmation: error.confirmation }
     if (error instanceof TerminalPlanError) return { success: false as const, error: error.message }
     if (error instanceof GoalFeasibilityError)
       return { success: false as const, error: error.message }

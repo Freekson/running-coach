@@ -23,13 +23,20 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const NotConfigured: Story = {}
-export const KeySaved: Story = {
+export const Checking: Story = {
+  beforeEach: () => {
+    const previous = globalThis.fetch
+    globalThis.fetch = () => new Promise(() => {})
+    return () => {
+      globalThis.fetch = previous
+    }
+  },
   args: {
     initial: {
       provider: 'INTERVALS',
       status: 'KEY_SAVED',
       createdAt: '2026-11-14T00:00:00.000Z',
-      updatedAt: '2026-11-14T00:00:00.000Z',
+      updatedAt: new Date().toISOString(),
     },
   },
 }
@@ -39,7 +46,7 @@ export const Connected: Story = {
       provider: 'INTERVALS',
       status: 'CONNECTED',
       createdAt: '2026-11-14T00:00:00.000Z',
-      updatedAt: '2026-11-14T00:00:00.000Z',
+      updatedAt: new Date().toISOString(),
     },
   },
 }
@@ -49,33 +56,8 @@ export const RejectedKey: Story = {
       provider: 'INTERVALS',
       status: 'ERROR',
       createdAt: '2026-11-14T00:00:00.000Z',
-      updatedAt: '2026-11-14T00:00:00.000Z',
+      updatedAt: new Date().toISOString(),
     },
-  },
-}
-export const DeliveryPrepared: Story = {
-  ...Connected,
-  args: {
-    ...Connected.args,
-    deliveryInitial: {
-      status: 'READY',
-      source: 'technical-delivery-reference',
-      verifiedAt: '2026-11-15T00:00:00.000Z',
-    },
-  },
-}
-export const DeliveryNeedsAttention: Story = {
-  ...Connected,
-  args: {
-    ...Connected.args,
-    deliveryInitial: { status: 'FAILED', source: null, verifiedAt: null },
-  },
-}
-export const DeliveryPreparing: Story = {
-  ...Connected,
-  args: {
-    ...Connected.args,
-    deliveryInitial: { status: 'CHECKING', source: null, verifiedAt: null },
   },
 }
 export const Narrow: Story = {
@@ -89,9 +71,5 @@ export const Narrow: Story = {
   ],
 }
 export const NarrowNotConfigured: Story = {
-  decorators: Narrow.decorators,
-}
-export const NarrowDeliveryPrepared: Story = {
-  ...DeliveryPrepared,
   decorators: Narrow.decorators,
 }

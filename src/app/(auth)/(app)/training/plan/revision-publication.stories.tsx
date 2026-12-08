@@ -34,6 +34,29 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const ReviewAndConfirm: Story = {}
+export const PaceSettingsConsent: Story = {
+  args: {
+    onPreview: async () => ({
+      success: true,
+      value: {
+        ...preview,
+        changes: preview.changes.filter((change) => change.operation === 'CREATE'),
+      },
+    }),
+    onSend: async (input) =>
+      input.paceConsent
+        ? args.onSend(input)
+        : {
+            success: false,
+            error: 'Confirm the missing Run settings before publishing.',
+            paceConfirmation: {
+              token: 'a'.repeat(64),
+              expiresAt: Date.now() + 300_000,
+              fields: ['threshold_pace', 'pace_zones', 'pace_zone_names'],
+            },
+          },
+  },
+}
 export const Published: Story = {
   args: {
     onPreview: async () => ({

@@ -107,7 +107,7 @@ const prismaStore = {
         where: {
           userId: string
           provider: string
-          status: Connection['status']
+          status: Connection['status'] | { in: Connection['status'][] }
           credential: { is: { userId: string; nonce: Uint8Array } }
         }
         data: Partial<Connection>
@@ -116,7 +116,9 @@ const prismaStore = {
         const credential = connection && credentials.get(connection.id)
         if (
           !connection ||
-          connection.status !== where.status ||
+          (typeof where.status === 'string'
+            ? connection.status !== where.status
+            : !where.status.in.includes(connection.status)) ||
           credential?.userId !== where.credential.is.userId ||
           !Buffer.from(credential.nonce).equals(Buffer.from(where.credential.is.nonce))
         )
@@ -261,12 +263,12 @@ describe('owner-scoped provider vault', () => {
       const b = ownerB()
       const keyA = 'synthetic-intervals-owner-a'
       const keyB = 'synthetic-intervals-owner-b'
-      expect((await connectIntervals(a, keyA)).status).toBe('KEY_SAVED')
+      expect((await connectIntervals(a, keyA)).status).toBe('CONNECTED')
       expect((await getProviderConnectionStatus(b, 'INTERVALS')).status).toBe('DISCONNECTED')
       await expect(testIntervalsConnection(b)).rejects.toBeInstanceOf(CredentialUnavailableError)
-      expect((await connectIntervals(b, keyB)).status).toBe('KEY_SAVED')
+      expect((await connectIntervals(b, keyB)).status).toBe('CONNECTED')
       expect((await testIntervalsConnection(a)).status).toBe('CONNECTED')
-      expect((await getProviderConnectionStatus(b, 'INTERVALS')).status).toBe('KEY_SAVED')
+      expect((await getProviderConnectionStatus(b, 'INTERVALS')).status).toBe('CONNECTED')
       expect((await testIntervalsConnection(b)).status).toBe('CONNECTED')
       expect(fetcher.mock.calls.map(([, init]) => init?.headers)).toEqual([
         {
@@ -289,13 +291,17 @@ describe('owner-scoped provider vault', () => {
       const original = await readProviderApiKeySnapshot(a, 'INTERVALS')
       await connectIntervals(a, 'synthetic-replacement-key')
       await recordProviderApiKeyAccess(a, 'INTERVALS', original.nonce, 'REJECTED')
-      expect((await getProviderConnectionStatus(a, 'INTERVALS')).status).toBe('KEY_SAVED')
+      expect((await getProviderConnectionStatus(a, 'INTERVALS')).status).toBe('CONNECTED')
       await recordProviderApiKeyAccess(b, 'INTERVALS', original.nonce, 'REJECTED')
       expect((await getProviderConnectionStatus(b, 'INTERVALS')).status).toBe('CONNECTED')
 
       fetcher.mockResolvedValueOnce(new Response('revoked', { status: 401 }))
       await expect(testIntervalsConnection(a)).rejects.toMatchObject({ code: 'INVALID_KEY' })
       expect((await getProviderConnectionStatus(a, 'INTERVALS')).status).toBe('ERROR')
+      await expect(readProviderApiKey(a, 'INTERVALS')).rejects.toBeInstanceOf(
+        CredentialUnavailableError,
+      )
+      expect((await testIntervalsConnection(a)).status).toBe('CONNECTED')
       expect((await getProviderConnectionStatus(b, 'INTERVALS')).status).toBe('CONNECTED')
       await disconnectProvider(a, 'INTERVALS')
       await expect(testIntervalsConnection(a)).rejects.toBeInstanceOf(CredentialUnavailableError)

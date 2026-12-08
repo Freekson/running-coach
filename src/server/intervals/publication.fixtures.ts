@@ -81,6 +81,13 @@ export async function publicationProviderFixture() {
     invalidExport: false,
     fitExport: undefined as Uint8Array | undefined,
     paceExport: false,
+    runSettings: {
+      id: 1,
+      types: ['Run'],
+      threshold_pace: (1000 / 300) as number | null,
+      pace_zones: [77.5, 87.7, 94.3, 100, 103.4, 111.5, 999] as number[] | null,
+      pace_zone_names: null as string[] | null,
+    },
     rateLimit: false,
     rejectNextWrite: false,
     accountOverride: '',
@@ -119,16 +126,7 @@ export async function publicationProviderFixture() {
           return
         }
         if (path === '/sport-settings') {
-          res.end(
-            JSON.stringify([
-              {
-                id: 1,
-                types: ['Run'],
-                threshold_pace: 1000 / 300,
-                pace_zones: [77.5, 87.7, 94.3, 100, 103.4, 111.5, 999],
-              },
-            ]),
-          )
+          res.end(JSON.stringify([control.runSettings]))
           return
         }
         if (path === '/events') {
@@ -166,6 +164,18 @@ export async function publicationProviderFixture() {
         control.rejectNextWrite = false
         res.writeHead(429)
         res.end('{}')
+        return
+      }
+      if (req.method === 'PUT' && path === '/sport-settings/Run') {
+        const patch = z
+          .strictObject({
+            threshold_pace: z.number().positive().optional(),
+            pace_zones: z.array(z.number()).optional(),
+            pace_zone_names: z.array(z.string()).optional(),
+          })
+          .parse(JSON.parse(raw))
+        Object.assign(control.runSettings, patch)
+        res.end(JSON.stringify(control.runSettings))
         return
       }
       if (req.method === 'POST' && path === '/events/bulk') {

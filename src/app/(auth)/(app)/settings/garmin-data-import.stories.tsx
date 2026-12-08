@@ -63,7 +63,39 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const NotStarted: Story = {}
+export const NotStarted: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story: 'Disclosure arrows remain visible and disabled when a stream has no details.',
+      },
+    },
+  },
+}
+export const ImportHelp: Story = {
+  play: async ({ canvasElement }) => {
+    canvasElement.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.click()
+  },
+}
+export const MobileImportHelp: Story = {
+  ...ImportHelp,
+  globals: { viewport: { value: 'mobile1', isRotated: false } },
+}
+export const RateLimited: Story = {
+  args: {
+    initial: initial.map((stream) => ({
+      ...stream,
+      status: 'waiting_retry',
+      errorCode: 'RATE_LIMITED',
+      startDate: '2023-12-08',
+      endDate: '2026-12-07',
+      nextDate: '2026-11-07',
+      checkedDays: 30,
+      totalDays: 1096,
+      retryAfter: new Date(Date.now() + 10 * 60_000).toISOString(),
+    })),
+  },
+}
 export const SummaryCompleteLapsPending: Story = {
   args: { initial: [...initial.slice(0, 2), summary] },
 }

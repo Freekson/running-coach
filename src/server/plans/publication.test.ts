@@ -426,3 +426,37 @@ it.each(['active', 'completed', 'locked'])(
     expect(mocks.dispatch).not.toHaveBeenCalled()
   },
 )
+
+it('passes settings consent only to dispatch after owner and review-token checks', async () => {
+  const preview = await previewRevisionPublication(owner, input)
+  const change = preview.changes[0]
+  const paceConsent = {
+    token: 'a'.repeat(64),
+    expiresAt: 1900000000000,
+    fields: ['threshold_pace'],
+  }
+  await sendRevisionPublication(owner, {
+    ...input,
+    workoutId: change.workoutId,
+    reviewToken: change.reviewToken,
+    confirm: true,
+    paceConsent,
+  })
+  expect(mocks.dispatch).toHaveBeenCalledWith(owner, {
+    publicationId: fixtureId(800),
+    publishRevision: 1,
+    paceConsent,
+  })
+  expect(mocks.queue.mock.calls[0][1]).not.toHaveProperty('paceConsent')
+  mocks.dispatch.mockClear()
+  await expect(
+    sendRevisionPublication(other, {
+      ...input,
+      workoutId: change.workoutId,
+      reviewToken: change.reviewToken,
+      confirm: true,
+      paceConsent,
+    }),
+  ).rejects.toThrow()
+  expect(mocks.dispatch).not.toHaveBeenCalled()
+})

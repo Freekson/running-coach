@@ -153,8 +153,9 @@ Calculations are read-only: they never change goals, activities or plan drafts.
   Enriching or correcting the surface alone preserves verified FIT laps, their IDs
   and metrics, and the FIT freshness/state. Changes to verified activity identity
   such as distance still invalidate stale laps through the existing import rules.
-- Periodic-only lists restrict the activity query to the earliest required calendar
-  start and latest deadline. Performance/completion can require full history.
+- Activity queries begin at the earliest required tracking instant across goals,
+  further restricted by calendar windows for periodic goals. Every goal also checks
+  its own immutable creation boundary using actual activity-start UTC instants.
   Activity local dates are prepared once with a reused formatter across all goals.
   Percentages use integer stored units before division to avoid floating-point
   undercounts such as 29 km / 100 km incorrectly displaying 28%.

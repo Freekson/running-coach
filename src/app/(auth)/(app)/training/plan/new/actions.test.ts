@@ -195,3 +195,16 @@ it('rejects non-text uploads and does not leak infrastructure errors', async () 
   mocks.approve.mockRejectedValue(new Error('PRIVATE-DB-SECRET'))
   expect(JSON.stringify(await approveWizardPlanAction({}, '{}'))).not.toContain('PRIVATE')
 })
+
+it('returns only safe settings confirmation metadata for an explicit Publish', async () => {
+  const { IntervalsPaceConsentRequiredError } = await import('@/server/intervals/pace-consent')
+  const confirmation = {
+    token: 'a'.repeat(64),
+    expiresAt: 1900000000000,
+    fields: ['threshold_pace' as const],
+  }
+  mocks.send.mockRejectedValueOnce(new IntervalsPaceConsentRequiredError(confirmation))
+  const result = await sendRevisionPublicationAction({ confirm: true })
+  expect(result).toMatchObject({ success: false, paceConfirmation: confirmation })
+  expect(JSON.stringify(result)).not.toContain('nonce')
+})

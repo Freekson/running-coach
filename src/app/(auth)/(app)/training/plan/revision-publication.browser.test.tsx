@@ -8,6 +8,12 @@ import type { RevisionPublicationPreview } from '@/lib/plan-publication'
 import { publicationStatusLabels, type PublicationStatus } from '@/lib/workout-publication'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+HTMLDialogElement.prototype.showModal = function () {
+  this.setAttribute('open', '')
+}
+HTMLDialogElement.prototype.close = function () {
+  this.removeAttribute('open')
+}
 let host: HTMLDivElement, root: Root, actions: PublicationActions
 beforeEach(() => {
   host = document.createElement('div')
@@ -45,6 +51,14 @@ async function render() {
 
 it('makes no calls on mount and previews each remote change before individual confirmation', async () => {
   await render()
+  expect(host.textContent).toContain('approve upload permissions')
+  expect(host.textContent).toContain('next 7 days')
+  expect(host.textContent).toContain('API success does not confirm watch receipt')
+  const providerSettings = host.querySelector<HTMLAnchorElement>(
+    'a[href="https://intervals.icu/settings"]',
+  )!
+  expect(providerSettings.textContent).toBe('Open Intervals.icu settings')
+  expect(providerSettings.target).toBe('_blank')
   expect(actions.onPreview).not.toHaveBeenCalled()
   expect(actions.onSend).not.toHaveBeenCalled()
   await click(button('Review Intervals.icu changes'))
@@ -275,4 +289,64 @@ it('offers recovery alone for protected workouts and removes the resolved receip
   expect(button('Confirm recovery check in Intervals.icu')).toBeUndefined()
   expect(host.textContent).toContain('No pending changes')
   expect(host.textContent).toContain('the protected workout was not sent again')
+})
+
+const paceConsent = {
+  token: 'a'.repeat(64),
+  expiresAt: 1900000000000,
+  fields: ['threshold_pace' as const],
+}
+async function openPaceConfirmation() {
+  vi.mocked(actions.onSend).mockResolvedValueOnce({
+    success: false,
+    error: 'Confirm missing settings',
+    paceConfirmation: paceConsent,
+  })
+  actions.onPreview = vi.fn().mockResolvedValue({
+    success: true,
+    value: {
+      ...preview,
+      changes: preview.changes.filter((change) => change.operation === 'CREATE'),
+    },
+  })
+  await render()
+  await click(button('Review Intervals.icu changes'))
+  await click(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!)
+  await click(button('Confirm create in Intervals.icu'))
+}
+it('requires separate consent and sends the exact settings capability only after Allow', async () => {
+  await openPaceConfirmation()
+  const dialog = host.querySelector('dialog')!
+  expect(dialog.textContent).toContain('5:00 /km')
+  expect(dialog.textContent).toContain('affect pace zones and load estimates')
+  expect(dialog.textContent).toContain('Missing fields: Run threshold pace')
+  expect(actions.onSend).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(actions.onSend).mock.calls[0][0]).not.toHaveProperty('paceConsent')
+  await click(button('Allow changes and publish'))
+  expect(actions.onSend).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(actions.onSend).mock.calls[1][0]).toMatchObject({ paceConsent })
+  expect(host.querySelector('dialog')).toBeNull()
+})
+it('declining configuration consent sends no additional request and clears approval', async () => {
+  await openPaceConfirmation()
+  await click(button('Cancel'))
+  expect(actions.onSend).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('dialog')).toBeNull()
+  expect(button('Confirm create in Intervals.icu').disabled).toBe(true)
+})
+
+it('restores actionable delivery preparation errors in saved publication status', async () => {
+  actions.onPreview = vi.fn().mockResolvedValue({
+    success: true,
+    value: {
+      ...preview,
+      changes: [],
+      workouts: [{ ...preview.workouts[0], status: 'FAILED', errorCode: 'CONFIGURATION_CONFLICT' }],
+    },
+  })
+  await render()
+  await click(button('Review Intervals.icu changes'))
+  expect(host.textContent).toContain('They were preserved')
+  expect(host.textContent).toContain('Review the Run pace zones')
+  expect(actions.onSend).not.toHaveBeenCalled()
 })

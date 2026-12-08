@@ -5,12 +5,6 @@ import { useRouter } from 'next/navigation'
 import {
   CircleCheck,
   CircleMinus,
-  Clock3,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  KeyRound,
-  LockKeyhole,
   Plus,
   RefreshCw,
   Trash2,
@@ -20,11 +14,14 @@ import {
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
-import { ConfirmDialog, Dialog } from '@/components/ui/Dialog'
-import { Input } from '@/components/ui/FormField'
+import { ConfirmDialog } from '@/components/ui/Dialog'
+import { CredentialDialog } from '@/components/ui/CredentialDialog'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { useToast } from '@/components/ui/Toast'
-import type { ProviderConnectionStatus } from '@/lib/provider-connection-status'
+import {
+  providerConnectionStatusSchema,
+  type ProviderConnectionStatus,
+} from '@/lib/provider-connection-status'
 import { garminAccountIssueMessage } from '@/lib/garmin-account-message'
 import type { GarminImportStreamState } from '@/server/garmin/data-import'
 import { GarminDataImport } from './garmin-data-import'
@@ -42,15 +39,15 @@ function displayStatus(status: ProviderConnectionStatus['status']) {
     case 'CONNECTED':
       return { label: 'Connected', tone: 'success' as const, icon: CircleCheck }
     case 'KEY_SAVED':
-      return { label: 'Key saved', tone: 'neutral' as const, icon: KeyRound }
+      return { label: 'Connection issue', tone: 'warning' as const, icon: TriangleAlert }
     case 'VERIFICATION_REQUIRED':
-      return { label: 'Verification needed', tone: 'warning' as const, icon: TriangleAlert }
+      return { label: 'Connection issue', tone: 'warning' as const, icon: TriangleAlert }
     case 'ERROR':
       return { label: 'Connection issue', tone: 'warning' as const, icon: TriangleAlert }
     case 'EXPIRED':
-      return { label: 'Expired', tone: 'warning' as const, icon: Clock3 }
+      return { label: 'Connection issue', tone: 'warning' as const, icon: TriangleAlert }
     default:
-      return { label: 'Not configured', tone: 'neutral' as const, icon: CircleMinus }
+      return { label: 'Not connected', tone: 'neutral' as const, icon: CircleMinus }
   }
 }
 
@@ -59,7 +56,7 @@ function garminDescription(status: ProviderConnectionStatus['status']) {
     case 'CONNECTED':
       return 'Garmin access verified. Activity and health imports are available.'
     case 'KEY_SAVED':
-      return 'Garmin account verified. Choose streams below to import your data.'
+      return 'Garmin access has not been verified. Replace the key to check access.'
     case 'VERIFICATION_REQUIRED':
       return 'This saved key has no verified Garmin account ID. Verify it here or replace the key.'
     case 'ERROR':
@@ -73,9 +70,10 @@ function garminDescription(status: ProviderConnectionStatus['status']) {
 
 async function saveError(response: Response): Promise<string> {
   if (response.status === 409) return garminAccountIssueMessage('ACCOUNT_MISMATCH')!
-  if (response.status === 422) return garminAccountIssueMessage('ACCOUNT_UNVERIFIABLE')!
+  if (response.status === 422)
+    return 'Garmin access could not be verified. Check your connection and try again.'
   if (response.status === 429) return 'Garmin is rate limiting requests. Try again later.'
-  if (response.status === 400) return 'Enter a valid API key without spaces (8–2048 characters).'
+  if (response.status === 400) return 'Garmin rejected this API key. Check the key and try again.'
   if (response.status === 401) return 'Your session expired. Sign in again.'
   if (response.status === 403) return 'The request was blocked. Refresh the page and try again.'
   if (response.status === 413) return 'The API key is too long.'
@@ -132,20 +130,24 @@ function ProviderCredentialsPanel({
   const router = useRouter()
   const [connection, setConnection] = useState(initial)
   const [key, setKey] = useState('')
-  const [visible, setVisible] = useState(false)
   const [fieldError, setFieldError] = useState('')
   const [keyOpen, setKeyOpen] = useState(false)
   const [removeOpen, setRemoveOpen] = useState(false)
   const [deleteDataOpen, setDeleteDataOpen] = useState(false)
   const [pending, setPending] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [connectionIssue, setConnectionIssue] = useState('')
   const saved = connection.status !== 'DISCONNECTED'
-  const display = displayStatus(connection.status)
+  const display = checking
+    ? { label: 'Checking', tone: 'neutral' as const, icon: RefreshCw }
+    : connectionIssue
+      ? displayStatus('ERROR')
+      : displayStatus(connection.status)
   const StatusIcon = display.icon
 
   function closeKey() {
     if (pending) return
     setKey('')
-    setVisible(false)
     setFieldError('')
     setKeyOpen(false)
   }
@@ -159,7 +161,9 @@ function ProviderCredentialsPanel({
       return
     }
     setPending(true)
+    setChecking(true)
     setFieldError('')
+    setConnectionIssue('')
     let receivedResponse = false
     try {
       const response = await fetch(endpoint, {
@@ -173,23 +177,28 @@ function ProviderCredentialsPanel({
       if (!response.ok) {
         const message = await saveError(response)
         setFieldError(message)
+        setConnectionIssue(
+          `${message}${saved && response.status !== 503 ? ' Your saved key has been kept.' : ''}`,
+        )
         return
       }
-      const status: ProviderConnectionStatus = await response.json()
-      if (status.provider !== 'GARMIN') throw new Error('Unexpected provider response')
+      const status = providerConnectionStatusSchema.parse(await response.json())
+      if (status.provider !== 'GARMIN' || status.status !== 'CONNECTED')
+        throw new Error('Unexpected provider response')
       setConnection(status)
       setKey('')
-      setVisible(false)
       setKeyOpen(false)
-      toast('success', 'Garmin key saved.', 'garmin-key')
+      toast('success', 'Garmin connected.', 'garmin-key')
       router.refresh()
     } catch {
       const message = receivedResponse
         ? 'The server returned an unexpected response. Try again.'
-        : 'Network error. Check your connection and try again.'
+        : 'Network error. The save outcome could not be confirmed. Check your connection and try again.'
       setFieldError(message)
+      setConnectionIssue(message)
     } finally {
       setPending(false)
+      setChecking(false)
     }
   }
 
@@ -214,6 +223,7 @@ function ProviderCredentialsPanel({
       }
       const removed = disconnected()
       setConnection(removed)
+      setConnectionIssue('')
       setRemoveOpen(false)
       toast('success', 'Garmin key removed from Running Coach.', 'garmin-key')
       router.refresh()
@@ -227,6 +237,7 @@ function ProviderCredentialsPanel({
   async function verifySavedKey() {
     if (pending) return
     setPending(true)
+    setChecking(true)
     try {
       const response = await fetch('/api/integrations/garmin/import', {
         method: 'POST',
@@ -239,6 +250,9 @@ function ProviderCredentialsPanel({
         }),
       })
       if (!response.ok) {
+        setConnectionIssue(
+          'The saved Garmin key could not be verified. Replace it or try again later.',
+        )
         toast(
           'error',
           'The saved Garmin key could not be verified. Replace it or try again later.',
@@ -246,12 +260,23 @@ function ProviderCredentialsPanel({
         )
         return
       }
+      const statusResponse = await fetch(endpoint, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      })
+      if (!statusResponse.ok) throw new Error('Connection status unavailable')
+      const status = providerConnectionStatusSchema.parse(await statusResponse.json())
+      if (status.provider !== 'GARMIN') throw new Error('Unexpected provider response')
+      setConnection(status)
+      setConnectionIssue('')
       toast('success', 'Garmin account verified. Choose streams to import.', 'garmin-key')
       router.refresh()
     } catch {
+      setConnectionIssue('Network error. Check your connection and try again.')
       toast('error', 'Network error. Check your connection and try again.', 'garmin-key')
     } finally {
       setPending(false)
+      setChecking(false)
     }
   }
 
@@ -271,6 +296,7 @@ function ProviderCredentialsPanel({
         return
       }
       setConnection(disconnected())
+      setConnectionIssue('')
       setDeleteDataOpen(false)
       toast('success', 'Imported Garmin data and account association deleted.', 'garmin-data')
       router.refresh()
@@ -292,31 +318,42 @@ function ProviderCredentialsPanel({
               level={2}
               className={styles.providerHeading}
             />
-            <div className={styles.statusLine}>
+            <div className={styles.statusLine} role="status">
               <Badge tone={display.tone} className={styles.status}>
                 <StatusIcon size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
                 {display.label}
               </Badge>
             </div>
-            <p className={styles.description}>{garminDescription(connection.status)}</p>
+            <p className={styles.description}>
+              {checking
+                ? 'Checking Garmin access…'
+                : connectionIssue
+                  ? connectionIssue
+                  : garminDescription(connection.status)}
+            </p>
           </div>
           <div className={styles.actions}>
-            <Button variant={saved ? 'secondary' : 'primary'} onClick={() => setKeyOpen(true)}>
+            <Button
+              variant={saved ? 'secondary' : 'primary'}
+              disabled={pending}
+              onClick={() => setKeyOpen(true)}
+            >
               {saved ? (
                 <RefreshCw size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
               ) : (
                 <Plus size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
               )}
-              {saved ? 'Replace key' : 'Add key'}
+              {saved ? 'Replace key' : 'Connect'}
             </Button>
             {saved && (
               <Button
                 variant="secondary"
                 className={styles.removeButton}
+                disabled={pending}
                 onClick={() => setRemoveOpen(true)}
               >
                 <Trash2 size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-                Remove key
+                Disconnect
               </Button>
             )}
             {connection.status === 'VERIFICATION_REQUIRED' && (
@@ -352,82 +389,31 @@ function ProviderCredentialsPanel({
       </Card>
 
       {keyOpen && (
-        <Dialog
-          open
-          title={`${saved ? 'Replace' : 'Add'} Garmin API key`}
-          description="Enter your personal Garmin Connect API key to import activities and health data."
-          onClose={closeKey}
+        <CredentialDialog
+          id="garmin"
+          title={saved ? 'Replace Garmin API key' : 'Connect Garmin'}
+          description="Enter your Garmin API key to import activities and health data."
+          helpUrl={helpUrl}
+          helpLabel="Open Garmin Personal API"
+          privacyNote="Stored encrypted. Saved keys cannot be viewed again."
+          submitLabel={saved ? 'Save key' : 'Connect'}
+          value={key}
+          error={fieldError}
           pending={pending}
-          actions={
-            <>
-              <Button variant="secondary" onClick={closeKey} disabled={pending}>
-                Cancel
-              </Button>
-              <Button type="submit" form="garmin-key-form" loading={pending} disabled={!key}>
-                Save key
-              </Button>
-            </>
-          }
-        >
-          <form id="garmin-key-form" onSubmit={save} className={styles.keyForm} noValidate>
-            <label htmlFor="garmin-api-key">API key</label>
-            <div className={styles.inputWrap}>
-              <Input
-                id="garmin-api-key"
-                type={visible ? 'text' : 'password'}
-                autoComplete="off"
-                autoFocus
-                spellCheck={false}
-                placeholder="Paste your API key"
-                value={key}
-                onChange={(event) => {
-                  setKey(event.target.value)
-                  if (fieldError) setFieldError('')
-                }}
-                minLength={8}
-                maxLength={2048}
-                required
-                disabled={pending}
-                aria-invalid={fieldError ? true : undefined}
-                aria-describedby={fieldError ? 'garmin-api-key-error' : undefined}
-              />
-              <button
-                type="button"
-                className={styles.visibility}
-                onClick={() => setVisible((current) => !current)}
-                aria-label={visible ? 'Hide API key' : 'Show API key'}
-                disabled={pending}
-              >
-                {visible ? (
-                  <EyeOff size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-                ) : (
-                  <Eye size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-                )}
-              </button>
-            </div>
-            {fieldError && (
-              <p id="garmin-api-key-error" className={styles.fieldError} role="alert">
-                {fieldError}
-              </p>
-            )}
-            <p className={styles.keyNote}>
-              <LockKeyhole size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
-              Stored encrypted. The saved key cannot be viewed again. Removing it here does not
-              revoke it in Garmin Connect.
-            </p>
-            <a href={helpUrl} target="_blank" rel="noopener noreferrer" className={styles.help}>
-              How to get a Garmin API key
-              <ExternalLink size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
-            </a>
-          </form>
-        </Dialog>
+          onChange={(value) => {
+            setKey(value)
+            setFieldError('')
+          }}
+          onClose={closeKey}
+          onSubmit={save}
+        />
       )}
       {removeOpen && (
         <ConfirmDialog
           open
-          title="Remove Garmin API key?"
-          description="Activity imports will stop until you add a key again. Removing it here does not revoke it in Garmin Connect."
-          confirmText="Remove key"
+          title="Disconnect Garmin?"
+          description="This removes the API key stored in Running Coach. Imports will stop until you connect again. It does not revoke the key at Garmin."
+          confirmText="Disconnect"
           variant="destructive"
           onConfirm={remove}
           onClose={() => setRemoveOpen(false)}

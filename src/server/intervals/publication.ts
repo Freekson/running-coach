@@ -16,6 +16,9 @@ import {
   readProviderApiKeySnapshot,
 } from '@/server/provider/vault'
 import { preflightIntervalsPace } from './pace-preflight'
+import { IntervalsPaceError } from './pace-policy'
+import { IntervalsPaceConsentRequiredError } from './pace-consent'
+import { intervalsPaceConsentSchema } from '@/lib/intervals-pace-consent'
 import { assertIntervalsWorkoutExport } from './workout-export'
 import { intervalsPublicationClient, sameRemotePublication } from './publication-client'
 import { confirmedPublicationPayload, publicationOperation } from './publication-baseline'
@@ -37,6 +40,7 @@ import {
 const dispatchSchema = z.strictObject({
   publicationId: z.uuid(),
   publishRevision: z.number().int().positive(),
+  paceConsent: intervalsPaceConsentSchema.optional(),
 })
 const leaseMs = 120_000
 
@@ -300,7 +304,11 @@ export function createIntervalsPublicationService(
           : remote !== null
         if (needsWrite) {
           if (mapping?.requirements.runPaceConfiguration) {
-            const prepared = await preflightIntervalsPace(owner, options)
+            const prepared = await preflightIntervalsPace(owner, {
+              ...options,
+              paceConsent: command.data.paceConsent,
+              consentContext: `${row.id}:${row.publishRevision}:${row.payloadHash}`,
+            })
             if (!Buffer.from(prepared.credentialNonce).equals(Buffer.from(snapshot.nonce)))
               throw new PublicationError('ACCOUNT_CHANGED')
           }
@@ -401,7 +409,10 @@ export function createIntervalsPublicationService(
           pendingWrite = null
           mutationStarted = false
         }
-        const code = error instanceof PublicationError ? error.code : 'PROVIDER_UNAVAILABLE'
+        const code =
+          error instanceof PublicationError || error instanceof IntervalsPaceError
+            ? error.code
+            : 'PROVIDER_UNAVAILABLE'
         reportOperationalFailure('intervals_publish', code)
         // An expired/interrupted runner is always uncertain, even before local code
         // observed an HTTP result. Keep the intent and remote ID for manual recovery.
@@ -413,7 +424,12 @@ export function createIntervalsPublicationService(
           remoteEventId !== null
             ? 'UNCERTAIN'
             : 'FAILED'
-        return checkpoint({ status, remoteEventId, errorCode: code }, { status, errorCode: code })
+        const result = await checkpoint(
+          { status, remoteEventId, errorCode: code },
+          { status, errorCode: code },
+        )
+        if (error instanceof IntervalsPaceConsentRequiredError) throw error
+        return result
       }
     },
   }

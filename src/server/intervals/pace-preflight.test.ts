@@ -17,7 +17,8 @@ vi.mock('@/server/provider/vault', async (original) => ({
 
 import { getOwnerContext, ownerId, type OwnerContext } from '@/server/authorization/ownership'
 import { CredentialUnavailableError } from '@/server/provider/credential-crypto'
-import { preflightIntervalsPace, prepareIntervalsWorkout } from './pace-preflight'
+import { preflightIntervalsPace as inspectPace, prepareIntervalsWorkout } from './pace-preflight'
+import { IntervalsPaceConsentRequiredError } from './pace-consent'
 import { getIntervalsPaceStatus, INTERVALS_PACE_CHECKPOINT } from './pace-state'
 import { intervalsWatchProbe } from './workout-mapping.fixtures'
 import { INTERVALS_PACE_REFERENCE_PREFIX } from './pace-reference'
@@ -201,6 +202,15 @@ function provider(initialA: object = valid, initialB: object = valid) {
   return { settings, fetcher }
 }
 
+async function preflightIntervalsPace(...args: Parameters<typeof inspectPace>) {
+  try {
+    return await inspectPace(...args)
+  } catch (error) {
+    if (!(error instanceof IntervalsPaceConsentRequiredError)) throw error
+    return inspectPace(args[0], { ...args[1], paceConsent: error.confirmation })
+  }
+}
+
 it('uses each verified owner key and checkpoint, including ADMIN, without cross-account access', async () => {
   const remote = provider({ id: 123, types: ['Run'] }, { ...valid, id: 456 })
   const a = await preflightIntervalsPace(ownerA, remote)
@@ -361,11 +371,16 @@ it('patches missing zones without overwriting an existing threshold', async () =
   expect(JSON.parse(String(put?.[1]?.body))).not.toHaveProperty('threshold_pace')
 })
 
-it('detects a changed provider configuration before writing a stale patch', async () => {
+it('detects a changed provider configuration after consent before writing a stale patch', async () => {
   const remote = provider({ id: 123, types: ['Run'] })
+  const challenge = await inspectPace(ownerA, remote).catch((error: unknown) => {
+    if (!(error instanceof IntervalsPaceConsentRequiredError)) throw error
+    return error.confirmation
+  })
+  if (!('token' in challenge)) throw new Error('Expected confirmation')
   remote.fetcher.mockResolvedValueOnce(Response.json([{ id: 123, types: ['Run'] }]))
   remote.fetcher.mockResolvedValueOnce(Response.json([valid]))
-  await expect(preflightIntervalsPace(ownerA, remote)).rejects.toMatchObject({
+  await expect(inspectPace(ownerA, { ...remote, paceConsent: challenge })).rejects.toMatchObject({
     code: 'CONFIGURATION_CHANGED',
   })
   expect(remote.fetcher.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
@@ -469,4 +484,16 @@ describe('safe provider failures', () => {
     expect((await getIntervalsPaceStatus(ownerA)).status).toBe('FAILED')
     expect(fetcher).toHaveBeenCalledOnce()
   })
+})
+
+it('requires consent before any configuration write and preserves settings when declined', async () => {
+  const missing = { id: 123, types: ['Run'] }
+  const remote = provider(missing)
+  await expect(inspectPace(ownerA, remote)).rejects.toMatchObject({
+    code: 'CONFIGURATION_CONFIRMATION_REQUIRED',
+    confirmation: { fields: ['threshold_pace', 'pace_zones', 'pace_zone_names'] },
+  })
+  expect(remote.settings.get('owner-a')).toEqual(missing)
+  expect(remote.fetcher.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
+  expect((await getIntervalsPaceStatus(ownerA)).status).toBe('FAILED')
 })

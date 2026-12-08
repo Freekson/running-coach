@@ -29,6 +29,7 @@ import {
 import { CredentialUnavailableError } from './credential-crypto'
 import { connectIntervals, testIntervalsConnection } from '@/server/intervals/connection'
 import { preflightIntervalsPace } from '@/server/intervals/pace-preflight'
+import { IntervalsPaceConsentRequiredError } from '@/server/intervals/pace-consent'
 import { getIntervalsPaceStatus } from '@/server/intervals/pace-state'
 
 const requested = process.env.npm_lifecycle_event === 'test:db'
@@ -113,9 +114,14 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
       return Response.json([settings.get(key)])
     })
     try {
-      expect((await preflightIntervalsPace(ownerA)).summary.source).toBe(
-        'technical-delivery-reference',
-      )
+      const challenge = await preflightIntervalsPace(ownerA).catch((error: unknown) => {
+        if (!(error instanceof IntervalsPaceConsentRequiredError)) throw error
+        return error.confirmation
+      })
+      if (!('token' in challenge)) throw new Error('Expected configuration confirmation')
+      expect(
+        (await preflightIntervalsPace(ownerA, { paceConsent: challenge })).summary.source,
+      ).toBe('technical-delivery-reference')
       expect((await getIntervalsPaceStatus(ownerB)).status).toBe('NOT_CHECKED')
       expect((await preflightIntervalsPace(ownerB)).summary.source).toBe(
         'existing-user-configuration',
@@ -178,13 +184,13 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
       )
       await connectIntervals(ownerB, 'synthetic-intervals-db-owner-b')
       expect((await testIntervalsConnection(ownerA)).status).toBe('CONNECTED')
-      expect((await getProviderConnectionStatus(ownerB, 'INTERVALS')).status).toBe('KEY_SAVED')
+      expect((await getProviderConnectionStatus(ownerB, 'INTERVALS')).status).toBe('CONNECTED')
       expect((await testIntervalsConnection(ownerB)).status).toBe('CONNECTED')
       const original = await readProviderApiKeySnapshot(ownerA, 'INTERVALS')
       await connectIntervals(ownerA, 'synthetic-intervals-db-replacement')
       await recordProviderApiKeyAccess(ownerA, 'INTERVALS', original.nonce, 'REJECTED')
       await recordProviderApiKeyAccess(ownerB, 'INTERVALS', original.nonce, 'REJECTED')
-      expect((await getProviderConnectionStatus(ownerA, 'INTERVALS')).status).toBe('KEY_SAVED')
+      expect((await getProviderConnectionStatus(ownerA, 'INTERVALS')).status).toBe('CONNECTED')
       expect((await getProviderConnectionStatus(ownerB, 'INTERVALS')).status).toBe('CONNECTED')
       const connection = await prisma.integrationConnection.findUniqueOrThrow({
         where: { userId_provider: { userId: a.id, provider: 'INTERVALS' } },
@@ -340,7 +346,7 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
       verifiedGarminAccountId: accountId,
       expectedCredentialNonce: snapshot.nonce,
     })
-    expect((await getProviderConnectionStatus(owner, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(owner, 'GARMIN')).status).toBe('CONNECTED')
     expect((await readProviderApiKeySnapshot(owner, 'GARMIN')).accountId).toBe(accountId)
   })
 
@@ -373,14 +379,14 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
     await saveProviderApiKey(ownerA, 'GARMIN', 'synthetic-garmin-key-database-test', {
       verifiedGarminAccountId: testGarminAccountId(ownerA),
     })
-    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('CONNECTED')
     expect(await readProviderApiKey(ownerA, 'GARMIN')).toBe('synthetic-garmin-key-database-test')
     await expect(readProviderApiKey(ownerB, 'GARMIN')).rejects.toBeInstanceOf(
       CredentialUnavailableError,
     )
     const originalGarmin = await readProviderApiKeySnapshot(ownerA, 'GARMIN')
     await recordProviderApiKeyAccess(ownerB, 'GARMIN', originalGarmin.nonce, 'REJECTED')
-    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('CONNECTED')
     await recordProviderApiKeyAccess(ownerA, 'GARMIN', originalGarmin.nonce, 'VERIFIED')
     expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('CONNECTED')
     await saveProviderApiKey(ownerA, 'GARMIN', 'replacement-garmin-database-key', {
@@ -388,7 +394,7 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
     })
     const replacementGarmin = await readProviderApiKeySnapshot(ownerA, 'GARMIN')
     await recordProviderApiKeyAccess(ownerA, 'GARMIN', originalGarmin.nonce, 'REJECTED')
-    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('CONNECTED')
     await recordProviderApiKeyAccess(ownerA, 'GARMIN', replacementGarmin.nonce, 'REJECTED')
     expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('ERROR')
     await expect(readProviderApiKey(ownerA, 'GARMIN')).rejects.toBeInstanceOf(

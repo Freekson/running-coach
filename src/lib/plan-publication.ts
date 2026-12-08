@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { planUuidSchema } from '@/schemas/plan-content.v1'
 import type { RefreshDiff } from './plan-import'
 import type { PublicationStatus } from './workout-publication'
+import { intervalsPaceConsentSchema } from './intervals-pace-consent'
 
 export const revisionPublicationSchema = z.strictObject({
   planId: planUuidSchema,
@@ -11,6 +12,7 @@ export const sendRevisionPublicationSchema = revisionPublicationSchema.extend({
   workoutId: planUuidSchema,
   reviewToken: z.string().regex(/^[a-f0-9]{64}$/),
   confirm: z.literal(true),
+  paceConsent: intervalsPaceConsentSchema.optional(),
 })
 export type RevisionPublicationPreview = {
   planId: string

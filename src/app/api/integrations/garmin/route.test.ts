@@ -41,7 +41,7 @@ import { GarminAccountMismatchError } from '@/server/provider/vault'
 
 const status = {
   provider: 'GARMIN',
-  status: 'KEY_SAVED',
+  status: 'CONNECTED',
   createdAt: '2026-11-08T00:00:00.000Z',
   updatedAt: '2026-11-08T00:00:00.000Z',
 }
@@ -68,6 +68,10 @@ describe('Garmin credential API', () => {
     expect(saved.status).toBe(200)
     expect(saved.headers.get('Cache-Control')).toBe('private, no-store')
     expect(await saved.json()).toEqual(status)
+    expect(verifyGarminApiKeyAccount).toHaveBeenCalledExactlyOnceWith(fakeKey)
+    expect(verifyGarminApiKeyAccount.mock.invocationCallOrder[0]).toBeLessThan(
+      saveProviderApiKey.mock.invocationCallOrder[0],
+    )
     expect(saveProviderApiKey).toHaveBeenCalledWith({ userId: 'owner-a' }, 'GARMIN', fakeKey, {
       verifiedGarminAccountId: '123456',
     })
@@ -121,4 +125,20 @@ describe('Garmin credential API', () => {
     expect(await unverifiable.json()).toEqual({ code: 'UNVERIFIABLE' })
     expect(saveProviderApiKey).toHaveBeenCalledTimes(1)
   })
+
+  it.each([
+    ['INVALID_KEY', 400],
+    ['RATE_LIMITED', 429],
+    ['UNVERIFIABLE', 422],
+  ] as const)(
+    'preserves the saved key when a candidate fails with %s',
+    async (code, httpStatus) => {
+      verifyGarminApiKeyAccount.mockRejectedValueOnce(new GarminAccountIdentityError(code))
+      const response = await PUT(request('PUT', { apiKey: fakeKey }))
+      expect(response.status).toBe(httpStatus)
+      expect(await response.json()).toEqual({ code })
+      expect(saveProviderApiKey).not.toHaveBeenCalled()
+      expect(disconnectProvider).not.toHaveBeenCalled()
+    },
+  )
 })

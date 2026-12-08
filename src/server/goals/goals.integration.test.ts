@@ -303,6 +303,11 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
       targetTimeSeconds: 1600,
       durationWeeks: null,
     })
+    // Surface/read-only behavior needs genuinely post-creation evidence.
+    await prisma.goal.updateMany({
+      where: { userId: user.id },
+      data: { createdAt: new Date('2026-11-01T00:00:00Z') },
+    })
     const normalized = normalizeGarminActivitySummary(owner, {
       activityId: `${prefix}-surface`,
       activityType: { typeKey: 'trail_running' },
@@ -345,6 +350,144 @@ describe.skipIf(!enabled)('RUN-32 PostgreSQL ownership and draft boundaries', ()
     getCurrentUser.mockResolvedValue(null)
     expect((await saveGoalAction(goalInput, completion.id)).success).toBe(false)
   }, 30000)
+
+  it('RUN-101 excludes historic Garmin results, preserves creation on edit/Plan creation, and counts late imports once per Goal', async () => {
+    const user = await prisma.user.create({ data: { authSubject: `${prefix}-run101` } })
+    const foreign = await prisma.user.create({
+      data: { authSubject: `${prefix}-run101-other`, role: 'ADMIN' },
+    })
+    const owner = getOwnerContext({ id: user.id, role: 'USER', email: null })
+    const other = getOwnerContext({ id: foreign.id, role: 'ADMIN', email: null })
+    const account = `${prefix}-run101-account`
+    await prisma.integrationConnection.create({
+      data: {
+        userId: user.id,
+        provider: 'GARMIN',
+        authMethod: 'OAUTH',
+        externalAccountId: account,
+      },
+    })
+    await prisma.athleteProfile.create({
+      data: { userId: user.id, preferredTimezone: 'Asia/Tokyo' },
+    })
+    const summary = {
+      activityId: `${prefix}-run101-old`,
+      activityType: { typeKey: 'running' },
+      startTimeGMT: '2026-01-01 06:00:00',
+      distance: 5000,
+      duration: 1500,
+      elapsedDuration: 1500,
+    }
+    const historic = normalizeGarminActivitySummary(owner, summary)
+    const old = await importCanonicalActivity(owner, historic, { garminAccountId: account })
+    const completionInput = { ...goalInput, surface: 'ANY' as const, distanceMeters: 5000 }
+    const completion = await saveGoal(owner, completionInput)
+    const performance = await saveGoal(owner, {
+      ...completionInput,
+      type: 'PERFORMANCE',
+      targetTimeSeconds: 1600,
+    })
+    for (const goal of [completion, performance]) {
+      expect(goal.progress).toMatchObject({ status: 'ACTIVE', achieved: false, runCount: 0 })
+      expect(goal.progress.from).not.toBeNull()
+    }
+    const boundary = completion.measurementStartedAt!
+    const at = new Date(new Date(performance.measurementStartedAt!).getTime() + 86400000 * 3)
+    // Same local day, but one millisecond before activation, is still ineligible.
+    await prisma.activity.update({
+      where: { id: old.id },
+      data: {
+        startedAt: new Date(new Date(boundary).getTime() - 1),
+      },
+    })
+    const edited = await saveGoal(
+      owner,
+      { ...completionInput, name: 'Edited target' },
+      completion.id,
+    )
+    expect(edited.measurementStartedAt).toBe(boundary)
+    expect(edited.progress.achieved).toBe(false)
+    const draft = await createPlanDraft(owner, { goalId: completion.id })
+    expect((await getGoal(owner, completion.id)).measurementStartedAt).toBe(boundary)
+    const draftBefore = await getPlanDraft(owner, draft.id)
+    await archiveGoal(owner, completion.id, true)
+    expect(
+      (await listGoalsWithProgress(owner, at)).find((g) => g.id === completion.id)?.progress.status,
+    ).toBe('ARCHIVED')
+    await archiveGoal(owner, completion.id, false)
+    await prisma.activity.create({
+      data: {
+        userId: foreign.id,
+        sourceProvider: 'MANUAL',
+        sportType: 'RUNNING',
+        startedAt: new Date(new Date(boundary).getTime() + 1000),
+        listStartedAt: new Date(new Date(boundary).getTime() + 1000),
+        distanceMeters: 5000,
+        elapsedMs: 1500000,
+      },
+    })
+    expect((await listGoalsWithProgress(owner, at)).every((g) => !g.progress.achieved)).toBe(true)
+    const lap = {
+      lapIndex: 0,
+      startedAt: historic.startedAt,
+      distanceMeters: 5000,
+      elapsedMs: 1500000,
+      movingMs: null,
+      avgHrBpm: null,
+      avgSpeedMps: null,
+      cadenceStepsPerMinute: null,
+      sourceRecordType: 'FIT_LAP' as const,
+    }
+    // Backfill and FIT enrichment must not make a historical run eligible.
+    expect(
+      (
+        await importCanonicalActivity(
+          owner,
+          { ...historic, laps: [lap] },
+          {
+            garminAccountId: account,
+          },
+        )
+      ).id,
+    ).toBe(old.id)
+    expect((await listGoalsWithProgress(owner, at)).every((g) => !g.progress.achieved)).toBe(true)
+    const future = normalizeGarminActivitySummary(owner, {
+      ...summary,
+      activityId: `${prefix}-run101-future`,
+      startTimeGMT: new Date(new Date(performance.measurementStartedAt!).getTime() + 1000)
+        .toISOString()
+        .slice(0, -1),
+    })
+    const imported = await importCanonicalActivity(owner, future, { garminAccountId: account })
+    const repeated = await importCanonicalActivity(owner, future, { garminAccountId: account })
+    expect(repeated.id).toBe(imported.id)
+    await importCanonicalActivity(
+      owner,
+      { ...future, laps: [{ ...lap, startedAt: future.startedAt }] },
+      {
+        garminAccountId: account,
+      },
+    )
+    // A delayed upload's insertion timestamp cannot replace the actual activity start.
+    await prisma.activity.update({ where: { id: imported.id }, data: { importedAt: at } })
+    for (const preferredTimezone of ['Asia/Tokyo', 'America/New_York']) {
+      await prisma.athleteProfile.update({
+        where: { userId: user.id },
+        data: { preferredTimezone },
+      })
+      for (const goal of await listGoalsWithProgress(owner, at)) {
+        expect(goal.progress).toMatchObject({ achieved: true, status: 'ACHIEVED', runCount: 1 })
+      }
+    }
+    expect(await listGoalsWithProgress(other, at)).toEqual([])
+    expect(await getPlanDraft(owner, draft.id)).toEqual(draftBefore)
+    expect((await getGoal(owner, completion.id)).measurementStartedAt).toBe(boundary)
+    expect(
+      (
+        await prisma.activity.findUniqueOrThrow({ where: { id: old.id } })
+      ).distanceMeters?.toNumber(),
+    ).toBe(5000)
+  }, 60000)
 
   it('RUN-45 calculates from only the owner’s eligible activities, never another athlete’s runs', async () => {
     const a = await prisma.user.create({

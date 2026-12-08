@@ -3,6 +3,12 @@
 import { useRef, useState } from 'react'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { ConfirmDialog } from '@/components/ui/Dialog'
+import {
+  intervalsPaceConsentDescription,
+  type IntervalsPaceConsent,
+} from '@/lib/intervals-pace-consent'
+import { intervalsPaceMessages } from '@/lib/intervals-pace-status'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { Upload } from 'lucide-react'
 import type { RevisionPublicationPreview } from '@/lib/plan-publication'
@@ -16,7 +22,16 @@ import { formatLocalDate } from '@/lib/local-date-format'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import styles from './new/plan-wizard.module.scss'
 
-type Result<T> = { success: true; value: T } | { success: false; error: string }
+function publicationErrorCopy(code: string) {
+  return (
+    Object.entries(intervalsPaceMessages).find(([known]) => known === code)?.[1] ??
+    code.replaceAll('_', ' ')
+  )
+}
+
+type Result<T> =
+  | { success: true; value: T }
+  | { success: false; error: string; paceConfirmation?: IntervalsPaceConsent }
 export type PublicationActions = {
   onPreview: (input: {
     planId: string
@@ -28,6 +43,7 @@ export type PublicationActions = {
     workoutId: string
     reviewToken: string
     confirm: true
+    paceConsent?: IntervalsPaceConsent
   }) => Promise<Result<PublicationSummary>>
 }
 export function RevisionPublication({
@@ -42,6 +58,10 @@ export function RevisionPublication({
   const [receipts, setReceipts] = useState<(PublicationSummary & { recoveryOnly?: true })[]>([])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [paceConfirmation, setPaceConfirmation] = useState<{
+    workoutId: string
+    consent: IntervalsPaceConsent
+  }>()
   const busy = useRef(false)
   async function review() {
     const result = await onPreview({ planId, expectedRevisionId: revisionId })
@@ -49,7 +69,7 @@ export function RevisionPublication({
     setPreview(result.success ? result.value : undefined)
     if (!result.success) setError(result.error)
   }
-  async function act(workoutId?: string) {
+  async function act(workoutId?: string, paceConsent?: IntervalsPaceConsent) {
     if (busy.current) return
     busy.current = true
     setPending(true)
@@ -64,10 +84,30 @@ export function RevisionPublication({
           workoutId,
           reviewToken: change.reviewToken,
           confirm: true,
+          ...(paceConsent ? { paceConsent } : {}),
         })
         setConfirmed([])
         if (!result.success) {
+          if (result.paceConfirmation) {
+            // Dispatch saved a truthful failed receipt without writing a workout.
+            // Refresh the outbox baseline/token before offering its explicit retry.
+            const refreshed = await onPreview({ planId, expectedRevisionId: revisionId })
+            const next = refreshed.success
+              ? refreshed.value.changes.find((entry) => entry.workoutId === workoutId)
+              : undefined
+            if (
+              refreshed.success &&
+              next &&
+              JSON.stringify(next.after) === JSON.stringify(change.after)
+            ) {
+              setPreview(refreshed.value)
+              setConfirmed([next.reviewToken])
+              setPaceConfirmation({ workoutId, consent: result.paceConfirmation })
+              return
+            }
+          }
           setError(result.error)
+          setPaceConfirmation(undefined)
           setPreview(undefined)
           return
         }
@@ -75,9 +115,11 @@ export function RevisionPublication({
           ...previous.filter((entry) => entry.localWorkoutId !== workoutId),
           { ...result.value, ...(change.recoveryOnly ? { recoveryOnly: true as const } : {}) },
         ])
+        setPaceConfirmation(undefined)
       }
       await review()
     } catch {
+      setPaceConfirmation(undefined)
       setError(
         'Publication could not be checked. Review the changes again before retrying. Your approved plan is preserved.',
       )
@@ -90,13 +132,32 @@ export function RevisionPublication({
   }
   return (
     <Card className={styles.stack}>
+      {paceConfirmation && (
+        <ConfirmDialog
+          open
+          title="Allow missing Run pace settings?"
+          description={`${intervalsPaceConsentDescription} Missing fields: ${paceConfirmation.consent.fields.map((field) => ({ threshold_pace: 'Run threshold pace (5:00 /km delivery reference)', pace_zones: 'default Run pace zone boundaries', pace_zone_names: 'default Run pace zone names' })[field]).join(', ')}.`}
+          confirmText="Allow changes and publish"
+          pending={pending}
+          onClose={() => {
+            setPaceConfirmation(undefined)
+            setConfirmed([])
+          }}
+          onConfirm={() => void act(paceConfirmation.workoutId, paceConfirmation.consent)}
+        />
+      )}
       <SectionHeading icon={Upload} title="Separate Intervals.icu publication" />
       <p>
         Review each proposed remote change before confirming it. Before shows the last confirmed
         publication, retained separately from pending changes. This preview does not read the live
         remote calendar. The outbox rechecks remote state when sending.
       </p>
-      <p>{intervalsDownstreamGuidance}</p>
+      <p>
+        {intervalsDownstreamGuidance}{' '}
+        <a href="https://intervals.icu/settings" target="_blank" rel="noopener noreferrer">
+          Open Intervals.icu settings
+        </a>
+      </p>
       <div className={styles.actions}>
         <ButtonLink href="/settings" variant="secondary" disabled={pending}>
           Manage Intervals.icu connection
@@ -115,7 +176,7 @@ export function RevisionPublication({
           {receipt.recoveryOnly && receipt.status === 'SUPERSEDED'
             ? 'Previous publication reconciled; the protected workout was not sent again. Garmin Connect and watch delivery remain unverified.'
             : publicationStatusLabels[receipt.status]}
-          {receipt.errorCode ? ` · ${receipt.errorCode.replaceAll('_', ' ')}` : ''}
+          {receipt.errorCode ? ` · ${publicationErrorCopy(receipt.errorCode)}` : ''}
         </p>
       ))}
       {preview && (
@@ -135,7 +196,7 @@ export function RevisionPublication({
                   : workout.cancelled
                     ? 'Cancelled locally · no publication recorded'
                     : 'Approved locally · no publication recorded'}
-                {workout.errorCode ? ` · ${workout.errorCode.replaceAll('_', ' ')}` : ''}
+                {workout.errorCode ? ` · ${publicationErrorCopy(workout.errorCode)}` : ''}
               </p>
               {workout.fromEarlierRevision && (
                 <p>

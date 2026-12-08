@@ -1,7 +1,7 @@
 'use client'
 
 import {
-  useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   type PointerEvent as ReactPointerEvent,
@@ -54,12 +54,14 @@ export function Dialog({
       event.clientY > bounds.bottom
     )
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current
     if (!element) return
     if (open && !element.open) element.showModal()
     if (!open && element.open) element.close()
     return () => {
+      // Close while still connected so native modal focus returns to its opener
+      // before React removes the dialog from the document.
       if (element.open) element.close()
     }
   }, [open])
@@ -77,6 +79,32 @@ export function Dialog({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       aria-busy={pending || undefined}
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab') return
+        const controls = Array.from(
+          event.currentTarget.querySelectorAll<HTMLElement>(
+            'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"]',
+          ),
+        ).filter(
+          (element) =>
+            element.tabIndex >= 0 &&
+            !element.matches(':disabled') &&
+            element.getClientRects().length > 0,
+        )
+        const first = controls[0]
+        const last = controls.at(-1)
+        if (!first) {
+          event.preventDefault()
+          return
+        }
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault()
+          last?.focus()
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault()
+          first?.focus()
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault()
         if (!pending) onClose()

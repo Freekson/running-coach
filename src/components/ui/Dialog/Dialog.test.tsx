@@ -16,6 +16,29 @@ HTMLDialogElement.prototype.close = function () {
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 afterEach(() => act(() => root.render(null)))
 
+it('closes a modal before detaching it so the browser can restore opener focus', () => {
+  const connectedAtClose: boolean[] = []
+  const close = vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (
+    this: HTMLDialogElement,
+  ) {
+    connectedAtClose.push(this.isConnected)
+    this.removeAttribute('open')
+  })
+  try {
+    act(() =>
+      root.render(
+        <Dialog open title="Credential" onClose={vi.fn()}>
+          Key form
+        </Dialog>,
+      ),
+    )
+    act(() => root.render(null))
+    expect(connectedAtClose).toEqual([true])
+  } finally {
+    close.mockRestore()
+  }
+})
+
 it('keeps body content separate from the header and footer in body-scroll mode', () => {
   act(() =>
     root.render(
@@ -36,6 +59,56 @@ it('keeps body content separate from the header and footer in body-scroll mode',
   expect(body.closest('footer')).toBeNull()
   expect(dialog.querySelector('footer')?.textContent).toBe('Close preview')
   expect(dialog.querySelector('header')?.textContent).toBe('Long request')
+})
+
+it('wraps Tab in both directions and skips disabled controls', () => {
+  const rect = new DOMRect(0, 0, 100, 40)
+  const visible = vi
+    .spyOn(HTMLElement.prototype, 'getClientRects')
+    .mockReturnValue(
+      Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) }),
+    )
+  try {
+    act(() =>
+      root.render(
+        <Dialog
+          open
+          title="Connection"
+          onClose={vi.fn()}
+          actions={
+            <>
+              <button id="last">Connect</button>
+              <button disabled>Unavailable</button>
+            </>
+          }
+        >
+          <input aria-label="API key" />
+        </Dialog>,
+      ),
+    )
+    const first = host.querySelector<HTMLButtonElement>('[aria-label="Close dialog"]')!
+    const last = host.querySelector<HTMLButtonElement>('#last')!
+    last.focus()
+    act(() =>
+      last.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      ),
+    )
+    expect(document.activeElement).toBe(first)
+    act(() =>
+      first.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    )
+    expect(document.activeElement).toBe(last)
+  } finally {
+    visible.mockRestore()
+  }
 })
 
 function pointer(

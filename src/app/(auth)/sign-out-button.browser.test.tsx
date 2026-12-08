@@ -77,3 +77,30 @@ it('signs out immediately when there are no pending edits', async () => {
   expect(host.querySelector<HTMLButtonElement>('button')?.className).toContain('button--compact')
   expect(signOut).toHaveBeenCalledOnce()
 })
+
+it('prevents duplicate sign-out calls while pending and recovers from a rejected request', async () => {
+  let reject!: (reason: Error) => void
+  signOut.mockReturnValue(
+    new Promise((_resolve, rejectRequest) => {
+      reject = rejectRequest
+    }),
+  )
+  await act(async () =>
+    root.render(
+      <NavigationGuardProvider>
+        <SignOutButton />
+      </NavigationGuardProvider>,
+    ),
+  )
+  const button = host.querySelector('button')!
+  await act(async () => {
+    button.click()
+    button.click()
+  })
+  expect(signOut).toHaveBeenCalledOnce()
+  expect(button.disabled).toBe(true)
+  expect(button.getAttribute('aria-busy')).toBe('true')
+  await act(async () => reject(new Error('Offline')))
+  expect(button.disabled).toBe(false)
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Sign out failed')
+})

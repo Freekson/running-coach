@@ -80,14 +80,18 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   desktop = false
   breakpointListener = undefined
+  const breakpointListeners = new Set<() => void>()
   vi.stubGlobal('matchMedia', () => ({
     get matches() {
       return desktop
     },
     addEventListener: (_: string, listener: () => void) => {
-      breakpointListener = listener
+      breakpointListeners.add(listener)
+      breakpointListener = () => breakpointListeners.forEach((notify) => notify())
     },
-    removeEventListener: vi.fn(),
+    removeEventListener: (_: string, listener: () => void) => {
+      breakpointListeners.delete(listener)
+    },
   }))
   signOut.mockResolvedValue({ error: null })
   proceed = null

@@ -33,7 +33,8 @@ export function useActivityCharts(id: string) {
     if (request.current) return request.current
     if ((!force && (charts || error)) || (retryAt && Date.parse(retryAt) > Date.now()))
       return Promise.resolve()
-    controller.current = new AbortController()
+    const currentController = new AbortController()
+    controller.current = currentController
     setPending(true)
     setError(null)
     request.current = (async () => {
@@ -42,7 +43,7 @@ export function useActivityCharts(id: string) {
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
-          signal: controller.current?.signal,
+          signal: AbortSignal.any([currentController.signal, AbortSignal.timeout(90_000)]),
         })
         const payload: unknown = await response.json().catch(() => null)
         if (!active.current) return

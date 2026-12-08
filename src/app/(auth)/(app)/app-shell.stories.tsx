@@ -79,6 +79,10 @@ export const TrainingExpanded: Story = {
 export const Mobile: Story = {
   globals: { viewport: { value: 'mobile1', isRotated: false } },
 }
+export const MobileTraining: Story = {
+  ...TrainingExpanded,
+  globals: Mobile.globals,
+}
 export const MobileAdmin: Story = {
   ...Mobile,
   args: { user: { ...meta.args.user, role: 'ADMIN' } },

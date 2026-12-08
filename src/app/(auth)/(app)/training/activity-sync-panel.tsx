@@ -1,5 +1,7 @@
 'use client'
 
+import { InlineSkeleton } from '@/components/ui/Skeleton'
+
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useRouter } from 'next/navigation'
@@ -206,13 +208,22 @@ export function ActivitySyncPanel({
       <div className={styles.topline} aria-busy={pending}>
         <span className={styles.summary} data-status={state.status}>
           <i aria-hidden="true" />
-          {state.status === 'NOT_CONNECTED'
-            ? 'Garmin disconnected'
-            : state.status === 'SYNCING' || pending
-              ? 'Syncing Garmin activities'
-              : timestamp
-                ? `${state.lastSuccessAt ? 'Synced' : 'Saved'} · ${clientReady ? (formatLocalDateTime(timestamp, timezone) ?? 'Time unavailable') : 'Loading local time…'}`
-                : 'Garmin activities not synced yet'}
+          {state.status === 'NOT_CONNECTED' ? (
+            'Garmin disconnected'
+          ) : state.status === 'SYNCING' || pending ? (
+            'Syncing Garmin activities'
+          ) : timestamp ? (
+            <>
+              {state.lastSuccessAt ? 'Synced' : 'Saved'} {'\u00b7'}{' '}
+              {clientReady ? (
+                (formatLocalDateTime(timestamp, timezone) ?? 'Time unavailable')
+              ) : (
+                <InlineSkeleton />
+              )}
+            </>
+          ) : (
+            'Garmin activities not synced yet'
+          )}
         </span>
         {needsConnection ? (
           <ButtonLink href="/settings" variant="secondary">

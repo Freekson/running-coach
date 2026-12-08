@@ -263,27 +263,68 @@ it('loads a selected chart period and shows only the latest reading for each day
   ).toBe('30D')
 })
 
-it('shows an accessible spinner while the chart period loads', async () => {
+it('preserves the chart with compact progress while a delayed period read completes', async () => {
   let resolveFetch!: (response: Response) => void
   vi.stubGlobal(
     'fetch',
     vi.fn(() => new Promise<Response>((resolve) => (resolveFetch = resolve))),
   )
+  const chart = host.querySelector('svg[viewBox="0 0 1000 240"]')
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Chart period"] button')]
       .find((button) => button.textContent === '30D')!
       .click(),
   )
-  const loader = host.querySelector('[role="status"][aria-label="Loading chart"]')
-  expect(loader).not.toBeNull()
-  expect(loader?.querySelector('div[class*="trendPlot"]')).not.toBeNull()
-  expect(host.textContent).not.toContain('Loading chart…')
-
+  expect(host.textContent).toContain('Updating weight chart')
+  expect(
+    [...host.querySelectorAll('[role="status"]')]
+      .find((status) => status.textContent === 'Updating weight chart')
+      ?.closest('[aria-busy="true"]'),
+  ).toBeNull()
+  expect(host.querySelector('svg[viewBox="0 0 1000 240"]')).not.toBeNull()
+  expect(chart).not.toBeNull()
+  expect(host.querySelector('[aria-busy="true"]')).not.toBeNull()
   await act(async () => resolveFetch(Response.json({ items: initial.chartWeights })))
-  expect(host.querySelector('[role="status"][aria-label="Loading chart"]')).toBeNull()
-  const graph = host.querySelector('svg[viewBox="0 0 1000 240"]')?.parentElement?.parentElement
-    ?.parentElement
-  expect(graph?.classList.contains(loader!.classList[0])).toBe(true)
+  expect(host.textContent).not.toContain('Updating weight chart')
+  expect(host.querySelector('[aria-busy="true"]')).toBeNull()
+})
+
+it('ends a timed-out chart read, allows retry, and distinguishes a zero-data period', async () => {
+  const controller = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal)
+  const fetchMock = vi.fn(
+    (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('Timed out', 'TimeoutError')),
+          { once: true },
+        )
+      }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  try {
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Chart period"] button')]
+        .find((button) => button.textContent === '30D')!
+        .click(),
+    )
+    await act(async () => controller.abort())
+    expect(host.querySelector('[aria-busy="true"]')).toBeNull()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load the chart')
+    timeout.mockRestore()
+    fetchMock.mockImplementation(() => Promise.resolve(Response.json({ items: [] })))
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent === 'Retry')!
+        .click(),
+    )
+    expect(host.textContent).toContain('No measurements in this period')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(host.textContent).not.toContain('Updating weight chart')
+  } finally {
+    timeout.mockRestore()
+  }
 })
 
 it('defaults to seven days and stores the selected period in a cookie', async () => {

@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { z } from 'zod'
 import { Button } from '@/components/ui/Button'
+import { InlineSkeleton } from '@/components/ui/Skeleton'
 import { EmptyState } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { garminSyncStateSchema, type GarminSyncState } from '@/lib/garmin-sync-state'
@@ -23,9 +24,7 @@ const pendingSleepMessage =
   'Some Garmin sleep dates could not be verified. Other dates were saved; use Sync now to retry them.'
 
 function localDateTime(value: string, ready: boolean, timezone?: string): string {
-  return ready
-    ? (formatLocalDateTime(value, timezone) ?? 'Time unavailable')
-    : 'Loading local time…'
+  return ready ? (formatLocalDateTime(value, timezone) ?? 'Time unavailable') : 'the cooldown'
 }
 
 function retrySuffix(value: string | null | undefined, ready = true, timezone?: string): string {
@@ -246,13 +245,22 @@ export function HealthSyncPanel({
       <div className={styles.topline} aria-busy={pending}>
         <span className={styles.syncSummary} data-status={state.status}>
           <i aria-hidden="true" />
-          {state.lastSuccessAt
-            ? `Synced · ${localDateTime(state.lastSuccessAt, clientReady, timezone)}`
-            : state.status === 'SYNCING'
-              ? 'Syncing Garmin health data'
-              : hasSavedProgress
-                ? 'Partial Garmin health data saved'
-                : 'Garmin health data not synced yet'}
+          {state.lastSuccessAt ? (
+            <>
+              Synced {'\u00b7'}{' '}
+              {clientReady ? (
+                localDateTime(state.lastSuccessAt, true, timezone)
+              ) : (
+                <InlineSkeleton />
+              )}
+            </>
+          ) : state.status === 'SYNCING' ? (
+            'Syncing Garmin health data'
+          ) : hasSavedProgress ? (
+            'Partial Garmin health data saved'
+          ) : (
+            'Garmin health data not synced yet'
+          )}
         </span>
         {state.status === 'UNAVAILABLE' ? (
           <p role="status">Garmin sync is currently unavailable.</p>

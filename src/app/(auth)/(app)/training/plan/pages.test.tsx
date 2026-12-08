@@ -154,7 +154,7 @@ it('uses a protected calendar skeleton for revision history without reading a re
   const page = await HistoryLoading()
   const html = renderToStaticMarkup(page.props.children)
   expect(html).toContain('data-calendar-skeleton="week"')
-  expect(html).toContain('Saved schedule')
+  expect(html).toContain('Loading plan history')
   expect(mocks.revision).not.toHaveBeenCalled()
   expect(mocks.plan).not.toHaveBeenCalled()
 })

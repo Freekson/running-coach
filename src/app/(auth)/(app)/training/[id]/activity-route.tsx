@@ -6,6 +6,7 @@ import type { ActivityCharts } from '@/lib/activity-detail'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { SectionHeading } from '@/components/ui/SectionHeading'
+import { ChartSkeleton } from '@/components/ui/Skeleton'
 import { routeGeometry } from './route-geometry'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import styles from './activity-detail.module.scss'
@@ -25,6 +26,9 @@ export function ActivityRoute({ samples }: { samples: ActivityCharts['samples'] 
     let initialized = false
     let map: RouteMap | undefined
     let observer: ResizeObserver | undefined
+    const timer = window.setTimeout(() => {
+      if (!disposed && !initialized) setStatus('error')
+    }, 30_000)
     void import('maplibre-gl')
       .then(({ Map, NavigationControl, ScaleControl, setWorkerUrl }) => {
         if (disposed) return
@@ -94,6 +98,7 @@ export function ActivityRoute({ samples }: { samples: ActivityCharts['samples'] 
             },
           })
           initialized = true
+          window.clearTimeout(timer)
           setStatus('ready')
         })
         observer = new ResizeObserver(() => map?.resize())
@@ -104,6 +109,7 @@ export function ActivityRoute({ samples }: { samples: ActivityCharts['samples'] 
       })
     return () => {
       disposed = true
+      window.clearTimeout(timer)
       observer?.disconnect()
       mapRef.current = null
       map?.remove()
@@ -142,7 +148,13 @@ export function ActivityRoute({ samples }: { samples: ActivityCharts['samples'] 
               role="region"
               aria-label="Workout route map"
               aria-busy={status === 'loading'}
+              inert={status !== 'ready'}
             />
+            {status === 'loading' && (
+              <div className={styles.mapLoading}>
+                <ChartSkeleton label="Loading workout route map" />
+              </div>
+            )}
             {status === 'error' && (
               <div className={styles.mapError} role="status">
                 <p>The map could not be loaded.</p>

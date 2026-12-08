@@ -478,3 +478,12 @@
     min-height: 44px;
   }
 }
+
+.pagerStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-gap);
+}
+.skeletonTable td:last-child > span {
+  width: 5rem;
+}

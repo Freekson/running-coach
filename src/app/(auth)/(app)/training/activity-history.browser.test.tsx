@@ -312,6 +312,11 @@ it.each([
     } else await select('activity-range', 'Last 7 days')
     expect(host.querySelectorAll('[data-skeleton-row]')).toHaveLength(expected)
     expect(host.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(
+      [...host.querySelectorAll('[role="status"]')]
+        .find((status) => status.textContent?.includes('Loading activities'))
+        ?.closest('[aria-busy="true"]'),
+    ).toBeNull()
     expect(host.querySelectorAll('tbody tr:not([data-skeleton-row])')).toHaveLength(0)
     await act(async () => release())
     expect(host.querySelectorAll('[data-skeleton-row]')).toHaveLength(0)

@@ -143,7 +143,7 @@ a:active {
 
 @media (prefers-reduced-motion: reduce) {
   .button__spinner {
-    animation-duration: 2s;
+    animation: none;
   }
 }
 

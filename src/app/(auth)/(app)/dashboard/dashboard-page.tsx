@@ -15,6 +15,7 @@ import { browserTimezoneFromCookie, resolveAthleteTimezone } from '@/lib/plan-co
 import { DashboardContent } from './dashboard-content'
 import { Suspense } from 'react'
 import { AssessmentRefinementRegion } from '../training/plan/assessment/assessment-region'
+import { AssessmentSkeleton } from '../training/plan/assessment/assessment-skeleton'
 
 export default async function DashboardPage() {
   const user = await getAppUser()
@@ -39,7 +40,7 @@ export default async function DashboardPage() {
     <AppShell user={user} measurementSystem={measurementSystem}>
       <DashboardContent
         assessmentRefinements={
-          <Suspense fallback={null}>
+          <Suspense fallback={<AssessmentSkeleton />}>
             <AssessmentRefinementRegion owner={owner} />
           </Suspense>
         }

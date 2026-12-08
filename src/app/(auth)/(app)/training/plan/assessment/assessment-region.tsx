@@ -25,6 +25,14 @@ export async function AssessmentRefinementRegion({ owner }: { owner: OwnerContex
       </Card>
     ))
   } catch {
-    return null
+    return (
+      <Card className={styles.card}>
+        <h2>Assessment results unavailable</h2>
+        <p>Your saved training plan is preserved.</p>
+        <ButtonLink href="/" variant="secondary">
+          Try again
+        </ButtonLink>
+      </Card>
+    )
   }
 }

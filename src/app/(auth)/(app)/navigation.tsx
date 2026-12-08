@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import type { UserRole } from '@prisma/client'
-import { useRef, useState } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import {
   ChevronDown,
   CalendarDays,
@@ -26,6 +26,15 @@ const sections = [
   { label: 'Settings', href: '/settings', icon: Settings },
 ] as const
 
+const desktopNavigationQuery = '(min-width: 769px)'
+function subscribeToNavigationLayout(onChange: () => void) {
+  const query = window.matchMedia(desktopNavigationQuery)
+  query.addEventListener('change', onChange)
+  return () => query.removeEventListener('change', onChange)
+}
+const desktopNavigation = () => window.matchMedia(desktopNavigationQuery).matches
+const serverNavigation = () => true
+
 function TrainingNavigation({ pathname }: { pathname: string }) {
   const active =
     pathname === '/plans' ||
@@ -36,7 +45,13 @@ function TrainingNavigation({ pathname }: { pathname: string }) {
     pathname.startsWith('/training/') ||
     pathname === '/goals' ||
     pathname.startsWith('/goals/')
-  const [expanded, setExpanded] = useState(active)
+  const desktop = useSyncExternalStore(
+    subscribeToNavigationLayout,
+    desktopNavigation,
+    serverNavigation,
+  )
+  const [expandedOverride, setExpanded] = useState<boolean | null>(null)
+  const expanded = expandedOverride ?? (active && desktop)
   const trigger = useRef<HTMLButtonElement>(null)
   const router = useRouter()
   const { requestLeave } = useNavigationGuard()
@@ -103,8 +118,17 @@ function TrainingNavigation({ pathname }: { pathname: string }) {
                     : undefined
                 }
                 onNavigate={(event) => {
-                  if (pathname !== href && requestLeave(() => router.push(href)))
+                  if (
+                    pathname !== href &&
+                    requestLeave(() => {
+                      if (!desktop) setExpanded(false)
+                      router.push(href)
+                    })
+                  ) {
                     event.preventDefault()
+                    return
+                  }
+                  if (!desktop) setExpanded(false)
                 }}
               >
                 <Icon size={18} strokeWidth={2} aria-hidden="true" focusable="false" />

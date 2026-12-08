@@ -1,5 +1,7 @@
 'use client'
 
+import { PlanReviewSkeleton, PlanSetupSkeleton } from './plan-wizard-skeleton'
+
 import { BackLink, BackButton } from '@/components/ui/BackLink'
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
@@ -834,6 +836,7 @@ function Wizard({
           />
         </div>
       )}
+      {operationPending && !state.setup && <PlanSetupSkeleton />}
       {assessment && (state.step !== 3 || assessment.status === 'blocked') && (
         <>
           <GoalFeasibilityFeedback assessment={assessment} />
@@ -889,6 +892,9 @@ function Wizard({
             />
           </details>
         </Card>
+      )}
+      {(operationPending || readingFile) && state.step === 2 && !validation?.valid && (
+        <PlanReviewSkeleton />
       )}
       {validation && !validation.valid && (
         <Card className={styles.stack}>

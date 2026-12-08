@@ -1,5 +1,7 @@
 'use client'
 
+import { Skeleton, SkeletonFields, SkeletonRegion } from '@/components/ui/Skeleton'
+
 import { useEffect, useRef, useState } from 'react'
 import { CalendarDays, Copy, Download, FileJson, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
@@ -427,6 +429,12 @@ export function PlanExportScreen({
           <Button loading={pending} onClick={() => void open()}>
             Start request
           </Button>
+          {pending && (
+            <SkeletonRegion label="Preparing training setup">
+              <Skeleton shape="value" />
+              <SkeletonFields count={4} />
+            </SkeletonRegion>
+          )}
         </Card>
       ) : (
         <>

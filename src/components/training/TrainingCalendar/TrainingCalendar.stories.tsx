@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { expect, userEvent, within } from 'storybook/test'
 import { ReadOnlyTrainingCalendar } from './read-only-calendar'
 import { calendarWorkouts, calendarWindow } from './TrainingCalendar.fixtures'
 
@@ -80,4 +81,18 @@ export const Mobile: Story = {
       </div>
     ),
   ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const group = canvas.getByRole('radiogroup', { name: 'Calendar view' })
+    const week = canvas.getByRole('radio', { name: 'Week' })
+    const month = canvas.getByRole('radio', { name: 'Month' })
+
+    await expect(week.getBoundingClientRect().top).toBe(month.getBoundingClientRect().top)
+    await expect(week.getBoundingClientRect().right).toBeLessThanOrEqual(
+      month.getBoundingClientRect().left,
+    )
+    await expect(group.scrollWidth).toBeLessThanOrEqual(group.clientWidth)
+    await userEvent.click(month)
+    await expect(month).toHaveAttribute('aria-checked', 'true')
+  },
 }

@@ -5,6 +5,8 @@ import { List, Plus, Scale } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { SectionHeading } from '@/components/ui/SectionHeading'
+import { ChartSkeleton } from '@/components/ui/Skeleton'
+import { LoadingState } from '@/components/ui/States'
 import {
   formatWeight,
   formatWeightDifference,
@@ -31,19 +33,9 @@ function dayNumber(date: string) {
   return Date.UTC(year, month - 1, day) / 86_400_000
 }
 
-function ChartPlaceholder({
-  children,
-  statusLabel,
-}: {
-  children: ReactNode
-  statusLabel?: string
-}) {
+function ChartPlaceholder({ children }: { children: ReactNode }) {
   return (
-    <div
-      className={`${styles.trend} ${styles.chartPlaceholder}`}
-      role={statusLabel ? 'status' : undefined}
-      aria-label={statusLabel}
-    >
+    <div className={`${styles.trend} ${styles.chartPlaceholder}`}>
       <div className={styles.trendBody}>
         <div aria-hidden="true" />
         <div className={styles.trendPlot}>{children}</div>
@@ -208,7 +200,7 @@ export function WeightHistoryPanel({
       setChartError('')
       try {
         const response = await fetch(`/api/athlete/weight?view=chart&period=${period}`, {
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         })
         if (!response.ok) throw new Error('Loading failed')
         const data: { items: WeightReading[] } = await response.json()
@@ -280,18 +272,20 @@ export function WeightHistoryPanel({
                 </strong>
                 <p>Latest recorded weight</p>
               </div>
-              {!chartPending && !chartError && trend && trend.changeKg !== null && (
-                <div className={styles.periodChange}>
-                  <strong>{formatWeightDifference(trend.changeKg, system)}</strong>
-                  <span>Over the selected period</span>
-                </div>
+              {chartPending ? (
+                <LoadingState label="Updating weight chart" />
+              ) : (
+                !chartError &&
+                trend &&
+                trend.changeKg !== null && (
+                  <div className={styles.periodChange}>
+                    <strong>{formatWeightDifference(trend.changeKg, system)}</strong>
+                    <span>Over the selected period</span>
+                  </div>
+                )
               )}
             </div>
-            {chartPending || !trend ? (
-              <ChartPlaceholder statusLabel="Loading chart">
-                <span className={styles.chartSpinner} aria-hidden="true" />
-              </ChartPlaceholder>
-            ) : chartError ? (
+            {chartError ? (
               <ChartPlaceholder>
                 <div className={styles.loadError} role="alert">
                   <p>{chartError}</p>
@@ -300,8 +294,12 @@ export function WeightHistoryPanel({
                   </Button>
                 </div>
               </ChartPlaceholder>
+            ) : !trend ? (
+              <ChartSkeleton label="Loading weight chart" />
             ) : (
-              trend.chart
+              <div role="region" aria-label="Weight trend" aria-busy={chartPending || undefined}>
+                {trend.chart}
+              </div>
             )}
           </div>
           <div className={styles.recentHeading}>

@@ -1,5 +1,7 @@
 'use client'
 
+import { InlineSkeleton } from '@/components/ui/Skeleton'
+
 import { BackLink } from '@/components/ui/BackLink'
 
 import { useState } from 'react'
@@ -192,14 +194,14 @@ export function ActivityMatching({
         <SectionHeading icon={Link2} title="Saved Garmin activity" />
         <p>
           <time dateTime={data.startedAt}>
-            {timezone ? formatLocalDateTime(data.startedAt, timezone) : 'Loading local time…'}
+            {timezone ? formatLocalDateTime(data.startedAt, timezone) : <InlineSkeleton />}
           </time>{' '}
           · Athlete-local date: {formatLocalDate(data.localDate, 'en-US')} ({data.timezone})
         </p>
         <p className={styles.muted}>
           Garmin · {data.sourceRecordType} · Activity ID: {data.externalActivityId ?? 'Unavailable'}{' '}
           · Imported:{' '}
-          {timezone ? formatLocalDateTime(data.importedAt, timezone) : 'Loading local time…'}
+          {timezone ? formatLocalDateTime(data.importedAt, timezone) : <InlineSkeleton />}
         </p>
         <p>
           Distance: {value(data.actual.distanceMeters, 'm')} · Timer:{' '}

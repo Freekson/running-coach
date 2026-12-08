@@ -28,12 +28,13 @@ it('reloads and recovers Dashboard after a preference change between its data an
   )
   try {
     await act(async () => root.render(scene('UTC')))
-    expect(host.textContent).toContain('Loading dashboard')
+    expect(host.querySelector('main [aria-busy="true"]')).not.toBeNull()
+    expect(host.querySelector('[aria-hidden="true"]')).not.toBeNull()
     expect(refresh).toHaveBeenCalledOnce()
     await act(async () => root.render(scene('Asia/Tokyo')))
     expect(host.querySelector('h1')).not.toBeNull()
     expect(host.querySelector('time')?.textContent).toContain('Jan 1, 2027')
-    expect(host.textContent).not.toContain('Loading dashboard')
+    expect(host.querySelector('main [aria-busy="true"]')).toBeNull()
     expect(refresh).toHaveBeenCalledOnce()
   } finally {
     await act(async () => root.unmount())

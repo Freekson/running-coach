@@ -320,27 +320,6 @@
   place-items: center;
 }
 
-.chartSpinner {
-  width: 28px;
-  height: 28px;
-  border: 3px solid var(--color-border-strong);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: chartSpin 0.8s linear infinite;
-}
-
-@keyframes chartSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chartSpinner {
-    animation-duration: 2s;
-  }
-}
-
 .loadError {
   display: grid;
   justify-items: start;

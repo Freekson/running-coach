@@ -27,6 +27,7 @@ import {
   type IncrementalSyncSnapshot,
 } from '@/lib/garmin-incremental-sync'
 import { formatLocalDay, formatLocalTime } from '@/lib/local-time'
+import { InlineSkeleton } from '@/components/ui/Skeleton'
 import { useClientReady } from '@/lib/use-client-ready'
 import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import styles from './garmin-sync-panel.module.scss'
@@ -100,9 +101,11 @@ export function GarminSyncPanel({
   const busy = operation !== null || active
   const waiting = Boolean(operation?.waitingUntil)
   const localTime = (value: string) =>
-    ready
-      ? `${formatLocalDay(value, timezone ?? undefined)}, ${formatLocalTime(value, timezone ?? undefined)}`
-      : 'Loading local time…'
+    ready ? (
+      `${formatLocalDay(value, timezone ?? undefined)}, ${formatLocalTime(value, timezone ?? undefined)}`
+    ) : (
+      <InlineSkeleton />
+    )
 
   useEffect(
     () => () => {
@@ -280,7 +283,8 @@ export function GarminSyncPanel({
           </div>
           {lastTime && (
             <p>
-              {`${successfulTimes.length === 3 ? 'Last sync' : 'Last stream sync'}: ${localTime(lastTime)}`}
+              {successfulTimes.length === 3 ? 'Last sync' : 'Last stream sync'}:{' '}
+              {localTime(lastTime)}
               {!busy && failed > 0
                 ? ` · ${failed} ${failed === 1 ? 'stream failed' : 'streams failed'}`
                 : ''}
@@ -389,7 +393,7 @@ export function GarminSyncPanel({
                     </summary>
                     <p>
                       {explanation(stream)}
-                      {stream.retryAt ? ` Retry after ${localTime(stream.retryAt)}.` : ''}
+                      {stream.retryAt && <> Retry after {localTime(stream.retryAt)}.</>}
                       {stream.reason === 'CONNECTION_ERROR' && (
                         <>
                           {' '}
@@ -405,8 +409,8 @@ export function GarminSyncPanel({
                   <span
                     className={`${styles.status} ${tone}`}
                     title={
-                      waiting && operation?.waitingUntil
-                        ? `Resumes after ${localTime(operation.waitingUntil)} while Dashboard stays open.`
+                      waiting && operation?.waitingUntil && ready
+                        ? `Resumes after ${formatLocalDay(operation.waitingUntil, timezone ?? undefined)}, ${formatLocalTime(operation.waitingUntil, timezone ?? undefined)} while Dashboard stays open.`
                         : undefined
                     }
                   >

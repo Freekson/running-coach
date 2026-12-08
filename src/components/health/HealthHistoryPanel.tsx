@@ -1,5 +1,7 @@
 'use client'
 
+import { HealthHistorySkeleton } from './health-history-skeleton'
+
 import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { CalendarDays, ChartNoAxesCombined, HeartPulse, Moon } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
@@ -587,8 +589,7 @@ export function HealthHistoryPanel({
     : null
   const scoreAverage = sleepTrend.sleepScoreAverage
   const sleepAverage = sleepTrend.sleepAverage
-  if (!preferredTimezone && !athleteTimezone)
-    return <div role="status">Loading health history…</div>
+  if (!preferredTimezone && !athleteTimezone) return <HealthHistorySkeleton />
   return (
     <div className={styles.history}>
       <Card as="section" className={styles.trendCard} aria-labelledby="sleep-history-heading">

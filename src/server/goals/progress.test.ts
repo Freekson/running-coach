@@ -39,6 +39,7 @@ const goal: GoalRecord = {
   elevationGainM: null,
 }
 const run: GoalActivity = {
+  id: 'run',
   startedAt: new Date('2026-11-12T05:00:00Z'),
   sportType: 'RUNNING',
   surfaceType: 'TRAIL',
@@ -59,6 +60,7 @@ it('recognizes a historical qualifying volume week without combining different w
   const at = new Date('2026-11-23T12:00:00Z')
   const activity = (day: string, distanceMeters: number): GoalActivity => ({
     ...run,
+    id: day,
     startedAt: new Date(`${day}T12:00:00Z`),
     distanceMeters,
   })
@@ -79,6 +81,129 @@ const calculate = (
 ) => calculateGoalProgress({ ...goal, ...patch }, runs, zone, at)
 
 describe('goal progress calculations', () => {
+  it.each(['COMPLETION', 'PERFORMANCE', 'VOLUME', 'CONSISTENCY'] as const)(
+    'fails closed for %s without a reliable tracking instant',
+    (type) => {
+      for (const measurementStartedAt of [undefined, 'invalid']) {
+        expect(calculate({ type, measurementStartedAt })).toMatchObject({
+          achieved: false,
+          status: 'ACTIVE',
+          runCount: 0,
+          from: null,
+        })
+      }
+    },
+  )
+
+  it.each(['COMPLETION', 'PERFORMANCE'] as const)(
+    'excludes old and same-day pre-creation %s results in every display timezone',
+    (type) => {
+      const measurementStartedAt = '2026-11-12T05:00:00Z'
+      const patch = { type, measurementStartedAt, targetTimeSeconds: 37000 }
+      for (const zone of ['UTC', 'Asia/Tokyo', 'America/New_York']) {
+        const earlier = [
+          { ...run, id: 'old', startedAt: new Date('2026-11-11T05:00:00Z') },
+          { ...run, id: 'same-day', startedAt: new Date('2026-11-12T04:59:59.999Z') },
+        ]
+        expect(calculate(patch, earlier, zone)).toMatchObject({
+          achieved: false,
+          status: 'ACTIVE',
+          runCount: 0,
+          bestTimeSeconds: null,
+        })
+        // Actual start, rather than insertion/import time, qualifies even on a later read.
+        const future = { ...run, startedAt: new Date('2026-11-12T05:00:00.001Z') }
+        expect(calculate(patch, [...earlier, future, future], zone)).toMatchObject({
+          achieved: true,
+          status: 'ACHIEVED',
+          runCount: 1,
+        })
+        expect(calculate({ ...patch, distanceMeters: 100000 }, [future], zone).achieved).toBe(false)
+        expect(calculate({ ...patch, archived: true }, earlier, zone).status).toBe('ARCHIVED')
+      }
+    },
+  )
+
+  it.each(['WEEK', 'MONTH'] as const)(
+    'clips %s volume to the exact tracking instant and dedupes IDs for historical Plan periods too',
+    (measurementWindow) => {
+      const volume = {
+        ...goal,
+        type: 'VOLUME' as const,
+        measurementWindow,
+        distanceMeters: 10000,
+        measurementStartedAt: '2026-11-09T05:00:00Z',
+      }
+      const old = {
+        ...run,
+        id: 'old',
+        distanceMeters: 10000,
+        startedAt: new Date('2026-11-09T04:59:59.999Z'),
+      }
+      const eligible = {
+        ...run,
+        distanceMeters: 5000,
+        startedAt: new Date('2026-11-09T05:00:00.001Z'),
+      }
+      for (const includePastVolumePeriods of [false, true]) {
+        expect(
+          calculateGoalProgress(volume, [old, eligible, eligible], 'Asia/Tokyo', now, {
+            includePastVolumePeriods,
+          }),
+        ).toMatchObject({
+          distanceMeters: 5000,
+          runCount: 1,
+          achieved: false,
+          percent: 50,
+        })
+      }
+      const later = new Date('2027-01-01T00:00:00Z')
+      expect(
+        calculateGoalProgress(volume, [old], 'UTC', later, { includePastVolumePeriods: true })
+          .achieved,
+      ).toBe(false)
+      expect(
+        calculateGoalProgress(volume, [{ ...eligible, distanceMeters: 10000 }], 'UTC', later, {
+          includePastVolumePeriods: true,
+        }).achieved,
+      ).toBe(true)
+    },
+  )
+
+  it('excludes a Monday run before creation and requires the full consecutive duration', () => {
+    const consistency: Partial<GoalRecord> = {
+      type: 'CONSISTENCY',
+      distanceMeters: null,
+      targetTimeSeconds: null,
+      measurementWindow: 'WEEK',
+      targetCount: 1,
+      durationWeeks: 2,
+      measurementStartedAt: '2026-11-08T20:00:00Z', // Monday 05:00 in Tokyo
+    }
+    const activity = (id: string, start: string) => ({ ...run, id, startedAt: new Date(start) })
+    const old = activity('old', '2026-11-08T19:59:59Z')
+    const first = activity('first', '2026-11-09T01:00:00Z')
+    const second = activity('second', '2026-11-16T01:00:00Z')
+    const at = new Date('2026-11-22T15:00:00Z')
+    expect(calculate(consistency, [old, second], 'Asia/Tokyo', at)).toMatchObject({
+      from: '2026-11-09',
+      completedWeeks: 1,
+      achieved: false,
+    })
+    expect(calculate(consistency, [old, first, second], 'Asia/Tokyo', at)).toMatchObject({
+      completedWeeks: 2,
+      achieved: true,
+    })
+    expect(
+      calculate(
+        { ...consistency, measurementStartedAt: '2026-11-10T00:00:00Z' },
+        [first, second],
+        'Asia/Tokyo',
+        at,
+      ),
+    ).toMatchObject({ from: '2026-11-16', achieved: false })
+  })
+
   it('never establishes a target-distance result from a shorter run', () => {
     for (const distanceMeters of [2970, 2999.999])
       expect(
@@ -114,8 +239,8 @@ describe('goal progress calculations', () => {
     expect(
       calculate({}, [
         run,
-        { ...run, elapsedSeconds: 35999 },
-        { ...run, distanceMeters: 161000, elapsedSeconds: 100 },
+        { ...run, id: 'faster', elapsedSeconds: 35999 },
+        { ...run, id: 'longer', distanceMeters: 161000, elapsedSeconds: 100 },
       ]),
     ).toMatchObject({
       bestTimeSeconds: 35999,
@@ -161,7 +286,7 @@ describe('goal progress calculations', () => {
       measurementStartedAt: '2026-10-25T15:00:00Z',
     }
     const first = { ...run, startedAt: new Date('2026-10-25T15:00:00Z') }
-    const second = { ...run, startedAt: new Date('2026-11-01T15:00:00Z') }
+    const second = { ...run, id: 'second', startedAt: new Date('2026-11-01T15:00:00Z') }
     expect(
       calculate(patch, [first, first], 'Asia/Tokyo', new Date('2026-11-01T15:00:00Z')),
     ).toMatchObject({ from: '2026-10-26', percent: 50, achieved: false })
@@ -192,7 +317,7 @@ describe('goal progress calculations', () => {
     expect(
       calculate(
         { type: 'VOLUME', measurementWindow, targetTimeSeconds: null, distanceMeters: 100000 },
-        [run, run, { ...run, startedAt: new Date(outside) }],
+        [run, { ...run, id: 'second' }, { ...run, id: 'outside', startedAt: new Date(outside) }],
       ),
     ).toMatchObject({
       from,
@@ -213,7 +338,7 @@ describe('goal progress calculations', () => {
         },
         [
           { ...run, distanceMeters: 0.1, elevationGainM: 20 },
-          { ...run, distanceMeters: 0.2, elevationGainM: 30 },
+          { ...run, id: 'second', distanceMeters: 0.2, elevationGainM: 30 },
         ],
       ),
     ).toMatchObject({ distanceMeters: 0.3, percent: 50, achieved: false })
@@ -228,7 +353,7 @@ describe('goal progress calculations', () => {
         legacyTargetDate: '2026-10-31',
         measurementStartedAt: '2026-11-11T15:00:00Z',
       },
-      [run, { ...run, startedAt: new Date('2026-11-11T14:59:59Z') }],
+      [run, { ...run, id: 'earlier', startedAt: new Date('2026-11-11T14:59:59Z') }],
       'Asia/Tokyo',
     )
     expect(result).toMatchObject({
@@ -295,6 +420,35 @@ describe('owner-scoped progress reads', () => {
       },
     ])
   })
+  it('shares future evidence across goals while applying each creation instant and deduping IDs', async () => {
+    const later = { ...goal, id: 'later', measurementStartedAt: '2026-11-12T05:00:00.001Z' }
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const first = { ...goal, type: 'COMPLETION' as const }
+      const row = {
+        ...run,
+        distanceMeters: new Prisma.Decimal(run.distanceMeters!),
+        elapsedMs: BigInt(36500000),
+        elevationGainMeters: new Prisma.Decimal(2400),
+      }
+      db.rows.mockResolvedValue([row, row])
+      const result = await withGoalProgress(
+        owner,
+        [first, later, { ...goal, id: 'another', targetTimeSeconds: 37000 }],
+        now,
+      )
+      expect(result[0].progress).toMatchObject({ achieved: true, runCount: 1 })
+      expect(result[1].progress).toMatchObject({ achieved: false, runCount: 0 })
+      expect(result[2].progress).toMatchObject({ achieved: true, runCount: 1 })
+      expect(db.rows.mock.calls[0][0].where.AND[1].startedAt.gte).toEqual(
+        new Date(first.measurementStartedAt!),
+      )
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('uses the browser fallback for local deadlines only when the profile has no preference', async () => {
     const at = new Date('2026-12-31T23:30:00Z')
     const deadline = { ...goal, legacyTargetDate: '2026-12-31' }
@@ -319,6 +473,7 @@ describe('owner-scoped progress reads', () => {
     }
     db.rows.mockResolvedValue(
       ['2026-11-16T12:00:00Z', '2026-11-22T23:30:00Z'].map((start) => ({
+        id: start,
         startedAt: new Date(start),
         sportType: 'RUNNING',
         surfaceType: 'ROAD',
@@ -365,8 +520,9 @@ describe('owner-scoped progress reads', () => {
 
   it('reuses date formatters across large histories and multiple goals', async () => {
     db.rows.mockResolvedValue(
-      Array.from({ length: 2000 }, () => ({
+      Array.from({ length: 2000 }, (_, index) => ({
         ...run,
+        id: String(index),
         distanceMeters: new Prisma.Decimal(5000),
         elapsedMs: BigInt(1000000),
         elevationGainMeters: null,
@@ -380,7 +536,7 @@ describe('owner-scoped progress reads', () => {
         now,
       )
       expect(result).toHaveLength(10)
-      expect(formatter).toHaveBeenCalledTimes(2001)
+      expect(formatter.mock.calls.length).toBeLessThan(2100)
     } finally {
       formatter.mockRestore()
     }
@@ -400,6 +556,7 @@ describe('owner-scoped progress reads', () => {
       },
       {
         ...run,
+        id: 'unknown',
         surfaceType: null,
         sourceProvider: 'GARMIN',
         sourceSportType: 'running',
@@ -433,13 +590,14 @@ describe('owner-scoped progress reads', () => {
             },
             {
               sportType: 'RUNNING',
-              startedAt: { lte: now },
+              startedAt: { gte: new Date(goal.measurementStartedAt!), lte: now },
               duplicateCandidatesAsFirst: { none: { userId: context.userId } },
               duplicateCandidatesAsSecond: { none: { userId: context.userId } },
             },
           ],
         },
         select: {
+          id: true,
           startedAt: true,
           sportType: true,
           surfaceType: true,

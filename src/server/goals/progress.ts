@@ -12,12 +12,18 @@ import { recordedActivitySurface } from '@/server/activity/surface'
 import { getPrismaClient } from '@/server/db/client'
 
 export type GoalActivity = {
+  id: string
   startedAt: Date
   sportType: string
   surfaceType: string | null
   distanceMeters: number | null
   elapsedSeconds: number | null
   elevationGainM: number | null
+}
+
+function trackingStart(goal: GoalRecord): Date | null {
+  const start = goal.measurementStartedAt ? new Date(goal.measurementStartedAt) : null
+  return start && Number.isFinite(start.getTime()) ? start : null
 }
 
 function goalWindow(goal: GoalRecord, today: string, timezone: string) {
@@ -28,14 +34,13 @@ function goalWindow(goal: GoalRecord, today: string, timezone: string) {
     from = addHealthDays(through, -((weekday + 6) % 7))
   } else if (goal.measurementWindow === 'MONTH') from = `${through.slice(0, 7)}-01`
   else if (goal.measurementWindow === 'YEAR') from = `${through.slice(0, 4)}-01-01`
-  const anchor =
-    (goal.type === 'VOLUME' || goal.type === 'CONSISTENCY') && goal.measurementStartedAt
-      ? healthLocalDay(goal.measurementStartedAt, timezone)
-      : today
+  const start = trackingStart(goal)
+  if (!start) return { from: null, through }
+  const anchor = healthLocalDay(start.toISOString(), timezone)
   if (goal.type === 'CONSISTENCY') {
     const weekday = new Date(`${anchor}T00:00:00Z`).getUTCDay()
     from = addHealthDays(anchor, (8 - weekday) % 7)
-  } else if (goal.type === 'VOLUME') from = from && from > anchor ? from : anchor
+  } else from = from && from > anchor ? from : anchor
   return { from, through }
 }
 
@@ -47,8 +52,13 @@ function prepareActivities(activities: readonly GoalActivity[], timezone: string
     month: '2-digit',
     day: '2-digit',
   })
+  const seen = new Set<string>()
   return activities
-    .filter((activity) => activity.sportType === 'RUNNING' && activity.startedAt <= now)
+    .filter((activity) => {
+      if (seen.has(activity.id)) return false
+      seen.add(activity.id)
+      return activity.sportType === 'RUNNING' && activity.startedAt <= now
+    })
     .map((activity) => {
       const parts = formatter.formatToParts(activity.startedAt)
       const part = (type: string) => parts.find((entry) => entry.type === type)?.value
@@ -69,6 +79,7 @@ function calculatePreparedProgress(
   today: string,
 ): GoalProgress {
   const { from, through } = goalWindow(goal, today, timezone)
+  const start = trackingStart(goal)
   let distanceMeters = 0
   let elevationGainM = 0
   let runCount = 0
@@ -77,6 +88,9 @@ function calculatePreparedProgress(
   let completed = false
   const weeklyRuns = new Map<string, Set<string>>()
   for (const activity of activities) {
+    // Missing legacy evidence must never imply success. Compare actual UTC instants,
+    // including for Monday/same-day runs and historical-period Plan evaluation.
+    if (!start || activity.startedAt < start) continue
     if (activity.date > through || (from !== null && activity.date < from)) continue
     if (goal.surface !== 'ANY' && activity.surfaceType !== goal.surface) {
       if (activity.surfaceType === null) surfaceUnknownRunCount++
@@ -239,23 +253,16 @@ export async function withGoalProgress(
       ? timezoneSchema.parse(options.measurementTimezone)
       : resolveAthleteTimezone(profile?.preferredTimezone, browserTimezone)
   const today = healthLocalDay(now.toISOString(), timezone)
-  const windows = goals.map((goal) => ({
-    ...goalWindow(goal, today, timezone),
-    ...(goal.type === 'VOLUME' && options.includePastVolumePeriods
-      ? {
-          from: goal.measurementStartedAt
-            ? healthLocalDay(goal.measurementStartedAt, timezone)
-            : today,
-        }
-      : {}),
-  }))
-  const from = windows.some((window) => window.from === null)
-    ? null
-    : windows.reduce((first, window) => (window.from! < first ? window.from! : first), today)
-  const through = windows.reduce(
-    (last, window) => (window.through > last ? window.through : last),
-    windows[0].through,
-  )
+  const starts = goals.map((goal) => {
+    const start = trackingStart(goal)
+    if (!start) return now
+    if (goal.type === 'COMPLETION' || goal.type === 'PERFORMANCE') return start
+    if (goal.type === 'VOLUME' && options.includePastVolumePeriods) return start
+    const { from } = goalWindow(goal, today, timezone)
+    const calendarStart = from ? activityDayBoundary(from, timezone) : start
+    return calendarStart > start ? calendarStart : start
+  })
+  const from = new Date(Math.min(...starts.map((start) => start.getTime())))
   const rows = await prisma.activity.findMany({
     where: {
       AND: [
@@ -263,11 +270,8 @@ export async function withGoalProgress(
         {
           sportType: 'RUNNING',
           startedAt: {
-            ...(from ? { gte: activityDayBoundary(from, timezone) } : {}),
+            gte: from,
             lte: now,
-            ...(through < today
-              ? { lt: activityDayBoundary(addHealthDays(through, 1), timezone) }
-              : {}),
           },
           duplicateCandidatesAsFirst: { none: { userId } },
           duplicateCandidatesAsSecond: { none: { userId } },
@@ -275,6 +279,7 @@ export async function withGoalProgress(
       ],
     },
     select: {
+      id: true,
       startedAt: true,
       sportType: true,
       surfaceType: true,
@@ -287,6 +292,7 @@ export async function withGoalProgress(
   })
   const activities = prepareActivities(
     rows.map((row): GoalActivity => ({
+      id: row.id,
       startedAt: row.startedAt,
       sportType: row.sportType,
       // Recognize recorded subtypes on legacy rows without rewriting stored data.

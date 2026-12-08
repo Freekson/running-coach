@@ -76,6 +76,37 @@ const progress: GoalProgress = {
   planCoverage: 'UNAVAILABLE',
 }
 
+it.each(['COMPLETION', 'PERFORMANCE'] as const)(
+  'shows a new %s goal as Active while awaiting a post-creation run',
+  async (type) => {
+    await act(async () =>
+      root.render(
+        <GoalsScreen
+          goals={[
+            {
+              ...goal,
+              type,
+              progress: {
+                ...progress,
+                from: '2026-11-14',
+                runCount: 0,
+                bestTimeSeconds: null,
+              },
+            },
+          ]}
+          onSave={vi.fn()}
+          onArchive={vi.fn()}
+        />,
+      ),
+    )
+    expect(host.querySelector('article .badge--info')?.textContent).toBe('Active')
+    expect(host.textContent).toContain('Awaiting a qualifying run started after goal creation')
+    expect(host.textContent).not.toContain('All recorded history')
+    expect(host.textContent).not.toContain('Qualifying run recorded')
+    expect(host.textContent).toContain('2026')
+  },
+)
+
 it('groups overdue with active, exposes achieved and archived tabs, and keeps actions in every footer', async () => {
   const goals: GoalView[] = [
     { ...goal, id: 'active', name: 'Active trail', progress },

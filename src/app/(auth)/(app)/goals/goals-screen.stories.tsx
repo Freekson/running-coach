@@ -9,7 +9,7 @@ import { goalInput } from './goal-view'
 const progress: GoalProgress = {
   status: 'ACTIVE',
   timezone: 'Europe/Kyiv',
-  from: null,
+  from: '2026-11-01',
   through: '2026-11-14',
   daysRemaining: 121,
   distanceMeters: 0,

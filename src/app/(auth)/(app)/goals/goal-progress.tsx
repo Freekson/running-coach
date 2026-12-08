@@ -93,7 +93,7 @@ export function GoalProgressContent({ goal }: { goal: GoalView }) {
           </div>
           <p className={styles.progressNote}>
             {progress.bestTimeSeconds === null
-              ? 'Awaiting a qualifying run'
+              ? 'Awaiting a qualifying run started after goal creation'
               : targetSeconds === null
                 ? 'Set a target time to measure achievement'
                 : progress.achieved
@@ -107,21 +107,20 @@ export function GoalProgressContent({ goal }: { goal: GoalView }) {
             <strong>{progress.achieved ? 'Completed' : 'Not completed'}</strong>
           </p>
           <p className={styles.progressNote}>
-            {progress.achieved ? 'Qualifying run recorded' : 'Awaiting a qualifying run'}
+            {progress.achieved
+              ? 'Qualifying run recorded'
+              : 'Awaiting a qualifying run started after goal creation'}
           </p>
         </>
       )}
       <p className={styles.window}>
-        {progress.from && progress.from > progress.through ? (
+        {!progress.from ? (
+          <>Tracking start unavailable</>
+        ) : progress.from > progress.through ? (
           <>Measurement starts {formatLocalDate(progress.from, locale)}</>
         ) : (
           <>
-            {progress.from !== progress.through && (
-              <>
-                {progress.from ? formatLocalDate(progress.from, locale) : 'All recorded history'}{' '}
-                –{' '}
-              </>
-            )}
+            {progress.from !== progress.through && <>{formatLocalDate(progress.from, locale)} – </>}
             {formatLocalDate(progress.through, locale)}
           </>
         )}

@@ -67,6 +67,7 @@ export type GoalInput = z.infer<typeof goalInputSchema>
 export type GoalRecord = GoalInput & {
   id: string
   archived: boolean
+  // Server-derived immutable Goal.createdAt; absent legacy boundaries cannot establish success.
   measurementStartedAt?: string
   legacyTargetDate?: string | null
   needsMeasurementRepair?: boolean

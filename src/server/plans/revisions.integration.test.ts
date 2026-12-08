@@ -1221,6 +1221,20 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
         distanceMeters: type === 'VOLUME' ? 50000 : 10000,
         elapsedMs: BigInt(2900000),
       }
+      const historic = await prisma.activity.create({
+        data: {
+          ...activityData,
+          userId: owner.userId,
+          startedAt: new Date('2026-11-29T23:59:59.999Z'),
+        },
+      })
+      // Correct pre-patch false lifecycle metadata without rewriting approved history.
+      await prisma.trainingPlan.update({
+        where: { id: revision.planId },
+        data: { status: 'COMPLETED', completionSource: 'AUTO', endedAt: new Date() },
+      })
+      expect((await getTrainingPlan(owner, revision.planId)).status).toBe('ACTIVE')
+      expect(await getPlanRevision(owner, revision.planId, revision.id)).toEqual(before)
       const foreign = await prisma.activity.create({
         data: { ...activityData, userId: other.userId },
       })
@@ -1259,7 +1273,9 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       ).toBe(0)
       await prisma.activity.update({ where: { id: activity.id }, data: { distanceMeters: 1000 } })
       expect((await getTrainingPlan(owner, revision.planId)).status).toBe('ACTIVE')
-      await prisma.activity.deleteMany({ where: { id: { in: [activity.id, foreign.id] } } })
+      await prisma.activity.deleteMany({
+        where: { id: { in: [activity.id, foreign.id, historic.id] } },
+      })
     },
   )
 

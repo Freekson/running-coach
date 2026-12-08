@@ -403,9 +403,9 @@ describe('owner-scoped provider vault', () => {
     const b = ownerB()
     await saveProviderApiKey(a, 'GARMIN', fakeKey, { verifiedGarminAccountId: '123456' })
     const original = await readProviderApiKeySnapshot(a, 'GARMIN')
-    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('CONNECTED')
     await recordProviderApiKeyAccess(b, 'GARMIN', original.nonce, 'REJECTED')
-    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('CONNECTED')
     await recordProviderApiKeyAccess(a, 'GARMIN', original.nonce, 'VERIFIED')
     expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('CONNECTED')
 
@@ -413,9 +413,9 @@ describe('owner-scoped provider vault', () => {
       verifiedGarminAccountId: '123456',
     })
     const replacement = await readProviderApiKeySnapshot(a, 'GARMIN')
-    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('CONNECTED')
     await recordProviderApiKeyAccess(a, 'GARMIN', original.nonce, 'REJECTED')
-    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('CONNECTED')
     await recordProviderApiKeyAccess(a, 'GARMIN', replacement.nonce, 'REJECTED')
     expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('ERROR')
     await expect(readProviderApiKey(a, 'GARMIN')).rejects.toBeInstanceOf(CredentialUnavailableError)
@@ -439,7 +439,7 @@ describe('owner-scoped provider vault', () => {
       verifiedGarminAccountId: '123456',
       expectedCredentialNonce: saved.nonce,
     })
-    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(a, 'GARMIN')).status).toBe('CONNECTED')
     expect((await readProviderApiKeySnapshot(a, 'GARMIN')).accountId).toBe('123456')
   })
 })

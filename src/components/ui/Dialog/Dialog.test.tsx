@@ -61,6 +61,56 @@ it('keeps body content separate from the header and footer in body-scroll mode',
   expect(dialog.querySelector('header')?.textContent).toBe('Long request')
 })
 
+it('wraps Tab in both directions and skips disabled controls', () => {
+  const rect = new DOMRect(0, 0, 100, 40)
+  const visible = vi
+    .spyOn(HTMLElement.prototype, 'getClientRects')
+    .mockReturnValue(
+      Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) }),
+    )
+  try {
+    act(() =>
+      root.render(
+        <Dialog
+          open
+          title="Connection"
+          onClose={vi.fn()}
+          actions={
+            <>
+              <button id="last">Connect</button>
+              <button disabled>Unavailable</button>
+            </>
+          }
+        >
+          <input aria-label="API key" />
+        </Dialog>,
+      ),
+    )
+    const first = host.querySelector<HTMLButtonElement>('[aria-label="Close dialog"]')!
+    const last = host.querySelector<HTMLButtonElement>('#last')!
+    last.focus()
+    act(() =>
+      last.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      ),
+    )
+    expect(document.activeElement).toBe(first)
+    act(() =>
+      first.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    )
+    expect(document.activeElement).toBe(last)
+  } finally {
+    visible.mockRestore()
+  }
+})
+
 function pointer(
   target: Element,
   type: 'pointerdown' | 'pointerup',

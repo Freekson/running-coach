@@ -9,11 +9,13 @@ function DialogExample({
   loading = false,
   success = false,
   scrollBody = false,
+  longContent = true,
 }: {
   destructive?: boolean
   loading?: boolean
   success?: boolean
   scrollBody?: boolean
+  longContent?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(loading)
@@ -74,6 +76,7 @@ function DialogExample({
               : 'Dialog content can contain forms and other controls.'}
           </p>
           {scrollBody &&
+            longContent &&
             Array.from({ length: 60 }, (_, index) => (
               <p key={index}>
                 Long content paragraph {index + 1}. The header and actions stay visible while this
@@ -90,6 +93,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 export const Ordinary: Story = {}
 export const ScrollingBody: Story = { args: { scrollBody: true } }
+export const ShortBody: Story = { args: { scrollBody: true, longContent: false } }
 export const Destructive: Story = { args: { destructive: true } }
 export const Success: Story = { args: { success: true } }
 export const Loading: Story = { args: { destructive: true, loading: true } }

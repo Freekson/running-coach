@@ -1,4 +1,4 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -76,7 +76,7 @@ it('saves and removes only a Garmin key through dialogs without displaying the s
     ok: true,
     json: async () => ({
       provider: 'GARMIN',
-      status: 'KEY_SAVED',
+      status: 'CONNECTED',
       createdAt: '2026-11-08T00:00:00.000Z',
       updatedAt: '2026-11-08T00:00:00.000Z',
     }),
@@ -92,14 +92,9 @@ it('saves and removes only a Garmin key through dialogs without displaying the s
   )
   expect(host.querySelector('input')).toBeNull()
   expect(host.textContent).not.toContain(key)
-  expect(host.textContent).toContain('Key saved')
-  expect(host.querySelector('[aria-label="Garmin Connect"] .badge')?.textContent).toBe(
-    'Not connected',
-  )
-  expect(host.textContent).toContain('Garmin account verified;')
-  expect(host.textContent).toContain('Choose streams below to import your data.')
-  expect(host.querySelector('.badge--success')).toBeNull()
-  expect(host.textContent).not.toContain('Connected')
+  expect(host.querySelector('[aria-label="Garmin Connect"] .badge')?.textContent).toBe('Connected')
+  expect(host.textContent).toContain('Garmin access verified.')
+  expect(host.textContent).not.toContain('Key saved')
   expect(button('Replace key')).toBeTruthy()
   expect(refresh).toHaveBeenCalledOnce()
   await act(async () => button('Disconnect').click())
@@ -264,15 +259,19 @@ it('imports only the selected stream and shows persisted date coverage', async (
   expect(host.querySelector('#garmin-import-help')).toBeNull()
   await act(async () => button('How it works').click())
   const help = host.querySelector('#garmin-import-help')
-  expect(help?.querySelectorAll('li')).toHaveLength(4)
+  expect(help?.closest('dialog')?.open).toBe(true)
+  expect(help?.querySelectorAll('section')).toHaveLength(4)
   expect(help?.textContent).toContain('Import continues automatically while Settings stays open.')
-  expect(help?.textContent).toContain('Resume import continues unchecked history.')
+  expect(help?.textContent).toContain(
+    'Resume import continues unchecked history from its saved checkpoint.',
+  )
   expect(help?.textContent).toContain('Retry failed dates checks only unresolved dates.')
   expect(help?.textContent).toContain('Reimport starts a new pass for that stream.')
-  expect(button('How it works').getAttribute('aria-expanded')).toBe('true')
-  await act(async () => button('How it works').click())
+  expect(button('How it works').getAttribute('aria-haspopup')).toBe('dialog')
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Close dialog"]')!.click(),
+  )
   expect(host.querySelector('#garmin-import-help')).toBeNull()
-  expect(button('How it works').getAttribute('aria-expanded')).toBe('false')
   const choices = host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
   expect(choices[2].disabled).toBe(false)
   await act(async () => choices[1].click())
@@ -368,7 +367,7 @@ it('offers historical activity summaries independently of recent sync with a lap
   expect(fetchMock).not.toHaveBeenCalled()
 })
 
-it('only offers stream details after they exist and opens newly available details closed', async () => {
+it('keeps empty stream disclosures disabled and enables newly available details closed', async () => {
   const empty: GarminImportStreamState = {
     streamId: 'daily_summary',
     status: 'not_started',
@@ -393,7 +392,10 @@ it('only offers stream details after they exist and opens newly available detail
   await act(async () =>
     root.render(<ProviderCredentials initial={connection} garminImports={[empty]} />),
   )
-  expect(host.querySelector('button[aria-label="Show Daily summaries details"]')).toBeNull()
+  const emptyDisclosure = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Show Daily summaries details"]',
+  )
+  expect(emptyDisclosure?.disabled).toBe(true)
   expect(host.querySelector('#garmin-daily_summary-details')).toBeNull()
 
   const withDetails: GarminImportStreamState = {
@@ -410,6 +412,7 @@ it('only offers stream details after they exist and opens newly available detail
   const expand = host.querySelector<HTMLButtonElement>(
     'button[aria-label="Show Daily summaries details"]',
   )
+  expect(expand?.disabled).toBe(false)
   expect(expand?.getAttribute('aria-expanded')).toBe('false')
   expect(host.querySelector('#garmin-daily_summary-details')).toBeNull()
   await act(async () => expand?.click())
@@ -440,7 +443,10 @@ it('animates the Importing status icon without adding an empty accordion', async
       />,
     ),
   )
-  expect(host.querySelector('button[aria-label="Show Daily summaries details"]')).toBeNull()
+  const disclosure = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Show Daily summaries details"]',
+  )
+  expect(disclosure?.disabled).toBe(true)
   expect(host.querySelector('[class*="statusSpinner"]')).not.toBeNull()
 })
 
@@ -578,7 +584,8 @@ it('waits longer after repeated import rate limits without another click', async
     })
   try {
     await act(async () => button('Import selected').click())
-    expect(host.textContent).toContain('Garmin import rate limit reached.')
+    expect(host.textContent).toContain('Waiting / backoff')
+    expect(host.textContent).not.toContain('Garmin import rate limit reached.')
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000)
     })
@@ -872,11 +879,12 @@ it('disables import actions and explains the retry time after Garmin 429', async
     }),
   })
   await act(async () => button('Resume import').click())
-  expect(host.textContent).toContain('Garmin import rate limit reached.')
+  expect(host.textContent).toContain('Waiting / backoff')
+  expect(host.textContent).not.toContain('Garmin import rate limit reached.')
   await act(async () => button('Stop import').click())
   expect(button('Resume import').disabled).toBe(true)
   expect(button('Retry failed dates').disabled).toBe(true)
-  expect(host.textContent).toContain('Try again after')
+  expect(host.textContent).toContain('Next attempt at')
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
@@ -923,10 +931,10 @@ it('keeps the retry time after Stop import when the in-flight request returns 42
   )
   expect(button('Resume import').disabled).toBe(true)
   expect(button('Retry failed dates').disabled).toBe(true)
-  expect(host.textContent).toContain('Try again after')
+  expect(host.textContent).toContain('Next attempt at')
 })
 
-it('uses Checking during a key save and keeps unverified persistence separate from Connected', async () => {
+it('uses Checking during a key save and shows verified Connected immediately', async () => {
   await openAdd()
   await enterKey(host.querySelector<HTMLInputElement>('input')!, 'synthetic-pending-key')
   let finish!: (response: Response) => void
@@ -946,11 +954,85 @@ it('uses Checking during a key save and keeps unverified persistence separate fr
   expect(button('Cancel').disabled).toBe(true)
   await act(async () =>
     finish(
-      Response.json({ provider: 'GARMIN', status: 'KEY_SAVED', createdAt: null, updatedAt: null }),
+      Response.json({ provider: 'GARMIN', status: 'CONNECTED', createdAt: null, updatedAt: null }),
     ),
   )
-  expect(card.querySelector('.badge')?.textContent).toBe('Not connected')
-  expect(card.textContent).toContain('access has not been checked')
+  expect(card.querySelector('.badge')?.textContent).toBe('Connected')
+  expect(card.textContent).toContain('Garmin access verified.')
   expect(card.textContent).toContain('Replace key')
   expect(card.textContent).toContain('Disconnect')
+})
+
+it.each(['invalid key', 'provider unavailable', 'network failure'])(
+  'reports a failed replacement (%s) and keeps the saved connection manageable',
+  async (failure) => {
+    await act(async () =>
+      root.render(
+        <ProviderCredentials
+          initial={{
+            provider: 'GARMIN',
+            status: 'CONNECTED',
+            createdAt: null,
+            updatedAt: null,
+          }}
+        />,
+      ),
+    )
+    await act(async () => button('Replace key').click())
+    await enterKey(host.querySelector<HTMLInputElement>('input')!, 'synthetic-candidate-key')
+    if (failure === 'network failure') fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+    else
+      fetchMock.mockResolvedValueOnce(
+        Response.json({}, { status: failure === 'invalid key' ? 400 : 422 }),
+      )
+    await act(async () =>
+      host
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+    )
+    const card = host.querySelector('[aria-label="Garmin Connect"]')!
+    expect(card.querySelector('.badge')?.textContent).toBe('Connection issue')
+    if (failure === 'network failure') {
+      expect(card.textContent).toContain('The save outcome could not be confirmed.')
+      expect(card.textContent).not.toContain('Your saved key has been kept.')
+    } else {
+      expect(card.textContent).toContain('Your saved key has been kept.')
+    }
+    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+    await act(async () => button('Cancel').click())
+    expect(card.querySelector('.badge')?.textContent).toBe('Connection issue')
+    expect(button('Replace key').disabled).toBe(false)
+    expect(button('Disconnect').disabled).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(host.textContent).not.toContain('synthetic-candidate-key')
+  },
+)
+
+it('updates a verified legacy connection immediately without importing a stream', async () => {
+  await act(async () =>
+    root.render(
+      <ProviderCredentials
+        initial={{
+          provider: 'GARMIN',
+          status: 'VERIFICATION_REQUIRED',
+          createdAt: null,
+          updatedAt: null,
+        }}
+      />,
+    ),
+  )
+  fetchMock.mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(
+    Response.json({
+      provider: 'GARMIN',
+      status: 'CONNECTED',
+      createdAt: null,
+      updatedAt: null,
+    }),
+  )
+  await act(async () => button('Verify saved key').click())
+  expect(host.querySelector('[aria-label="Garmin Connect"] .badge')?.textContent).toBe('Connected')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body).action).toBe('verify')
+  expect(fetchMock.mock.calls[1][0]).toBe('/api/integrations/garmin')
 })

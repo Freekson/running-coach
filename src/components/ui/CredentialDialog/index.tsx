@@ -37,6 +37,7 @@ export function CredentialDialog(props: CredentialDialogProps) {
       open
       title={props.title}
       description={props.description}
+      scroll="body"
       pending={props.pending}
       onClose={props.onClose}
       actions={

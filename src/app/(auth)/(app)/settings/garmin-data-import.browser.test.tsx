@@ -6,6 +6,7 @@ import type { GarminImportStreamState } from '@/lib/garmin-import-state'
 import { GarminDataImport } from './garmin-data-import'
 
 vi.mock('@/components/ui/Toast', () => ({ useToast: () => vi.fn() }))
+vi.mock('@/lib/use-athlete-timezone', () => ({ useAthleteTimezone: () => 'Asia/Tokyo' }))
 let host: HTMLDivElement
 let root: Root
 const base: GarminImportStreamState = {
@@ -29,6 +30,86 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+})
+
+it.each(['daily_summary', 'sleep', 'activities'] as const)(
+  'keeps one local next-attempt status for %s through import, backoff and resume',
+  async (streamId) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T08:00:00Z'))
+    const initial: GarminImportStreamState = {
+      ...base,
+      streamId,
+      status: 'paused',
+      nextDate: '2026-11-11',
+      checkedDays: 10,
+      totalDays: 100,
+      lastCheckedDate: '2026-11-12',
+    }
+    const waiting = {
+      ...initial,
+      status: 'waiting_retry',
+      errorCode: 'RATE_LIMITED',
+      retryAfter: '2026-12-08T08:01:00Z',
+    }
+    let respond!: (response: Response) => void
+    const network = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve
+          }),
+      )
+    vi.stubGlobal('fetch', network)
+    await act(async () => root.render(<GarminDataImport initial={[initial]} />))
+    const status = host.querySelector(`#garmin-${streamId}-retry-time`)!
+    await act(async () => button('Resume import').click())
+    expect(status.textContent).toBe('Importing while Settings stays open.')
+    await act(async () => respond(Response.json([waiting])))
+    expect(status.textContent).toContain('Next attempt at Dec 8, 2026, 17:01')
+    expect(host.textContent?.match(/Next attempt at/g)).toHaveLength(1)
+    expect(host.textContent).not.toContain('rate limit reached')
+    expect(host.textContent).not.toContain('Retrying automatically')
+    expect(host.textContent).not.toContain('Garmin is rate limiting')
+    expect(host.querySelector('progress')?.value).toBe(10)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(network).toHaveBeenCalledTimes(2)
+    expect(host.querySelector(`#garmin-${streamId}-retry-time`)).toBe(status)
+    expect(status.textContent).toBe('Importing while Settings stays open.')
+    await act(async () =>
+      respond(Response.json([{ ...initial, status: 'completed', nextDate: null }])),
+    )
+    expect(host.textContent).not.toContain('Next attempt at')
+  },
+)
+
+it('keeps an actionable provider error visible during a retry cooldown', async () => {
+  await act(async () =>
+    root.render(
+      <GarminDataImport
+        initial={[
+          {
+            ...base,
+            status: 'paused',
+            errorCode: 'INVALID_KEY',
+            nextDate: '2026-11-11',
+            retryAfter: new Date(Date.now() + 60_000).toISOString(),
+          },
+        ]}
+      />,
+    ),
+  )
+  expect(host.textContent).toContain('The Garmin key was rejected. Replace it to continue.')
+  expect(host.textContent).toContain('Next attempt at')
 })
 
 it('remembers stream expansion after remounting and keeps different users separate', async () => {
@@ -763,7 +844,7 @@ it('keeps reimport disabled during its own cooldown', async () => {
   await act(async () => button('Reimport Activities').click())
   expect(network).not.toHaveBeenCalled()
   expect(button('Reimport Activities').getAttribute('aria-describedby')).toBe(
-    'garmin-activities-reimport-retry-time',
+    'garmin-activities-retry-time',
   )
 })
 

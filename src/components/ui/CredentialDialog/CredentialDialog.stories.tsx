@@ -31,6 +31,9 @@ export const InvalidKey: Story = {
   args: { error: 'This key was rejected. Check your personal API key.' },
 }
 export const Checking: Story = { args: { pending: true } }
+export const Mobile: Story = {
+  globals: { viewport: { value: 'mobile1', isRotated: false } },
+}
 export const Garmin: Story = {
   args: {
     title: 'Connect Garmin',

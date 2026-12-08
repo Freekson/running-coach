@@ -83,9 +83,7 @@ function publicStatus(
       ? provider === 'GARMIN'
         ? !connection.externalAccountId
           ? 'VERIFICATION_REQUIRED'
-          : connection.lastSuccessAt === null
-            ? 'KEY_SAVED'
-            : 'CONNECTED'
+          : 'CONNECTED'
         : provider === 'INTERVALS' && connection.lastSuccessAt === null
           ? 'KEY_SAVED'
           : 'CONNECTED'

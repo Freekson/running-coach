@@ -48,4 +48,18 @@ describe('Garmin account identity', () => {
     })
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
+
+  it.each(['TimeoutError', 'TypeError'])(
+    'bounds verification without retrying a %s',
+    async (name) => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockRejectedValue(new DOMException('synthetic failure', name))
+      await expect(
+        verifyGarminApiKeyAccount('synthetic-key', { fetcher, now, timeoutMs: 100 }),
+      ).rejects.toMatchObject({ code: 'UNVERIFIABLE' })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(fetcher.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
+    },
+  )
 })

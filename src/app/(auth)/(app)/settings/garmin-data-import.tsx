@@ -27,6 +27,7 @@ import { z } from 'zod'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { Dialog } from '@/components/ui/Dialog'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import type { GarminImportStreamState, ImportStreamId } from '@/lib/garmin-import-state'
 import { useToast } from '@/components/ui/Toast'
@@ -75,6 +76,13 @@ const statusTones = {
   completed_with_warnings: 'warning',
   completed: 'success',
 } as const
+
+function stageStatusLabel(status: GarminImportStreamState['status']) {
+  if (status === 'not_started') return 'Not started'
+  if (status === 'waiting_retry') return 'Waiting'
+  return labels[status]
+}
+
 const baseStreamStateSchema = z.object({
   streamId: z.enum(['daily_summary', 'sleep', 'activities']),
   status: z.enum([
@@ -128,7 +136,6 @@ type ImportResult =
   | { kind: 'rate_limit'; retryAt: string | null }
   | { kind: 'error' }
 const maxConsecutiveStalls = 3
-const rateLimitMessage = 'Garmin import rate limit reached. Please try again a little later.'
 
 const accountErrors = new Set([
   'NOT_CONNECTED',
@@ -157,7 +164,7 @@ function safeFailure(code: string | null): string | null {
   if (code === 'ACCESS_DENIED') return 'Garmin denied activity access. Check the key permissions.'
   if (code === 'INVALID_RESPONSE')
     return 'Garmin returned invalid or changing activity data. Progress is saved; retry the page.'
-  if (code === 'RATE_LIMITED') return rateLimitMessage
+  if (code === 'RATE_LIMITED') return null
   if (/^(?:SLEEP|SUMMARY)_HTTP_40[13]$/.test(code))
     return 'Garmin denied this data stream. Check the key and account permissions.'
   if (code === 'SUMMARY_EMPTY_BODY')
@@ -175,10 +182,10 @@ function safeFailure(code: string | null): string | null {
   if (code === 'SUMMARY_TOO_LARGE')
     return 'Garmin returned a daily-summary response larger than the import limit.'
   if (code === 'SUMMARY_INVALID_JSON')
-    return 'Garmin returned unreadable daily-summary JSON. Retry after the wait period.'
+    return 'Garmin returned unreadable daily-summary JSON. Import progress is saved.'
   if (code.startsWith('SLEEP_')) return 'Some sleep dates could not be verified.'
   if (code.startsWith('SUMMARY_')) return 'Some daily summaries could not be verified.'
-  return 'The import stopped. Try again when the retry time has passed.'
+  return 'A Garmin request failed. Import progress is saved.'
 }
 
 function retryAtFromHeader(value: string | null): string | null {
@@ -244,7 +251,6 @@ export function GarminDataImport({
   const [activeStream, setActiveStream] = useState<ImportStreamId | null>(null)
   const [activeStage, setActiveStage] = useState<'summaries' | 'laps' | null>(null)
   const [waitingUntil, setWaitingUntil] = useState<string | null>(null)
-  const [waitingForRateLimit, setWaitingForRateLimit] = useState(false)
   const [providerRetryAt, setProviderRetryAt] = useState<string | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [howOpen, setHowOpen] = useState(false)
@@ -314,7 +320,6 @@ export function GarminDataImport({
     clientReady && rateLimitDeadlines.length
       ? new Date(Math.max(...rateLimitDeadlines)).toISOString()
       : null
-  const visibleRateLimitUntil = waitingForRateLimit && waitingUntil ? waitingUntil : rateLimitUntil
   const selectedBlocked = selected.some((streamId) => {
     const retryAt = streams.find((stream) => stream.streamId === streamId)?.retryAfter
     return Boolean(retryAt && Date.parse(retryAt) > nowMs)
@@ -447,7 +452,7 @@ export function GarminDataImport({
         for (;;) {
           if (controller.signal.aborted) break
           setWaitingUntil(null)
-          setWaitingForRateLimit(false)
+          setNowMs(Date.now())
           const result = await act(item.streamId, action, item.stage)
           if (controller.signal.aborted) {
             if (result.kind === 'rate_limit' && mounted.current)
@@ -465,7 +470,6 @@ export function GarminDataImport({
               consecutiveRateLimits,
               result.retryAt,
             )
-            setWaitingForRateLimit(true)
             setWaitingUntil(retryAt)
             setProviderRetryAt(retryAt)
             if (!(await waitForRetry(retryAt, controller.signal))) break
@@ -515,7 +519,6 @@ export function GarminDataImport({
               consecutiveRateLimits,
               current.retryAfter,
             )
-            setWaitingForRateLimit(true)
             setWaitingUntil(retryAt)
             setProviderRetryAt(retryAt)
             if (!(await waitForRetry(retryAt, controller.signal))) break
@@ -593,7 +596,6 @@ export function GarminDataImport({
         setActiveStream(null)
         setActiveStage(null)
         setWaitingUntil(null)
-        setWaitingForRateLimit(false)
       }
     }
   }
@@ -611,51 +613,54 @@ export function GarminDataImport({
         <Button
           size="compact"
           variant="secondary"
-          aria-expanded={howOpen}
-          aria-controls={howOpen ? 'garmin-import-help' : undefined}
-          onClick={() => setHowOpen((current) => !current)}
+          aria-haspopup="dialog"
+          onClick={() => setHowOpen(true)}
         >
           <Info size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
           How it works
         </Button>
       </div>
       {howOpen && (
-        <div id="garmin-import-help" className={styles.infoStrip}>
-          <Info size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-          <ul className={styles.helpList}>
-            <li>
-              Import continues automatically while Settings stays open. Each request saves a
-              checkpoint; closing the page stops further requests.
-            </li>
-            <li>
-              <strong>Resume import</strong> continues unchecked history.
-            </li>
-            <li>
-              <strong>Retry failed dates</strong> checks only unresolved dates. Retry summaries
-              continues the saved activity page. Retry failed FITs downloads only failed activities.
-            </li>
-            <li>
-              <strong>Reimport</strong> starts a new pass for that stream. Sync recent activities on
-              Training. Older edits need Reimport; deleted Garmin activities remain saved. Unchanged
-              summaries retain completed laps.
-            </li>
-          </ul>
-        </div>
-      )}
-      {visibleRateLimitUntil && (
-        <div className={styles.runStatus}>
-          <p className={styles.note} role="status">
-            <RotateCw size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-            Garmin import rate limit reached.{' '}
-            {pending && waitingForRateLimit
-              ? 'Retrying automatically after'
-              : 'Try again after'}{' '}
-            {clientReady
-              ? formatLocalDateTime(visibleRateLimitUntil, timezone ?? undefined)
-              : 'the retry time'}
-            .
-          </p>
-        </div>
+        <Dialog
+          open
+          title="How Garmin Data Import works"
+          scroll="body"
+          onClose={() => setHowOpen(false)}
+        >
+          <div id="garmin-import-help" className={styles.help}>
+            <section>
+              <h3>Historical coverage</h3>
+              <p>
+                Import each stream independently. History spans {GARMIN_HISTORY_YEARS} calendar
+                years ending yesterday in your saved time zone.
+              </p>
+            </section>
+            <section>
+              <h3>Keep Settings open</h3>
+              <p>
+                Import continues automatically while Settings stays open. Each request saves a
+                checkpoint; closing the page stops further requests, including retries after a rate
+                limit.
+              </p>
+            </section>
+            <section>
+              <h3>Resume and retry</h3>
+              <p>Resume import continues unchecked history from its saved checkpoint.</p>
+              <p>
+                Retry failed dates checks only unresolved dates. Retry summaries continues the saved
+                activity page. Retry failed FITs downloads only failed activities.
+              </p>
+            </section>
+            <section>
+              <h3>Reimport and recent sync</h3>
+              <p>
+                Reimport starts a new pass for that stream. Sync recent activities on Training.
+                Older edits need Reimport; deleted Garmin activities remain saved. Unchanged
+                summaries retain completed laps.
+              </p>
+            </section>
+          </div>
+        </Dialog>
       )}
       <div className={styles.streams}>
         {streams.map((stream) => {
@@ -665,23 +670,36 @@ export function GarminDataImport({
           const laps = stream.laps
           const lapsResumable =
             summaryStatus === 'completed' &&
-            Boolean(
-              laps &&
-              (laps.pending > 0 || laps.status === 'not_started') &&
-              laps.status !== 'running',
-            )
+            Boolean(laps && (laps.pending > 0 || laps.status === 'not_started'))
           const canResume =
-            (stream.status === 'paused' || stream.status === 'waiting_retry') &&
+            (stream.status === 'paused' ||
+              stream.status === 'waiting_retry' ||
+              stream.status === 'running') &&
             (stream.nextDate !== null || lapsResumable) &&
             !needsAccountAction
           const canRetry =
             (isActivities
-              ? Boolean(stream.errorCode && stream.nextDate && summaryStatus !== 'completed')
-              : stream.failedDateCount > 0) &&
-            !needsAccountAction &&
-            stream.status !== 'running'
-          const selectable = stream.status === 'not_started' || canResume
-          const blockedUntil = retryDeadline(stream.retryAfter, rateLimitUntil, clientReady, nowMs)
+              ? Boolean(
+                  stream.errorCode &&
+                  stream.errorCode !== 'RATE_LIMITED' &&
+                  stream.nextDate &&
+                  summaryStatus !== 'completed',
+                )
+              : stream.failedDateCount > 0) && !needsAccountAction
+          const selectable =
+            stream.status === 'not_started' || (canResume && stream.status !== 'running')
+          const activeStatus = pending && activeStream === stream.streamId
+          const hasPendingImport =
+            activeStatus ||
+            (stream.status !== 'not_started' &&
+              stream.status !== 'completed' &&
+              stream.status !== 'completed_with_warnings')
+          const blockedUntil = retryDeadline(
+            activeStatus && waitingUntil ? waitingUntil : stream.retryAfter,
+            rateLimitUntil,
+            clientReady,
+            nowMs,
+          )
           const blocked = Boolean(blockedUntil)
           const reimportBlockedUntil = retryDeadline(
             reimportRetryAfter(stream),
@@ -690,20 +708,35 @@ export function GarminDataImport({
             nowMs,
           )
           const reimportBlocked = Boolean(reimportBlockedUntil)
-          const separateReimportHint = reimportBlockedUntil && reimportBlockedUntil !== blockedUntil
-          const activeStatus = pending && activeStream === stream.streamId
-          const status = activeStatus ? (waitingUntil ? 'waiting_retry' : 'running') : stream.status
+          const nextAttemptAt = hasPendingImport ? (blockedUntil ?? reimportBlockedUntil) : null
+          const status = activeStatus
+            ? waitingUntil
+              ? 'waiting_retry'
+              : 'running'
+            : hasPendingImport && blockedUntil && !safeFailure(stream.errorCode) && selectable
+              ? 'waiting_retry'
+              : stream.status
+          const hasStatusMessage = Boolean(
+            nextAttemptAt ||
+            activeStatus ||
+            canResume ||
+            status === 'running' ||
+            status === 'waiting_retry' ||
+            safeFailure(stream.errorCode),
+          )
           const StatusIcon = statusIcons[status]
           const StreamIcon = streamIcons[stream.streamId]
-          const hasDetails = hasStreamDetails(stream)
+          const hasDetails = hasStreamDetails(stream) || activeStatus || Boolean(nextAttemptAt)
           const isExpanded = hasDetails && Boolean(expanded[stream.streamId])
           const detailsId = `garmin-${stream.streamId}-details`
           const retryHintId = `garmin-${stream.streamId}-retry-time`
-          const reimportHintId = `garmin-${stream.streamId}-reimport-retry-time`
           const statusLabel =
             isActivities && status === 'completed' && !laps
               ? 'Summary complete \u00b7 Laps pending'
-              : status === 'paused' && !stream.errorCode && (canResume || !isActivities || !laps)
+              : (status === 'paused' &&
+                    !stream.errorCode &&
+                    (canResume || !isActivities || !laps)) ||
+                  (status === 'waiting_retry' && !nextAttemptAt && !activeStatus)
                 ? 'Ready to resume'
                 : labels[status]
           const summaryDisplayStatus =
@@ -741,8 +774,23 @@ export function GarminDataImport({
                   <h3>{names[stream.streamId]}</h3>
                   <p>{streamDescriptions[stream.streamId]}</p>
                 </div>
-                {!hasDetails ? (
-                  <Badge tone={statusTones[status]} className={styles.staticStatus}>
+                <button
+                  type="button"
+                  className={styles.expandButton}
+                  disabled={!hasDetails}
+                  aria-label={`${isExpanded ? 'Hide' : 'Show'} ${names[stream.streamId]} details`}
+                  aria-expanded={isExpanded}
+                  aria-controls={isExpanded ? detailsId : undefined}
+                  onClick={() => toggle(stream.streamId, !isExpanded)}
+                >
+                  <Badge
+                    tone={
+                      isActivities && status === 'completed' && !laps
+                        ? 'warning'
+                        : statusTones[status]
+                    }
+                    className={styles.status}
+                  >
                     <StatusIcon
                       size={16}
                       strokeWidth={2}
@@ -752,39 +800,12 @@ export function GarminDataImport({
                     />
                     {statusLabel}
                   </Badge>
-                ) : (
-                  <button
-                    type="button"
-                    className={styles.expandButton}
-                    aria-label={`${isExpanded ? 'Hide' : 'Show'} ${names[stream.streamId]} details`}
-                    aria-expanded={isExpanded}
-                    aria-controls={isExpanded ? detailsId : undefined}
-                    onClick={() => toggle(stream.streamId, !isExpanded)}
-                  >
-                    <Badge
-                      tone={
-                        isActivities && status === 'completed' && !laps
-                          ? 'warning'
-                          : statusTones[status]
-                      }
-                      className={styles.status}
-                    >
-                      <StatusIcon
-                        size={16}
-                        strokeWidth={2}
-                        className={status === 'running' ? styles.statusSpinner : undefined}
-                        aria-hidden="true"
-                        focusable="false"
-                      />
-                      {statusLabel}
-                    </Badge>
-                    {isExpanded ? (
-                      <ChevronUp size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-                    ) : (
-                      <ChevronDown size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-                    )}
-                  </button>
-                )}
+                  {isExpanded ? (
+                    <ChevronUp size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
+                  ) : (
+                    <ChevronDown size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
+                  )}
+                </button>
               </div>
               {isExpanded && (
                 <div id={detailsId} className={styles.streamDetails}>
@@ -815,9 +836,7 @@ export function GarminDataImport({
                           <div className={styles.stageHeading}>
                             <h4 id="activity-summary-stage">Activity summaries</h4>
                             <Badge tone={statusTones[summaryDisplayStatus]}>
-                              {summaryDisplayStatus === 'not_started'
-                                ? 'Not started'
-                                : labels[summaryDisplayStatus]}
+                              {stageStatusLabel(summaryDisplayStatus)}
                             </Badge>
                           </div>
                           <p>
@@ -857,9 +876,7 @@ export function GarminDataImport({
                           <div className={styles.stageHeading}>
                             <h4 id="activity-laps-stage">Normalized laps</h4>
                             <Badge tone={statusTones[lapDisplayStatus]}>
-                              {lapDisplayStatus === 'not_started'
-                                ? 'Not started'
-                                : labels[lapDisplayStatus]}
+                              {stageStatusLabel(lapDisplayStatus)}
                             </Badge>
                           </div>
                           <p>
@@ -922,8 +939,6 @@ export function GarminDataImport({
                       {stream.recentSync.startDate &&
                         stream.recentSync.endDate &&
                         ` Window: ${formatLocalDate(stream.recentSync.startDate, 'en-US')} \u2013 ${formatLocalDate(stream.recentSync.endDate, 'en-US')}.`}
-                      {stream.recentSync.retryAfter &&
-                        ` Retry after ${clientReady ? formatLocalDateTime(stream.recentSync.retryAfter, timezone ?? undefined) : 'the saved retry time'}.`}
                       {safeFailure(stream.recentSync.errorCode)}
                     </p>
                   )}
@@ -993,39 +1008,35 @@ export function GarminDataImport({
                       {stream.failedDateCount} failed dates remain.
                     </p>
                   )}
-                  {blockedUntil && (
-                    <p id={retryHintId} className={styles.backoff} role="status">
-                      {isActivities && summaryStatus === 'completed' && Boolean(laps?.failed)
-                        ? 'Failed FIT downloads are waiting before retry.'
-                        : stream.errorCode === 'RATE_LIMITED' || rateLimitUntil
-                          ? 'Garmin is rate limiting requests.'
-                          : 'Import is waiting before the next request.'}{' '}
-                      Try again after{' '}
-                      {clientReady
-                        ? formatLocalDateTime(blockedUntil, timezone ?? undefined)
-                        : 'the retry time'}
-                      .
-                    </p>
-                  )}
-                  {separateReimportHint && (
-                    <p id={reimportHintId} className={styles.backoff} role="status">
-                      Reimport is waiting before the next request. Try again after{' '}
-                      {clientReady
-                        ? formatLocalDateTime(reimportBlockedUntil, timezone ?? undefined)
-                        : 'the retry time'}
-                      .
-                    </p>
-                  )}
-                  {safeFailure(stream.errorCode) && !blockedUntil && (
-                    <p className={styles.failure}>{safeFailure(stream.errorCode)}</p>
+                  {hasStatusMessage && (
+                    <div className={styles.statusMessages}>
+                      <p id={retryHintId} className={styles.attemptStatus} role="status">
+                        {nextAttemptAt ? (
+                          <>
+                            Next {blockedUntil ? '' : 'reimport '}attempt at{' '}
+                            {clientReady
+                              ? formatLocalDateTime(nextAttemptAt, timezone ?? undefined)
+                              : 'the saved retry time'}
+                            .
+                          </>
+                        ) : activeStatus ? (
+                          'Importing while Settings stays open.'
+                        ) : status === 'waiting_retry' || canResume ? (
+                          'Ready to resume.'
+                        ) : null}
+                      </p>
+                      {safeFailure(stream.errorCode) && (
+                        <p className={styles.failure}>{safeFailure(stream.errorCode)}</p>
+                      )}
+                    </div>
                   )}
                   <div className={styles.actions}>
                     {canResume && (
                       <Button
                         size="compact"
                         variant={stream.streamId === 'sleep' ? 'primary' : 'secondary'}
-                        disabled={pending || blocked}
-                        aria-describedby={blocked ? retryHintId : undefined}
+                        disabled={pending || blocked || stream.status === 'running'}
+                        aria-describedby={blocked && hasStatusMessage ? retryHintId : undefined}
                         onClick={() => void run([{ streamId: stream.streamId, action: 'resume' }])}
                       >
                         <Play size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
@@ -1036,8 +1047,8 @@ export function GarminDataImport({
                       <Button
                         size="compact"
                         variant="secondary"
-                        disabled={pending || blocked}
-                        aria-describedby={blocked ? retryHintId : undefined}
+                        disabled={pending || blocked || stream.status === 'running'}
+                        aria-describedby={blocked && hasStatusMessage ? retryHintId : undefined}
                         onClick={() => void run([{ streamId: stream.streamId, action: 'retry' }])}
                       >
                         <RotateCw size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
@@ -1050,7 +1061,7 @@ export function GarminDataImport({
                         size="compact"
                         variant="secondary"
                         disabled={pending || blocked || stream.status === 'running'}
-                        aria-describedby={blocked ? retryHintId : undefined}
+                        aria-describedby={blocked && hasStatusMessage ? retryHintId : undefined}
                         onClick={() =>
                           void run([{ streamId: 'activities', action: 'retry', stage: 'laps' }])
                         }
@@ -1059,17 +1070,13 @@ export function GarminDataImport({
                         Retry failed FITs ({laps?.failed})
                       </Button>
                     )}
-                    {stream.status !== 'not_started' && stream.status !== 'running' && (
+                    {stream.status !== 'not_started' && (
                       <Button
                         size="compact"
                         variant="secondary"
-                        disabled={pending || reimportBlocked}
+                        disabled={pending || reimportBlocked || stream.status === 'running'}
                         aria-describedby={
-                          reimportBlocked
-                            ? separateReimportHint
-                              ? reimportHintId
-                              : retryHintId
-                            : undefined
+                          reimportBlocked && hasStatusMessage ? retryHintId : undefined
                         }
                         onClick={() =>
                           void run([{ streamId: stream.streamId, action: 'reimport' }])

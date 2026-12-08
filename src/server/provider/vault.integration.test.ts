@@ -346,7 +346,7 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
       verifiedGarminAccountId: accountId,
       expectedCredentialNonce: snapshot.nonce,
     })
-    expect((await getProviderConnectionStatus(owner, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(owner, 'GARMIN')).status).toBe('CONNECTED')
     expect((await readProviderApiKeySnapshot(owner, 'GARMIN')).accountId).toBe(accountId)
   })
 
@@ -379,14 +379,14 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
     await saveProviderApiKey(ownerA, 'GARMIN', 'synthetic-garmin-key-database-test', {
       verifiedGarminAccountId: testGarminAccountId(ownerA),
     })
-    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('CONNECTED')
     expect(await readProviderApiKey(ownerA, 'GARMIN')).toBe('synthetic-garmin-key-database-test')
     await expect(readProviderApiKey(ownerB, 'GARMIN')).rejects.toBeInstanceOf(
       CredentialUnavailableError,
     )
     const originalGarmin = await readProviderApiKeySnapshot(ownerA, 'GARMIN')
     await recordProviderApiKeyAccess(ownerB, 'GARMIN', originalGarmin.nonce, 'REJECTED')
-    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('CONNECTED')
     await recordProviderApiKeyAccess(ownerA, 'GARMIN', originalGarmin.nonce, 'VERIFIED')
     expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('CONNECTED')
     await saveProviderApiKey(ownerA, 'GARMIN', 'replacement-garmin-database-key', {
@@ -394,7 +394,7 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
     })
     const replacementGarmin = await readProviderApiKeySnapshot(ownerA, 'GARMIN')
     await recordProviderApiKeyAccess(ownerA, 'GARMIN', originalGarmin.nonce, 'REJECTED')
-    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('KEY_SAVED')
+    expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('CONNECTED')
     await recordProviderApiKeyAccess(ownerA, 'GARMIN', replacementGarmin.nonce, 'REJECTED')
     expect((await getProviderConnectionStatus(ownerA, 'GARMIN')).status).toBe('ERROR')
     await expect(readProviderApiKey(ownerA, 'GARMIN')).rejects.toBeInstanceOf(

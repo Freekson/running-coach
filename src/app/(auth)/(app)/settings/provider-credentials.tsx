@@ -18,7 +18,10 @@ import { ConfirmDialog } from '@/components/ui/Dialog'
 import { CredentialDialog } from '@/components/ui/CredentialDialog'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { useToast } from '@/components/ui/Toast'
-import type { ProviderConnectionStatus } from '@/lib/provider-connection-status'
+import {
+  providerConnectionStatusSchema,
+  type ProviderConnectionStatus,
+} from '@/lib/provider-connection-status'
 import { garminAccountIssueMessage } from '@/lib/garmin-account-message'
 import type { GarminImportStreamState } from '@/server/garmin/data-import'
 import { GarminDataImport } from './garmin-data-import'
@@ -36,7 +39,7 @@ function displayStatus(status: ProviderConnectionStatus['status']) {
     case 'CONNECTED':
       return { label: 'Connected', tone: 'success' as const, icon: CircleCheck }
     case 'KEY_SAVED':
-      return { label: 'Not connected', tone: 'neutral' as const, icon: CircleMinus }
+      return { label: 'Connection issue', tone: 'warning' as const, icon: TriangleAlert }
     case 'VERIFICATION_REQUIRED':
       return { label: 'Connection issue', tone: 'warning' as const, icon: TriangleAlert }
     case 'ERROR':
@@ -53,7 +56,7 @@ function garminDescription(status: ProviderConnectionStatus['status']) {
     case 'CONNECTED':
       return 'Garmin access verified. Activity and health imports are available.'
     case 'KEY_SAVED':
-      return 'Key saved. Garmin account verified; activity and health access has not been checked. Choose streams below to import your data.'
+      return 'Garmin access has not been verified. Replace the key to check access.'
     case 'VERIFICATION_REQUIRED':
       return 'This saved key has no verified Garmin account ID. Verify it here or replace the key.'
     case 'ERROR':
@@ -67,9 +70,10 @@ function garminDescription(status: ProviderConnectionStatus['status']) {
 
 async function saveError(response: Response): Promise<string> {
   if (response.status === 409) return garminAccountIssueMessage('ACCOUNT_MISMATCH')!
-  if (response.status === 422) return garminAccountIssueMessage('ACCOUNT_UNVERIFIABLE')!
+  if (response.status === 422)
+    return 'Garmin access could not be verified. Check your connection and try again.'
   if (response.status === 429) return 'Garmin is rate limiting requests. Try again later.'
-  if (response.status === 400) return 'Enter a valid API key without spaces (8–2048 characters).'
+  if (response.status === 400) return 'Garmin rejected this API key. Check the key and try again.'
   if (response.status === 401) return 'Your session expired. Sign in again.'
   if (response.status === 403) return 'The request was blocked. Refresh the page and try again.'
   if (response.status === 413) return 'The API key is too long.'
@@ -132,10 +136,13 @@ function ProviderCredentialsPanel({
   const [deleteDataOpen, setDeleteDataOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const [checking, setChecking] = useState(false)
+  const [connectionIssue, setConnectionIssue] = useState('')
   const saved = connection.status !== 'DISCONNECTED'
   const display = checking
     ? { label: 'Checking', tone: 'neutral' as const, icon: RefreshCw }
-    : displayStatus(connection.status)
+    : connectionIssue
+      ? displayStatus('ERROR')
+      : displayStatus(connection.status)
   const StatusIcon = display.icon
 
   function closeKey() {
@@ -156,6 +163,7 @@ function ProviderCredentialsPanel({
     setPending(true)
     setChecking(true)
     setFieldError('')
+    setConnectionIssue('')
     let receivedResponse = false
     try {
       const response = await fetch(endpoint, {
@@ -169,20 +177,25 @@ function ProviderCredentialsPanel({
       if (!response.ok) {
         const message = await saveError(response)
         setFieldError(message)
+        setConnectionIssue(
+          `${message}${saved && response.status !== 503 ? ' Your saved key has been kept.' : ''}`,
+        )
         return
       }
-      const status: ProviderConnectionStatus = await response.json()
-      if (status.provider !== 'GARMIN') throw new Error('Unexpected provider response')
+      const status = providerConnectionStatusSchema.parse(await response.json())
+      if (status.provider !== 'GARMIN' || status.status !== 'CONNECTED')
+        throw new Error('Unexpected provider response')
       setConnection(status)
       setKey('')
       setKeyOpen(false)
-      toast('success', 'Garmin key saved.', 'garmin-key')
+      toast('success', 'Garmin connected.', 'garmin-key')
       router.refresh()
     } catch {
       const message = receivedResponse
         ? 'The server returned an unexpected response. Try again.'
-        : 'Network error. Check your connection and try again.'
+        : 'Network error. The save outcome could not be confirmed. Check your connection and try again.'
       setFieldError(message)
+      setConnectionIssue(message)
     } finally {
       setPending(false)
       setChecking(false)
@@ -210,6 +223,7 @@ function ProviderCredentialsPanel({
       }
       const removed = disconnected()
       setConnection(removed)
+      setConnectionIssue('')
       setRemoveOpen(false)
       toast('success', 'Garmin key removed from Running Coach.', 'garmin-key')
       router.refresh()
@@ -236,6 +250,9 @@ function ProviderCredentialsPanel({
         }),
       })
       if (!response.ok) {
+        setConnectionIssue(
+          'The saved Garmin key could not be verified. Replace it or try again later.',
+        )
         toast(
           'error',
           'The saved Garmin key could not be verified. Replace it or try again later.',
@@ -243,9 +260,19 @@ function ProviderCredentialsPanel({
         )
         return
       }
+      const statusResponse = await fetch(endpoint, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      })
+      if (!statusResponse.ok) throw new Error('Connection status unavailable')
+      const status = providerConnectionStatusSchema.parse(await statusResponse.json())
+      if (status.provider !== 'GARMIN') throw new Error('Unexpected provider response')
+      setConnection(status)
+      setConnectionIssue('')
       toast('success', 'Garmin account verified. Choose streams to import.', 'garmin-key')
       router.refresh()
     } catch {
+      setConnectionIssue('Network error. Check your connection and try again.')
       toast('error', 'Network error. Check your connection and try again.', 'garmin-key')
     } finally {
       setPending(false)
@@ -269,6 +296,7 @@ function ProviderCredentialsPanel({
         return
       }
       setConnection(disconnected())
+      setConnectionIssue('')
       setDeleteDataOpen(false)
       toast('success', 'Imported Garmin data and account association deleted.', 'garmin-data')
       router.refresh()
@@ -296,7 +324,13 @@ function ProviderCredentialsPanel({
                 {display.label}
               </Badge>
             </div>
-            <p className={styles.description}>{garminDescription(connection.status)}</p>
+            <p className={styles.description}>
+              {checking
+                ? 'Checking Garmin access…'
+                : connectionIssue
+                  ? connectionIssue
+                  : garminDescription(connection.status)}
+            </p>
           </div>
           <div className={styles.actions}>
             <Button
@@ -378,7 +412,7 @@ function ProviderCredentialsPanel({
         <ConfirmDialog
           open
           title="Disconnect Garmin?"
-          description="Activity imports will stop until you connect again. Disconnecting here does not revoke it in Garmin Connect."
+          description="This removes the API key stored in Running Coach. Imports will stop until you connect again. It does not revoke the key at Garmin."
           confirmText="Disconnect"
           variant="destructive"
           onConfirm={remove}

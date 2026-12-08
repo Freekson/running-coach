@@ -129,6 +129,7 @@ export async function saveProviderApiKey(
     verifiedGarminAccountId?: string
     expectedCredentialNonce?: Uint8Array
     expectedConnectionVersion?: ConnectionWriteVersion
+    verifiedIntervalsCalendar?: boolean
   } = {},
 ): Promise<ProviderConnectionStatus> {
   const userId = ownerId(owner)
@@ -207,7 +208,8 @@ export async function saveProviderApiKey(
         data: {
           status: 'CONNECTED',
           externalAccountId: provider === 'GARMIN' ? garminAccountId : undefined,
-          lastSuccessAt: null,
+          lastSuccessAt:
+            provider === 'INTERVALS' && options.verifiedIntervalsCalendar ? new Date() : null,
           lastFailureAt: null,
         },
       })
@@ -280,6 +282,7 @@ export async function saveProviderApiKey(
 export async function readProviderApiKeySnapshot(
   owner: OwnerContext,
   provider: IntegrationProvider,
+  options: { forVerification?: boolean } = {},
 ): Promise<{ key: string; nonce: Uint8Array; accountId: string | null }> {
   const prisma = await getPrismaClient()
   const connection = await prisma.integrationConnection.findUnique({
@@ -301,7 +304,12 @@ export async function readProviderApiKeySnapshot(
       },
     },
   })
-  if (!connection || connection.status !== 'CONNECTED' || connection.authMethod !== 'API_KEY')
+  if (
+    !connection ||
+    (connection.status !== 'CONNECTED' &&
+      !(provider === 'INTERVALS' && options.forVerification && connection.status === 'ERROR')) ||
+    connection.authMethod !== 'API_KEY'
+  )
     throw new CredentialUnavailableError()
   const credential = connection.credential
   if (
@@ -361,12 +369,12 @@ export async function recordProviderApiKeyAccess(
     where: {
       userId: ownerId(owner),
       provider,
-      status: 'CONNECTED',
+      status: provider === 'INTERVALS' ? { in: ['CONNECTED', 'ERROR'] } : 'CONNECTED',
       credential: { is: { userId: ownerId(owner), nonce: Uint8Array.from(nonce) } },
     },
     data:
       result === 'VERIFIED'
-        ? { lastSuccessAt: new Date(), lastFailureAt: null }
+        ? { status: 'CONNECTED', lastSuccessAt: new Date(), lastFailureAt: null }
         : { status: 'ERROR', lastFailureAt: new Date() },
   })
 }

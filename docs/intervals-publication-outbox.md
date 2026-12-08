@@ -351,3 +351,7 @@ real provider marker/upsert behavior, downstream Garmin/device delivery and
 deployed-environment behavior. Local PostgreSQL/HTTP tests establish the app's
 recovery protocol, not those external guarantees. No issue status, commit or
 remote Git operation was changed.
+
+## RUN-103 explicit settings consent
+
+Pace preflight still runs during an explicit publish, update or reschedule that needs a calendar write. Existing compatible Run settings require no further consent. Missing threshold/zone fields stop dispatch before configuration or calendar writes with `CONFIGURATION_CONFIRMATION_REQUIRED`. The plan action returns a short-lived, owner/credential/publication/settings-bound capability and the exact missing fields for the confirmation modal. Only **Allow changes and publish** supplies it on the next explicit dispatch. Cancel leaves provider settings and workouts untouched. Changed credentials, settings, publication payloads or an expired capability require renewed consent. Preparation errors are recorded in the receipt with actionable Publish copy; no preparation failure can mark a workout published. Uncertain calendar writes retain the original stable IDs, pending-write markers and reconciliation rules. Approval continues to save only the immutable local revision.

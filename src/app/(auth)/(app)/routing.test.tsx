@@ -317,27 +317,10 @@ describe('authenticated / routes', () => {
     expect(result.props.children.props.children[1].type).toBe(ActivityHistory)
   })
 
-  it('reloads persisted delivery status for the signed-in owner on each Settings visit', async () => {
-    const ready = {
-      status: 'READY',
-      source: 'technical-delivery-reference',
-      verifiedAt: '2026-11-15T00:00:00.000Z',
-    } as const
-    const failed = { status: 'FAILED', source: null, verifiedAt: null } as const
-    vi.mocked(getIntervalsPaceStatus)
-      .mockResolvedValueOnce(ready)
-      .mockResolvedValueOnce(ready)
-      .mockResolvedValueOnce(failed)
+  it('loads owner-scoped Intervals connection without delivery preparation on Settings entry', async () => {
     getCurrentUser.mockResolvedValue({ id: 'owner-a', role: 'USER', email: null })
-    expect((await SettingsPage()).props.children.props.intervalsDelivery).toEqual(ready)
-    expect((await SettingsPage()).props.children.props.intervalsDelivery).toEqual(ready)
-    getCurrentUser.mockResolvedValue({ id: 'owner-b', role: 'ADMIN', email: null })
-    expect((await SettingsPage()).props.children.props.intervalsDelivery).toEqual(failed)
-    expect(vi.mocked(getIntervalsPaceStatus).mock.calls.map(([owner]) => owner)).toEqual([
-      { userId: 'owner-a' },
-      { userId: 'owner-a' },
-      { userId: 'owner-b' },
-    ])
+    await SettingsPage()
+    expect(getIntervalsPaceStatus).not.toHaveBeenCalled()
   })
 
   it('shows a safe Training read error and rejects invalid filters without querying history', async () => {

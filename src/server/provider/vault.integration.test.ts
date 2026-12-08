@@ -29,6 +29,7 @@ import {
 import { CredentialUnavailableError } from './credential-crypto'
 import { connectIntervals, testIntervalsConnection } from '@/server/intervals/connection'
 import { preflightIntervalsPace } from '@/server/intervals/pace-preflight'
+import { IntervalsPaceConsentRequiredError } from '@/server/intervals/pace-consent'
 import { getIntervalsPaceStatus } from '@/server/intervals/pace-state'
 
 const requested = process.env.npm_lifecycle_event === 'test:db'
@@ -113,9 +114,14 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
       return Response.json([settings.get(key)])
     })
     try {
-      expect((await preflightIntervalsPace(ownerA)).summary.source).toBe(
-        'technical-delivery-reference',
-      )
+      const challenge = await preflightIntervalsPace(ownerA).catch((error: unknown) => {
+        if (!(error instanceof IntervalsPaceConsentRequiredError)) throw error
+        return error.confirmation
+      })
+      if (!('token' in challenge)) throw new Error('Expected configuration confirmation')
+      expect(
+        (await preflightIntervalsPace(ownerA, { paceConsent: challenge })).summary.source,
+      ).toBe('technical-delivery-reference')
       expect((await getIntervalsPaceStatus(ownerB)).status).toBe('NOT_CHECKED')
       expect((await preflightIntervalsPace(ownerB)).summary.source).toBe(
         'existing-user-configuration',
@@ -178,13 +184,13 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
       )
       await connectIntervals(ownerB, 'synthetic-intervals-db-owner-b')
       expect((await testIntervalsConnection(ownerA)).status).toBe('CONNECTED')
-      expect((await getProviderConnectionStatus(ownerB, 'INTERVALS')).status).toBe('KEY_SAVED')
+      expect((await getProviderConnectionStatus(ownerB, 'INTERVALS')).status).toBe('CONNECTED')
       expect((await testIntervalsConnection(ownerB)).status).toBe('CONNECTED')
       const original = await readProviderApiKeySnapshot(ownerA, 'INTERVALS')
       await connectIntervals(ownerA, 'synthetic-intervals-db-replacement')
       await recordProviderApiKeyAccess(ownerA, 'INTERVALS', original.nonce, 'REJECTED')
       await recordProviderApiKeyAccess(ownerB, 'INTERVALS', original.nonce, 'REJECTED')
-      expect((await getProviderConnectionStatus(ownerA, 'INTERVALS')).status).toBe('KEY_SAVED')
+      expect((await getProviderConnectionStatus(ownerA, 'INTERVALS')).status).toBe('CONNECTED')
       expect((await getProviderConnectionStatus(ownerB, 'INTERVALS')).status).toBe('CONNECTED')
       const connection = await prisma.integrationConnection.findUniqueOrThrow({
         where: { userId_provider: { userId: a.id, provider: 'INTERVALS' } },

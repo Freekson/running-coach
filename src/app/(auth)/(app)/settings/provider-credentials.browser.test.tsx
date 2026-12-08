@@ -32,7 +32,7 @@ function button(label: string) {
 }
 
 async function openAdd() {
-  await act(async () => button('Add key').click())
+  await act(async () => button('Connect').click())
 }
 
 async function enterKey(input: HTMLInputElement, value: string) {
@@ -60,7 +60,7 @@ afterEach(async () => {
 })
 
 it('saves and removes only a Garmin key through dialogs without displaying the secret', async () => {
-  expect(host.textContent).toContain('Not configured')
+  expect(host.textContent).toContain('Not connected')
   expect(host.textContent).not.toContain('OpenAI')
   expect(host.textContent).not.toContain('Integrations & API keys')
   expect(host.querySelector('input')).toBeNull()
@@ -93,25 +93,28 @@ it('saves and removes only a Garmin key through dialogs without displaying the s
   expect(host.querySelector('input')).toBeNull()
   expect(host.textContent).not.toContain(key)
   expect(host.textContent).toContain('Key saved')
-  expect(host.textContent).toContain('Garmin account verified.')
+  expect(host.querySelector('[aria-label="Garmin Connect"] .badge')?.textContent).toBe(
+    'Not connected',
+  )
+  expect(host.textContent).toContain('Garmin account verified;')
   expect(host.textContent).toContain('Choose streams below to import your data.')
   expect(host.querySelector('.badge--success')).toBeNull()
   expect(host.textContent).not.toContain('Connected')
   expect(button('Replace key')).toBeTruthy()
   expect(refresh).toHaveBeenCalledOnce()
-  await act(async () => button('Remove key').click())
+  await act(async () => button('Disconnect').click())
   fetchMock.mockResolvedValueOnce({ ok: true, status: 204 })
   await act(async () => {
     const dialog = host.querySelector('dialog')!
     ;[...dialog.querySelectorAll('button')]
-      .find((item) => item.textContent === 'Remove key')!
+      .find((item) => item.textContent === 'Disconnect')!
       .click()
   })
   expect(fetchMock).toHaveBeenLastCalledWith(
     '/api/integrations/garmin',
     expect.objectContaining({ method: 'DELETE' }),
   )
-  expect(host.textContent).toContain('Not configured')
+  expect(host.textContent).toContain('Not connected')
   expect(refresh).toHaveBeenCalledTimes(2)
   expect(notify).toHaveBeenCalledWith(
     'success',
@@ -206,12 +209,12 @@ it('renders connected, connection issue and expired states with next steps', asy
   await act(async () =>
     root.render(<ProviderCredentials initial={{ ...base, status: 'EXPIRED' }} />),
   )
-  expect(host.textContent).toContain('Expired')
+  expect(host.textContent).toContain('Connection issue')
   expect(host.textContent).toContain('Garmin access has expired.')
   await act(async () =>
     root.render(<ProviderCredentials initial={{ ...base, status: 'VERIFICATION_REQUIRED' }} />),
   )
-  expect(host.textContent).toContain('Verification needed')
+  expect(host.textContent).toContain('Connection issue')
   expect(host.textContent).toContain('Verify it here or replace the key.')
   expect(button('Verify saved key')).toBeTruthy()
 })
@@ -225,7 +228,7 @@ it('shows only key management when Garmin is connected', async () => {
     ),
   )
   expect(host.textContent).toContain('Replace key')
-  expect(host.textContent).toContain('Remove key')
+  expect(host.textContent).toContain('Disconnect')
   expect(host.textContent).not.toContain('Sync now')
   expect(host.textContent).not.toContain('Backfill')
   expect(fetchMock).not.toHaveBeenCalled()
@@ -921,4 +924,33 @@ it('keeps the retry time after Stop import when the in-flight request returns 42
   expect(button('Resume import').disabled).toBe(true)
   expect(button('Retry failed dates').disabled).toBe(true)
   expect(host.textContent).toContain('Try again after')
+})
+
+it('uses Checking during a key save and keeps unverified persistence separate from Connected', async () => {
+  await openAdd()
+  await enterKey(host.querySelector<HTMLInputElement>('input')!, 'synthetic-pending-key')
+  let finish!: (response: Response) => void
+  fetchMock.mockReturnValueOnce(
+    new Promise<Response>((resolve) => {
+      finish = resolve
+    }),
+  )
+  await act(async () => {
+    host
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  const card = host.querySelector('[aria-label="Garmin Connect"]')!
+  expect(card.querySelector('.badge')?.textContent).toBe('Checking')
+  expect(card.querySelector<HTMLButtonElement>('button')?.disabled).toBe(true)
+  expect(button('Cancel').disabled).toBe(true)
+  await act(async () =>
+    finish(
+      Response.json({ provider: 'GARMIN', status: 'KEY_SAVED', createdAt: null, updatedAt: null }),
+    ),
+  )
+  expect(card.querySelector('.badge')?.textContent).toBe('Not connected')
+  expect(card.textContent).toContain('access has not been checked')
+  expect(card.textContent).toContain('Replace key')
+  expect(card.textContent).toContain('Disconnect')
 })

@@ -16,6 +16,29 @@ HTMLDialogElement.prototype.close = function () {
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 afterEach(() => act(() => root.render(null)))
 
+it('closes a modal before detaching it so the browser can restore opener focus', () => {
+  const connectedAtClose: boolean[] = []
+  const close = vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (
+    this: HTMLDialogElement,
+  ) {
+    connectedAtClose.push(this.isConnected)
+    this.removeAttribute('open')
+  })
+  try {
+    act(() =>
+      root.render(
+        <Dialog open title="Credential" onClose={vi.fn()}>
+          Key form
+        </Dialog>,
+      ),
+    )
+    act(() => root.render(null))
+    expect(connectedAtClose).toEqual([true])
+  } finally {
+    close.mockRestore()
+  }
+})
+
 it('keeps body content separate from the header and footer in body-scroll mode', () => {
   act(() =>
     root.render(

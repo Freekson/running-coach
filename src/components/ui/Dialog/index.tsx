@@ -1,7 +1,7 @@
 'use client'
 
 import {
-  useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   type PointerEvent as ReactPointerEvent,
@@ -54,12 +54,14 @@ export function Dialog({
       event.clientY > bounds.bottom
     )
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current
     if (!element) return
     if (open && !element.open) element.showModal()
     if (!open && element.open) element.close()
     return () => {
+      // Close while still connected so native modal focus returns to its opener
+      // before React removes the dialog from the document.
       if (element.open) element.close()
     }
   }, [open])

@@ -256,7 +256,11 @@ export async function sendRevisionPublication(owner: OwnerContext, input: unknow
   if (!change || change.reviewToken !== parsed.reviewToken) throw new PlanConflictError()
   // Reconcile the previous intent first. RUN-41 checks the current revision and
   // never replays an obsolete prescription while resolving an uncertain receipt.
-  if (change.recovery) return publication.dispatch(owner, change.recovery)
+  if (change.recovery)
+    return publication.dispatch(owner, {
+      ...change.recovery,
+      ...(parsed.paceConsent ? { paceConsent: parsed.paceConsent } : {}),
+    })
   const receipt = await publication.queue(owner, {
     localWorkoutId: parsed.workoutId,
     expectedRevisionId: parsed.expectedRevisionId,
@@ -266,5 +270,6 @@ export async function sendRevisionPublication(owner: OwnerContext, input: unknow
   return publication.dispatch(owner, {
     publicationId: receipt.id,
     publishRevision: receipt.publishRevision,
+    ...(parsed.paceConsent ? { paceConsent: parsed.paceConsent } : {}),
   })
 }

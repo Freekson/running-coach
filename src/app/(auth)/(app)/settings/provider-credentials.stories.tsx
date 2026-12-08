@@ -1,10 +1,14 @@
 ﻿import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { createNavigation, useRouter } from '@storybook/nextjs-vite/navigation.mock'
 import { ToastProvider } from '@/components/ui/Toast'
 import { ProviderCredentials } from './provider-credentials'
 
 const meta = {
   title: 'Athlete/Provider credentials',
   component: ProviderCredentials,
+  beforeEach: () => {
+    useRouter.mockReturnValue({ ...createNavigation({}), bfcacheId: 'b0' })
+  },
   render: (args) => (
     <ToastProvider>
       <ProviderCredentials {...args} />
@@ -28,7 +32,7 @@ export const NotConfigured: Story = {
     docs: {
       description: {
         story:
-          'Open Add key to enter a Garmin key. Validation and save errors appear below the highlighted input without an error toast.',
+          'Open Connect to enter a Garmin key. Validation and save errors appear below the highlighted input without an error toast.',
       },
     },
   },
@@ -57,7 +61,8 @@ export const Connected: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Use How it works to reveal the combined import and retry guidance.',
+        story:
+          'Garmin Data Import retains its own How it works guidance. Connection actions remain right-aligned.',
       },
     },
   },

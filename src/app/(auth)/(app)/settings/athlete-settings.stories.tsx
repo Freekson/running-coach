@@ -61,25 +61,14 @@ export const Imperial: Story = {
     },
   },
 }
-export const DeliveryPrepared: Story = {
+export const IntervalsConnected: Story = {
   args: {
     intervalsConnection: {
       provider: 'INTERVALS',
       status: 'CONNECTED',
-      createdAt: '2026-11-15T00:00:00.000Z',
-      updatedAt: '2026-11-15T00:00:00.000Z',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     },
-    intervalsDelivery: {
-      status: 'READY',
-      source: 'technical-delivery-reference',
-      verifiedAt: '2026-11-15T00:00:00.000Z',
-    },
-  },
-}
-export const DeliveryNeedsAttention: Story = {
-  args: {
-    ...DeliveryPrepared.args,
-    intervalsDelivery: { status: 'FAILED', source: null, verifiedAt: null },
   },
 }
 export const Mobile: Story = {

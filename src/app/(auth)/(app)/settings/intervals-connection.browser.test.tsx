@@ -123,7 +123,7 @@ it('validates on connect, clears the secret and confirms destructive disconnect'
   )
   expect(host.querySelector('input')).toBeNull()
   expect(host.textContent).not.toContain('synthetic-browser-key')
-  expect(host.textContent).toContain('watch delivery are not verified')
+  expect(host.textContent).toContain('Send approved workouts to your Intervals.icu calendar.')
   expect(host.textContent).not.toContain('Retry')
   await act(async () => button('Disconnect').click())
   expect(host.querySelector('dialog')!.textContent).toContain('Previously published workouts')

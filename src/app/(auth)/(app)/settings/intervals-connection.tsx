@@ -90,17 +90,30 @@ async function checkConnection() {
   }
 }
 
-export function IntervalsConnection({ initial }: { initial?: ProviderConnectionStatus }) {
+export function IntervalsConnection({
+  initial,
+  headingLevel = 2,
+}: {
+  initial?: ProviderConnectionStatus
+  headingLevel?: 2 | 3
+}) {
   const connection = initial?.provider === 'INTERVALS' ? initial : disconnected
   return (
     <IntervalsConnectionPanel
       key={`${connection.status}:${connection.updatedAt}`}
       initial={connection}
+      headingLevel={headingLevel}
     />
   )
 }
 
-function IntervalsConnectionPanel({ initial }: { initial: ProviderConnectionStatus }) {
+function IntervalsConnectionPanel({
+  initial,
+  headingLevel,
+}: {
+  initial: ProviderConnectionStatus
+  headingLevel: 2 | 3
+}) {
   const router = useRouter()
   const toast = useToast()
   const [connection, setConnection] = useState(initial)
@@ -287,7 +300,7 @@ function IntervalsConnectionPanel({ initial }: { initial: ProviderConnectionStat
             <SectionHeading
               icon={CalendarArrowUp}
               title="Intervals.icu"
-              level={2}
+              level={headingLevel}
               className={styles.providerHeading}
             />
             <div className={styles.statusLine} role="status">
@@ -301,8 +314,6 @@ function IntervalsConnectionPanel({ initial }: { initial: ProviderConnectionStat
             </div>
             <p className={styles.description}>
               Send approved workouts to your Intervals.icu calendar.
-              {connected &&
-                ' Calendar access only; Garmin forwarding and watch delivery are not verified.'}
             </p>
           </div>
           <div className={styles.actions}>

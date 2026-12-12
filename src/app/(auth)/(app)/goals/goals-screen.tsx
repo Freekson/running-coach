@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ArrowUpRight, Mountain, Plus, Target, Trash2 } from 'lucide-react'
+import { Archive, Mountain, Pencil, Plus, RotateCcw, Target, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -191,50 +191,48 @@ export function GoalsScreen({
                     )}
                   </div>
                   <footer className={styles.cardActions}>
-                    {onDelete && (
+                    {!goal.archived && !goal.progress?.achieved && (
                       <Button
                         variant="secondary"
                         size="compact"
-                        className={`${styles.textAction} ${styles.deleteAction}`}
-                        onClick={() => setDeleting(goal)}
+                        className={`${styles.cardAction} ${styles.editAction}`}
                         disabled={pendingId !== null}
-                        aria-label={`Delete ${goal.name}`}
+                        onClick={() => (onEdit ? onEdit(goal.id) : setEditor(goal))}
+                        aria-label={`Edit ${goal.name}`}
                       >
-                        <Trash2 size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                        <Pencil size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                        Edit
                       </Button>
                     )}
                     <Button
                       variant="secondary"
                       size="compact"
-                      className={styles.textAction}
+                      className={`${styles.cardAction} ${styles.archiveAction}`}
                       disabled={pendingId !== null}
                       loading={pendingId === goal.id}
                       onClick={() => void archive(goal)}
                       aria-label={`${goal.archived ? 'Restore' : 'Archive'} ${goal.name}`}
                     >
+                      {goal.archived ? (
+                        <RotateCcw size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                      ) : (
+                        <Archive size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                      )}
                       {goal.archived ? 'Restore' : 'Archive'}
                     </Button>
-                    <Button
-                      variant="secondary"
-                      size="compact"
-                      className={`${styles.textAction} ${styles.editAction}`}
-                      disabled={pendingId !== null || goal.archived || goal.progress?.achieved}
-                      title={
-                        goal.archived || goal.progress?.achieved
-                          ? 'This goal is read-only'
-                          : undefined
-                      }
-                      onClick={() => (onEdit ? onEdit(goal.id) : setEditor(goal))}
-                      aria-label={`Edit ${goal.name}`}
-                    >
-                      Edit{' '}
-                      <ArrowUpRight
-                        size={16}
-                        strokeWidth={2}
-                        aria-hidden="true"
-                        focusable="false"
-                      />
-                    </Button>
+                    {onDelete && (
+                      <Button
+                        variant="secondary"
+                        size="compact"
+                        className={`${styles.cardAction} ${styles.deleteAction}`}
+                        onClick={() => setDeleting(goal)}
+                        disabled={pendingId !== null}
+                        aria-label={`Delete ${goal.name}`}
+                      >
+                        <Trash2 size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                        Delete
+                      </Button>
+                    )}
                   </footer>
                 </Card>
               )

@@ -103,9 +103,7 @@ export function GoalProgressContent({ goal }: { goal: GoalView }) {
         </>
       ) : (
         <>
-          <p className={styles.metric}>
-            <strong>{progress.achieved ? 'Completed' : 'Not completed'}</strong>
-          </p>
+          <p className={styles.outcome}>{progress.achieved ? 'Completed' : 'Not completed'}</p>
           <p className={styles.progressNote}>
             {progress.achieved
               ? 'Qualifying run recorded'

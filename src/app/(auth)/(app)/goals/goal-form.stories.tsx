@@ -78,6 +78,11 @@ export const WeeklyFrequency: Story = {
     const canvas = within(canvasElement)
     const runs = canvas.getByLabelText('Runs per week')
     const duration = canvas.getByLabelText('Duration (weeks)')
+    const runsLabel = canvas.getByText('Runs per week')
+    const durationLabel = canvas.getByText('Duration (weeks)')
+    await expect(
+      Math.abs(runsLabel.getBoundingClientRect().top - durationLabel.getBoundingClientRect().top),
+    ).toBeLessThan(1)
     await expect(
       Math.abs(runs.getBoundingClientRect().top - duration.getBoundingClientRect().top),
     ).toBeLessThan(1)
@@ -85,9 +90,10 @@ export const WeeklyFrequency: Story = {
       Math.abs(runs.getBoundingClientRect().height - duration.getBoundingClientRect().height),
     ).toBeLessThan(1)
     await expect(canvas.queryByRole('tooltip')).not.toBeInTheDocument()
-    canvas.getByRole('button', { name: 'About consistency duration' }).focus()
+    const tooltipTrigger = canvas.getByRole('button', { name: 'About consistency duration' })
+    tooltipTrigger.focus()
     await expect(canvas.getByRole('tooltip')).toHaveTextContent(
-      'Measurement begins on the first Monday',
+      'Number of consecutive weeks to meet your weekly running target.',
     )
   },
   args: {

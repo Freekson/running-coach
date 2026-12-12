@@ -1,22 +1,12 @@
 .fieldGroup {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-
-  label {
-    font-weight: var(--type-weight-medium);
-  }
 }
 
 .optional {
   color: var(--color-text-muted);
   font-weight: var(--type-weight-regular);
-}
-
-.labelRow {
-  display: flex;
-  align-items: center;
-  gap: var(--icon-gap);
 }
 
 .hint {

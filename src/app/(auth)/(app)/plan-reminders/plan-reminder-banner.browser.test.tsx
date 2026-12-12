@@ -47,7 +47,9 @@ async function render(data: PlanReminder | null = reminder) {
   )
 }
 function button(text: string) {
-  const result = [...host.querySelectorAll('button')].find((b) => b.textContent === text)
+  const result = [...host.querySelectorAll('button')].find(
+    (b) => b.textContent === text || b.getAttribute('aria-label') === text,
+  )
   if (!result) throw new Error(`Missing button ${text}`)
   return result
 }
@@ -56,21 +58,23 @@ it('renders a labeled non-modal region, semantic date and direct manual-refresh 
   await render()
   const section = host.querySelector('section')!
   expect(section.getAttribute('role')).toBeNull()
-  expect(document.getElementById(section.getAttribute('aria-labelledby')!)?.textContent).toBe(
-    'Plan your next training window',
+  expect(document.getElementById(section.getAttribute('aria-labelledby')!)?.textContent).toContain(
+    'Your approved plan ends on',
   )
   expect(host.querySelector('time')?.dateTime).toBe('2090-01-28')
   expect(host.querySelector('a')?.getAttribute('href')).toBe(
     '/training/plan/refresh?planId=synthetic-plan',
   )
   expect(host.querySelector('svg')?.closest('[aria-hidden="true"]')).not.toBeNull()
+  expect(host.querySelector('button[aria-label="Dismiss reminder"]')).not.toBeNull()
+  expect(host.textContent).not.toContain('Dismiss reminder')
   expect([...host.querySelectorAll('button')].every((b) => b.type === 'button')).toBe(true)
   expect(respond).not.toHaveBeenCalled()
 })
 
 it.each([
   ['Dismiss reminder', 'dismiss'],
-  ['Snooze 24 hours', 'snooze'],
+  ['Remind me later', 'snooze'],
 ])('saves %s for this exact event and announces success', async (label, action) => {
   await render()
   button(label).focus()
@@ -96,7 +100,7 @@ it.each([
 
 it.each([
   ['Dismiss reminder', 'Reminder dismissed for this saved version.'],
-  ['Snooze 24 hours', 'Reminder snoozed for 24 hours.'],
+  ['Remind me later', 'Reminder snoozed for 24 hours.'],
 ])(
   'preserves success feedback when %s is removed before the action resolves',
   async (label, message) => {
@@ -140,7 +144,7 @@ it('disables controls while saving and handles transport failure without hiding 
       }),
   )
   await render()
-  await act(async () => button('Snooze 24 hours').click())
+  await act(async () => button('Remind me later').click())
   expect(host.querySelector('section')?.getAttribute('aria-busy')).toBe('true')
   expect([...host.querySelectorAll('button')].every((b) => b.disabled)).toBe(true)
   expect(host.querySelector('a')).toBeNull()
@@ -153,7 +157,7 @@ it('shows a new revision after dismissing an earlier event', async () => {
   await render()
   await act(async () => button('Dismiss reminder').click())
   await render({ ...reminder, fingerprint: 'b'.repeat(64), exhausted: true })
-  expect(host.querySelector('section')?.textContent).toContain('detail ended')
+  expect(host.querySelector('section')?.textContent).toContain('Your approved plan ended on')
 })
 
 it('shows review guidance instead of an impossible refresh after the deadline', async () => {

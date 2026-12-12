@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GoalForm } from './goal-form'
 import { GoalsScreen } from './goals-screen'
+import { unknownFeasibilityContext } from '@/lib/goal-feasibility.fixtures'
 import type { GoalFields, GoalView } from './goal-view'
 import { goalInput } from './goal-view'
 import type { GoalProgress } from '@/lib/goal-progress'
@@ -56,6 +57,11 @@ it('keeps plan creation out of goal cards and retains goal management actions', 
   expect(host.querySelector('a[href*="/training/plan"]')).toBeNull()
   expect(button('Archive')).toBeDefined()
   expect(button('Edit')).toBeDefined()
+  expect(host.querySelector('footer button[aria-label^="Delete"]')).toBeNull()
+  expect(host.querySelector('svg.lucide-arrow-up-right')).toBeNull()
+  expect(
+    [...host.querySelectorAll('footer button')].map((item) => item.textContent?.trim()),
+  ).toEqual(['Edit', 'Archive'])
   expect(host.textContent).not.toContain('Plan request')
   expect(host.querySelector('a[href$="/export"]')).toBeNull()
 })
@@ -143,14 +149,17 @@ it('groups overdue with active, exposes achieved and archived tabs, and keeps ac
   for (const article of host.querySelectorAll('article')) {
     expect(article.querySelector('footer button[aria-label^="Delete"]')).not.toBeNull()
     expect(article.querySelector('footer button[aria-label^="Archive"]')).not.toBeNull()
-    expect(article.querySelector('footer button[aria-label^="Edit"]')).not.toBeNull()
+    if (
+      article.querySelector('h2')?.textContent === 'Active trail' ||
+      article.querySelector('h2')?.textContent === 'Overdue trail'
+    ) {
+      expect(article.querySelector('footer button[aria-label^="Edit"]')).not.toBeNull()
+    }
   }
   await act(async () => button('Achieved').click())
   expect(host.textContent).toContain('Achieved trail')
   expect(host.textContent).toContain('Completed')
-  expect(host.querySelector<HTMLButtonElement>('footer button[aria-label^="Edit"]')?.disabled).toBe(
-    true,
-  )
+  expect(host.querySelector('footer button[aria-label^="Edit"]')).toBeNull()
   expect(host.querySelector('article .badge--success')?.textContent).toBe('Achieved')
   expect(host.textContent).not.toContain('Overdue trail')
   expect(button('Achieved').getAttribute('aria-selected')).toBe('true')
@@ -161,9 +170,7 @@ it('groups overdue with active, exposes achieved and archived tabs, and keeps ac
   )
   expect(document.activeElement).toBe(button('Archived'))
   expect(host.textContent).toContain('Archived trail')
-  expect(host.querySelector<HTMLButtonElement>('footer button[aria-label^="Edit"]')?.disabled).toBe(
-    true,
-  )
+  expect(host.querySelector('footer button[aria-label^="Edit"]')).toBeNull()
   expect(host.querySelector('footer button[aria-label^="Restore"]')).not.toBeNull()
   await act(async () =>
     button('Archived').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })),
@@ -171,6 +178,52 @@ it('groups overdue with active, exposes achieved and archived tabs, and keeps ac
   expect(button('Active').getAttribute('aria-selected')).toBe('true')
   expect(host.querySelector('article .badge--info')?.textContent).toBe('Active')
 })
+
+it('shows consistency duration help in a keyboard-accessible tooltip', async () => {
+  await act(async () =>
+    root.render(
+      <GoalForm
+        initial={{ ...goal, type: 'CONSISTENCY', sessionsPerWeek: '3' }}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        feasibilityContext={unknownFeasibilityContext}
+      />,
+    ),
+  )
+  const duration = host.querySelector<HTMLInputElement>('input[type="number"][min="2"]')!
+  const tooltipTrigger = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="About consistency duration"]',
+  )!
+  expect(host.querySelector('[role="tooltip"]')).toBeNull()
+  expect(host.querySelector('label[for]')).not.toBeNull()
+  expect(tooltipTrigger.closest('.field-label-action')).not.toBeNull()
+  expect(
+    duration.closest('[class*="fieldGroup"]')?.querySelector('.field-label-row'),
+  ).not.toBeNull()
+  expect(host.querySelector('button[id$="-surface"]')?.closest('[class*="fieldGrid"]')).toBe(
+    host.querySelector('button[id$="-background"]')?.closest('[class*="fieldGrid"]'),
+  )
+  await act(async () => tooltipTrigger.focus())
+  const tooltip = host.querySelector('[role="tooltip"]')!
+  expect(tooltip.textContent).toBe(
+    'Number of consecutive weeks to meet your weekly running target.',
+  )
+  expect(tooltipTrigger.getAttribute('aria-describedby')).toBe(tooltip.id)
+  expect(duration.required).toBe(true)
+})
+
+it.each(['PERFORMANCE', 'COMPLETION', 'VOLUME'] as const)(
+  'uses the shared aligned label row for %s goal fields',
+  async (type) => {
+    await act(async () =>
+      root.render(<GoalForm initial={{ ...goal, type }} onSave={vi.fn()} onClose={vi.fn()} />),
+    )
+    const fieldLabels = host.querySelectorAll('label[for]')
+    expect(fieldLabels.length).toBeGreaterThan(0)
+    for (const label of fieldLabels) expect(label.closest('.field-label-row')).not.toBeNull()
+    expect(host.querySelector('[role="tooltip"]')).toBeNull()
+  },
+)
 
 it('does not offer an elevation target when creating a goal', async () => {
   await act(async () => root.render(<GoalForm onSave={vi.fn()} onClose={vi.fn()} />))

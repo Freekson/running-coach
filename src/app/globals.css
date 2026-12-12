@@ -219,6 +219,35 @@ a:active {
   line-height: var(--control-leading);
 }
 
+.field-label {
+  font-family: var(--font-body), system-ui, sans-serif;
+  font-size: var(--type-size-label);
+  font-weight: var(--type-weight-semibold);
+  line-height: var(--type-leading-compact);
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 28px;
+}
+
+.field-label-content {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.field-label-action {
+  position: absolute;
+  inset-inline-start: calc(100% + var(--icon-gap));
+  top: 50%;
+  z-index: 1;
+  transform: translateY(-50%);
+}
+
 input[type='number'] {
   appearance: textfield;
   -moz-appearance: textfield;

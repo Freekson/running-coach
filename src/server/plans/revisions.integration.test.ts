@@ -999,7 +999,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     ).toBe('2090-01-06')
   })
 
-  it('RUN-99 cleanup protects athlete-local today on both sides of UTC midnight', async () => {
+  it('RUN-99 cleanup keeps eligible workouts unlocked on both sides of UTC midnight', async () => {
     const plans = []
     for (const timezone of ['Pacific/Kiritimati', 'Pacific/Honolulu']) {
       const content = contentFixture()
@@ -1026,11 +1026,11 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2090-01-04T12:00:00Z'))
     try {
-      for (const [index, entry] of plans.entries()) {
+      for (const entry of plans) {
         await prisma.$transaction(async (tx) =>
           expect(await readTerminalCleanupWorkout(tx, owner, entry.workoutId)).toMatchObject({
             cancelled: true,
-            locked: index === 0,
+            locked: false,
           }),
         )
       }

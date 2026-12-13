@@ -66,7 +66,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 const button = (text: string) =>
-  [...host.querySelectorAll('button')].find((el) => el.textContent === text)!
+  [...host.querySelectorAll('button')].find((el) => el.textContent?.trim() === text)!
 const click = async (el: HTMLElement) => {
   await act(async () => el.click())
 }
@@ -273,10 +273,10 @@ it('RUN-38 reuses the wizard with fixed constraints, inspectable diffs and separ
     expect.objectContaining({ approve: true }),
     refreshSaved.text,
   )
-  expect(host.textContent).toContain('Separate Intervals.icu publication')
+  expect(host.textContent).toContain('Review & publish')
   expect(props.publication.onPreview).not.toHaveBeenCalled()
   expect(props.publication.onSend).not.toHaveBeenCalled()
-  await click(button('Review Intervals.icu changes'))
+  await click(button('Review & publish'))
   expect(props.publication.onPreview).toHaveBeenCalled()
   expect(props.publication.onSend).not.toHaveBeenCalled()
   expect(window.localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))).toBeNull()

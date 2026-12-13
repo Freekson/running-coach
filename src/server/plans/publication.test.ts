@@ -22,6 +22,14 @@ import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 const owner = getOwnerContext({ id: fixtureId(900), role: 'USER', email: null })
 const other = getOwnerContext({ id: fixtureId(901), role: 'ADMIN', email: null })
 const input = { planId: fixtureId(300), expectedRevisionId: fixtureId(301) }
+type PublicationTestWorkout = {
+  workoutId: string
+  definition: WorkoutDefinition
+  scheduledDate: Date
+  timezone: string
+  cancelled: boolean
+  workout: { completedAt: Date | null; lockedAt: Date | null }
+}
 const tx = {
   trainingPlan: { findFirst: vi.fn() },
   planRevisionWorkout: { findMany: vi.fn() },
@@ -111,6 +119,147 @@ it('previews owned approved future workouts without queuing, provider reads or d
       localWorkoutId: { in: result.workouts.map((workout) => workout.workoutId) },
     },
   })
+})
+it('previews and dispatches same-day assessment and ordinary workouts after explicit review', async () => {
+  const rows: PublicationTestWorkout[] = await tx.planRevisionWorkout.findMany()
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(fixtureNow)
+  const sameDay = rows.map((row, index) => ({
+    ...row,
+    scheduledDate: new Date(`${today}T00:00:00.000Z`),
+    definition: {
+      ...row.definition,
+      name: index === 0 ? 'Initial assessment easy run walk' : 'Easy run walk',
+    },
+  }))
+  const ordinary = {
+    ...sameDay[0],
+    workoutId: fixtureId(202),
+    definition: { ...sameDay[0].definition, name: 'Easy run walk' },
+  }
+  tx.planRevisionWorkout.findMany.mockResolvedValue([...sameDay, ordinary])
+
+  const preview = await previewRevisionPublication(owner, input)
+  expect(preview.changes).toHaveLength(2)
+  expect(preview.changes.map((change) => change.after.definition.name)).toEqual([
+    'Initial assessment easy run walk',
+    'Easy run walk',
+  ])
+  expect(preview.workouts.map((workout) => workout.unavailableReason)).toEqual([null, null])
+
+  const assessment = preview.changes[0]
+  await sendRevisionPublication(owner, {
+    ...input,
+    workoutId: assessment.workoutId,
+    reviewToken: assessment.reviewToken,
+    confirm: true,
+  })
+  expect(mocks.queue).toHaveBeenCalledExactlyOnceWith(owner, {
+    localWorkoutId: assessment.workoutId,
+    expectedRevisionId: input.expectedRevisionId,
+    expectedPublishRevision: 0,
+  })
+  expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, {
+    publicationId: fixtureId(800),
+    publishRevision: 1,
+  })
+})
+it('allows a same-day reschedule from a confirmed prior date', async () => {
+  const rows = await tx.planRevisionWorkout.findMany()
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(fixtureNow)
+  const workout = { ...rows[0], scheduledDate: new Date(`${today}T00:00:00.000Z`) }
+  const pending = uncertainReceipt(workout)
+  const baseline = {
+    ...pending.payload,
+    schedule: { ...pending.payload.schedule, localDate: '2026-11-14' },
+  }
+  tx.planRevisionWorkout.findMany.mockResolvedValue([workout])
+  tx.workoutPublication.findMany.mockResolvedValue([
+    { ...pending, status: 'FAILED', pendingWrite: null, lastConfirmedPayload: baseline },
+  ])
+
+  const preview = await previewRevisionPublication(owner, input)
+  expect(preview.changes[0]).toMatchObject({
+    operation: 'RESCHEDULE',
+    after: { scheduledDate: today },
+  })
+  expect(preview.workouts[0].unavailableReason).toBeNull()
+  await sendRevisionPublication(owner, {
+    ...input,
+    workoutId: workout.workoutId,
+    reviewToken: preview.changes[0].reviewToken,
+    confirm: true,
+  })
+  expect(mocks.queue).toHaveBeenCalledWith(owner, {
+    localWorkoutId: workout.workoutId,
+    expectedRevisionId: input.expectedRevisionId,
+    expectedPublishRevision: pending.publishRevision,
+  })
+})
+it.each([
+  ['Asia/Tokyo', '2026-11-14T15:30:00.000Z', '2026-11-15'],
+  ['America/New_York', '2026-03-08T06:30:00.000Z', '2026-03-08'],
+  ['America/New_York', '2026-11-01T05:30:00.000Z', '2026-11-01'],
+] as const)(
+  'uses the scheduled athlete-local date for same-day eligibility in %s at %s',
+  async (timezone, instant, localDate) => {
+    vi.setSystemTime(new Date(instant))
+    const rows = await tx.planRevisionWorkout.findMany()
+    tx.planRevisionWorkout.findMany.mockResolvedValue([
+      { ...rows[0], scheduledDate: new Date(`${localDate}T00:00:00.000Z`), timezone },
+    ])
+
+    const preview = await previewRevisionPublication(owner, input)
+    expect(preview.changes).toHaveLength(1)
+    expect(preview.changes[0].after.scheduledDate).toBe(localDate)
+    expect(preview.workouts[0].unavailableReason).toBeNull()
+    await sendRevisionPublication(owner, {
+      ...input,
+      workoutId: preview.changes[0].workoutId,
+      reviewToken: preview.changes[0].reviewToken,
+      confirm: true,
+    })
+    expect(mocks.queue).toHaveBeenCalledOnce()
+    expect(mocks.dispatch).toHaveBeenCalledOnce()
+  },
+)
+it('keeps tomorrow available for an ordinary approved workout', async () => {
+  const rows = await tx.planRevisionWorkout.findMany()
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(fixtureNow)
+  const tomorrow = new Date(Date.parse(`${today}T00:00:00.000Z`) + 86_400_000)
+    .toISOString()
+    .slice(0, 10)
+  tx.planRevisionWorkout.findMany.mockResolvedValue([
+    { ...rows[0], scheduledDate: new Date(`${tomorrow}T00:00:00.000Z`) },
+  ])
+
+  const preview = await previewRevisionPublication(owner, input)
+  expect(preview.changes).toHaveLength(1)
+  expect(preview.workouts[0].unavailableReason).toBeNull()
+})
+it('keeps terminal plans out of publication preview', async () => {
+  tx.trainingPlan.findFirst.mockResolvedValue({
+    status: 'CANCELED',
+    id: input.planId,
+    currentRevisionId: input.expectedRevisionId,
+  })
+  await expect(previewRevisionPublication(owner, input)).rejects.toThrow('plan has ended')
+  expect(mocks.queue).not.toHaveBeenCalled()
+  expect(mocks.dispatch).not.toHaveBeenCalled()
 })
 it('retains saved publication statuses after settled workouts leave the pending list', async () => {
   const workout = (await tx.planRevisionWorkout.findMany())[0]
@@ -334,7 +483,7 @@ it.each(['locked', 'completed', 'past'] as const)(
   },
 )
 
-it('permits explicit cancellation today while keeping ordinary publication and completed workouts protected', async () => {
+it('permits explicit cancellation today and eligible ordinary publication while protecting completion and locks', async () => {
   const workout = (await tx.planRevisionWorkout.findMany())[0]
   const date = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Tokyo',
@@ -354,11 +503,22 @@ it('permits explicit cancellation today while keeping ordinary publication and c
   const cancellation = await previewRevisionPublication(owner, input)
   expect(cancellation.changes[0]).toMatchObject({ operation: 'CANCEL' })
   tx.planRevisionWorkout.findMany.mockResolvedValue([{ ...current, cancelled: false }])
-  expect((await previewRevisionPublication(owner, input)).changes).toEqual([])
+  tx.workoutPublication.findMany.mockResolvedValue([])
+  const sameDay = await previewRevisionPublication(owner, input)
+  expect(sameDay.changes[0]).toMatchObject({ operation: 'CREATE' })
+  expect(sameDay.workouts[0].unavailableReason).toBeNull()
   tx.planRevisionWorkout.findMany.mockResolvedValue([
-    { ...current, workout: { completedAt: fixtureNow, lockedAt: fixtureNow } },
+    { ...current, cancelled: false, workout: { completedAt: fixtureNow, lockedAt: null } },
   ])
-  expect((await previewRevisionPublication(owner, input)).changes).toEqual([])
+  const completed = await previewRevisionPublication(owner, input)
+  expect(completed.changes).toEqual([])
+  expect(completed.workouts[0].unavailableReason).toBe('COMPLETED')
+  tx.planRevisionWorkout.findMany.mockResolvedValue([
+    { ...current, cancelled: false, workout: { completedAt: null, lockedAt: fixtureNow } },
+  ])
+  const locked = await previewRevisionPublication(owner, input)
+  expect(locked.changes).toEqual([])
+  expect(locked.workouts[0].unavailableReason).toBe('LOCKED')
   expect(mocks.dispatch).not.toHaveBeenCalled()
 })
 
@@ -421,7 +581,11 @@ it.each(['active', 'completed', 'locked'])(
     tx.workoutPublication.findMany.mockResolvedValue([
       { ...uncertainReceipt(current), status: 'PUBLISHED', pendingWrite: null },
     ])
-    expect((await previewRevisionPublication(owner, input)).changes).toEqual([])
+    const preview = await previewRevisionPublication(owner, input)
+    expect(preview.changes).toEqual([])
+    expect(preview.workouts[0].unavailableReason).toBe(
+      state === 'active' ? 'PAST' : state === 'completed' ? 'COMPLETED' : 'LOCKED',
+    )
     expect(mocks.queue).not.toHaveBeenCalled()
     expect(mocks.dispatch).not.toHaveBeenCalled()
   },

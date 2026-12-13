@@ -10,6 +10,7 @@ export const publicationStatusSchema = z.enum([
   'SUPERSEDED',
 ])
 export type PublicationStatus = z.infer<typeof publicationStatusSchema>
+export type PublicationUnavailableReason = 'COMPLETED' | 'LOCKED' | 'PAST'
 
 export function publicationStatusAt(
   row: { status: string; leaseExpiresAt: Date | null },

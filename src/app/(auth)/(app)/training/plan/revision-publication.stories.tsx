@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ComponentProps } from 'react'
+import { expect, userEvent, within } from 'storybook/test'
 import { RevisionPublication } from './revision-publication'
 import { publicationPreviewFixture as preview } from './revision-publication.fixtures'
 import { RefreshChanges } from './new/plan-review'
@@ -33,7 +34,15 @@ const meta = {
 } satisfies Meta<typeof RevisionPublication>
 export default meta
 type Story = StoryObj<typeof meta>
-export const ReviewAndConfirm: Story = {}
+export const ReviewAndConfirm: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: /Review & publish/ }))
+    await expect(
+      canvas.getByRole('dialog', { name: 'Review Intervals.icu changes' }),
+    ).toBeInTheDocument()
+  },
+}
 export const PaceSettingsConsent: Story = {
   args: {
     onPreview: async () => ({
@@ -55,6 +64,16 @@ export const PaceSettingsConsent: Story = {
               fields: ['threshold_pace', 'pace_zones', 'pace_zone_names'],
             },
           },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: /Review & publish/ }))
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Confirm and publish 1 change' }),
+    )
+    await expect(
+      canvas.getByRole('dialog', { name: 'Allow missing Run pace settings?' }),
+    ).toBeInTheDocument()
   },
 }
 export const Published: Story = {

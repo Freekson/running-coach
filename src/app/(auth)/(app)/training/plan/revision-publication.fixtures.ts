@@ -12,6 +12,7 @@ export const publicationPreviewFixture: RevisionPublicationPreview = {
     status: change.before ? 'PUBLISHED' : null,
     fromEarlierRevision: !!change.before,
     errorCode: null,
+    unavailableReason: null,
   })),
   changes: refreshPreview.preview.refresh!.changes.map((change, index) => ({
     ...change,

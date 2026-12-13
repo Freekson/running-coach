@@ -4,7 +4,6 @@ import { reconcilePlanCompletion } from './automatic-completion'
 import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
-import { healthLocalDay } from '@/lib/health-history'
 import { publicationStatusAt } from '@/lib/workout-publication'
 import {
   revisionPublicationSchema,
@@ -20,6 +19,7 @@ import {
   type OwnerContext,
 } from '@/server/authorization/ownership'
 import { createIntervalsPublicationService } from '@/server/intervals/publication'
+import { publicationUnavailableReason } from '@/server/intervals/publication-policy'
 import {
   confirmedPublicationPayload,
   publicationOperation,
@@ -31,14 +31,6 @@ import {
   type ApprovedWorkoutReader,
 } from '@/server/intervals/publication-contract'
 import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
-
-function protectedPublicationDate(date: string, timezone: string, cancelled: boolean) {
-  // Approved cancellation tombstones remain actionable after their scheduled day.
-  // Completion and explicit locks are checked separately in both callers.
-  if (cancelled) return false
-  const today = healthLocalDay(new Date().toISOString(), timezone)
-  return date <= today
-}
 
 /** Lock the current-revision pointer for the outbox's supplied transaction. */
 async function readPlanWorkout(
@@ -70,22 +62,24 @@ async function readPlanWorkout(
     include: { workout: true },
   })
   if (!row) return null
+  const scheduledDate = row.scheduledDate.toISOString().slice(0, 10)
+  const unavailableReason = publicationUnavailableReason({
+    localDate: scheduledDate,
+    timeZone: row.timezone,
+    completed: !!row.workout.completedAt,
+    locked: !!row.workout.lockedAt,
+    cancelled: cleanup ? false : row.cancelled,
+    now: new Date(),
+  })
   return approvedWorkoutSchema.parse({
     userId,
     localWorkoutId: row.workoutId,
     revisionId: plan.currentRevisionId,
     approved: true,
     cancelled: cleanup || row.cancelled,
-    locked:
-      !!row.workout.completedAt ||
-      !!row.workout.lockedAt ||
-      protectedPublicationDate(
-        row.scheduledDate.toISOString().slice(0, 10),
-        row.timezone,
-        cleanup ? false : row.cancelled,
-      ),
+    locked: unavailableReason !== null,
     workout: row.definition,
-    schedule: { localDate: row.scheduledDate.toISOString().slice(0, 10), timeZone: row.timezone },
+    schedule: { localDate: scheduledDate, timeZone: row.timezone },
   })
 }
 
@@ -129,8 +123,17 @@ async function inspect(
     }),
   })
   const prior = new Map(receipts.map((receipt) => [receipt.localWorkoutId, receipt]))
+  const now = new Date()
   const workouts: RevisionPublicationPreview['workouts'] = rows.map((row) => {
     const receipt = prior.get(row.workoutId)
+    const unavailableReason = publicationUnavailableReason({
+      localDate: row.scheduledDate.toISOString().slice(0, 10),
+      timeZone: row.timezone,
+      completed: !!row.workout.completedAt,
+      locked: !!row.workout.lockedAt,
+      cancelled: row.cancelled,
+      now,
+    })
     return {
       workoutId: row.workoutId,
       name: workoutDefinitionSchema.parse(row.definition).name,
@@ -139,6 +142,7 @@ async function inspect(
       status: receipt ? publicationStatusAt(receipt) : null,
       fromEarlierRevision: !!receipt && receipt.approvedRevisionId !== input.expectedRevisionId,
       errorCode: receipt?.errorCode ?? null,
+      unavailableReason,
     }
   })
   const changes: RevisionPublicationPreview['changes'] = []
@@ -146,15 +150,15 @@ async function inspect(
     const receipt = prior.get(row.workoutId)
     const needsRecovery =
       !!receipt && !!(receipt.status === 'UNCERTAIN' || receipt.pendingWrite || receipt.leaseToken)
-    const protectedWorkout = !!(
-      row.workout.completedAt ||
-      row.workout.lockedAt ||
-      protectedPublicationDate(
-        row.scheduledDate.toISOString().slice(0, 10),
-        row.timezone,
-        row.cancelled,
-      )
-    )
+    const unavailableReason = publicationUnavailableReason({
+      localDate: row.scheduledDate.toISOString().slice(0, 10),
+      timeZone: row.timezone,
+      completed: !!row.workout.completedAt,
+      locked: !!row.workout.lockedAt,
+      cancelled: row.cancelled,
+      now,
+    })
+    const protectedWorkout = unavailableReason !== null
     // An earlier uncertain effect still needs reconciliation after the local
     // workout becomes protected. Dispatch rechecks protection before any write.
     if (protectedWorkout && !needsRecovery) continue

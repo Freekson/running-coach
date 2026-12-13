@@ -12,6 +12,7 @@ import {
 } from './preplan'
 
 vi.mock('server-only', () => ({}))
+vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
 const requested = process.env.npm_lifecycle_event === 'test:db'
 if (requested) config()
 const enabled =

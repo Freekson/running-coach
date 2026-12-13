@@ -118,9 +118,12 @@ export function PlanHistoryScreen({
         </div>
         <div className={styles.actions}>
           {current && data.canUpdate && !data.outcome && (
-            <ButtonLink href={`/training/plan/refresh?planId=${data.planId}`} disabled={pending}>
-              Update plan
-            </ButtonLink>
+            <>
+              <ButtonLink href={`/training/plan/refresh?planId=${data.planId}`} disabled={pending}>
+                Update plan
+              </ButtonLink>
+              {publication}
+            </>
           )}
           {!current && data.currentRevisionId && (
             <ButtonLink
@@ -237,7 +240,6 @@ export function PlanHistoryScreen({
           today={revision.today}
         />
       </Card>
-      {current && data.canUpdate && !data.outcome && publication}
     </main>
   )
 }

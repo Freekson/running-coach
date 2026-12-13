@@ -820,6 +820,76 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     ).toMatchObject({ status: 'skipped', providerCancellationRequired: false })
   })
 
+  it.each([
+    { timezone: 'Asia/Tokyo', localDate: '2090-01-05', instant: '2090-01-04T15:01:00Z' },
+    {
+      timezone: 'America/New_York',
+      localDate: '2090-03-11',
+      instant: '2090-03-12T04:30:00Z',
+    },
+    {
+      timezone: 'America/New_York',
+      localDate: '2090-03-12',
+      instant: '2090-03-12T07:30:00Z',
+    },
+  ])(
+    'queues and dispatches a same-day Initial Assessment in $timezone on $localDate',
+    async ({ timezone, localDate, instant }) => {
+      const content = contentFixture()
+      content.workouts[0].scheduledDate = localDate
+      content.workouts[0].definition.name = 'Initial assessment easy run walk'
+      if (localDate.startsWith('2090-03-')) {
+        content.detailWindow = { startDate: '2090-03-05', endDate: '2090-03-18' }
+      }
+      const first = await approve(content, { ...constraintsFixture, timezone })
+      const workoutId = content.workouts[0].workoutId
+      const provider = await publicationProviderFixture()
+      provider.control.fitExport = publicationFitFixture(false, { durationSeconds: 1800 })
+      const key = `synthetic-${randomUUID()}`
+      vi.stubEnv('CREDENTIAL_ENCRYPTION_ACTIVE_VERSION', '1')
+      vi.stubEnv('CREDENTIAL_ENCRYPTION_KEY_V1', Buffer.alloc(32, 84).toString('base64'))
+      try {
+        await saveProviderApiKey(owner, 'INTERVALS', key)
+        const service = createIntervalsPublicationService(readApprovedPlanWorkout, {
+          fetcher: provider.fetcher,
+        })
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date(instant))
+
+        const preview = await previewRevisionPublication(owner, {
+          planId: first.planId,
+          expectedRevisionId: first.id,
+        })
+        expect(preview.changes).toHaveLength(1)
+        expect(preview.changes[0]).toMatchObject({
+          operation: 'CREATE',
+          after: {
+            definition: { name: 'Initial assessment easy run walk' },
+            scheduledDate: localDate,
+          },
+        })
+        expect(preview.workouts[0].unavailableReason).toBeNull()
+
+        const queued = await service.queue(owner, {
+          localWorkoutId: workoutId,
+          expectedRevisionId: first.id,
+          expectedPublishRevision: 0,
+        })
+        expect(
+          await service.dispatch(owner, {
+            publicationId: queued.id,
+            publishRevision: queued.publishRevision,
+          }),
+        ).toMatchObject({ status: 'PUBLISHED', localWorkoutId: workoutId })
+        expect(provider.events.get(key)?.size).toBe(1)
+      } finally {
+        vi.useRealTimers()
+        vi.unstubAllEnvs()
+        await provider.close()
+      }
+    },
+  )
+
   it('queues and retries a skipped workout cancellation after local midnight without changing history', async () => {
     const content = contentFixture()
     const first = await approve(content, { ...constraintsFixture, timezone: 'Asia/Tokyo' })

@@ -441,6 +441,38 @@ export async function deleteAllImportedGarminData(owner: OwnerContext): Promise<
       data: { completedActivityId: null, completedRevisionId: null },
     })
     await reconcileOwnerPlanCompletionsInTransaction(tx, owner)
+    const garminActivities = await tx.activity.findMany({
+      where: { userId, sourceProvider: 'GARMIN' },
+      select: { id: true },
+    })
+    const garminActivityIds = garminActivities.map((activity) => activity.id)
+    if (garminActivityIds.length) {
+      await tx.goalAssessment.updateMany({
+        where: { userId, activityId: { in: garminActivityIds }, status: 'PLAN_CREATED' },
+        data: {
+          activityId: null,
+          result: Prisma.DbNull,
+          effort: null,
+          discomfort: null,
+          stoppedEarly: null,
+        },
+      })
+      await tx.goalAssessment.updateMany({
+        where: {
+          userId,
+          activityId: { in: garminActivityIds },
+          status: { not: 'PLAN_CREATED' },
+        },
+        data: {
+          activityId: null,
+          result: Prisma.DbNull,
+          status: 'NO_DATA',
+          effort: null,
+          discomfort: null,
+          stoppedEarly: null,
+        },
+      })
+    }
     await tx.activity.deleteMany({ where: { userId, sourceProvider: 'GARMIN' } })
     await tx.dailyHealthMetric.deleteMany({ where: { userId, sourceProvider: 'GARMIN' } })
     await tx.garminImportRateLimit.deleteMany({ where: { userId } })

@@ -23,6 +23,7 @@ import {
 } from '@/server/authorization/ownership'
 import { activityReadScope } from '@/server/activity/visibility'
 import { planContentSchema, scheduledPlanWorkoutSchema, type HistoricalWorkout } from './content'
+import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
 import { appendApprovedRevision } from './snapshots'
 import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
 import { workoutCompletionAt } from './completion'
@@ -100,6 +101,7 @@ export async function getTrainingCalendar(
         sourceTimezone: true,
         startedAt: true,
         plannedWorkout: { select: { id: true } },
+        goalAssessment: { select: { id: true } },
       },
       orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
     })
@@ -126,6 +128,80 @@ export async function getTrainingCalendar(
       }),
     })
     const publicationByWorkout = new Map(publications.map((row) => [row.localWorkoutId, row]))
+    const assessments = await tx.goalAssessment.findMany({
+      where: ownedWhere(owner, {
+        status: { in: ['PENDING', 'RECORDED', 'READY_TO_PLAN'] },
+        goal: { archived: false },
+        OR: [
+          {
+            scheduledDate: {
+              gte: new Date(`${range.start}T00:00:00Z`),
+              lte: new Date(`${range.end}T00:00:00Z`),
+            },
+          },
+          {
+            activity: {
+              is: {
+                startedAt: {
+                  gte: new Date(`${addCalendarDays(range.start, -2)}T00:00:00Z`),
+                  lt: new Date(`${addCalendarDays(range.end, 3)}T00:00:00Z`),
+                },
+              },
+            },
+          },
+        ],
+      }),
+      include: {
+        goal: { select: { id: true } },
+        activity: { select: { id: true, activityTitle: true, sportType: true, startedAt: true } },
+      },
+      orderBy: [{ scheduledDate: 'asc' }, { id: 'asc' }],
+    })
+    const assessmentPublications = await tx.workoutPublication.findMany({
+      where: ownedWhere(owner, {
+        provider: 'INTERVALS' as const,
+        localWorkoutId: { in: assessments.map((assessment) => assessment.id) },
+      }),
+    })
+    const assessmentPublicationByWorkout = new Map(
+      assessmentPublications.map((receipt) => [receipt.localWorkoutId, receipt]),
+    )
+    for (const assessment of assessments) {
+      const scheduledDate = assessment.scheduledDate.toISOString().slice(0, 10)
+      const date = assessment.activity
+        ? calendarToday(assessment.timezone, assessment.activity.startedAt)
+        : scheduledDate
+      if (date < range.start || date > range.end) continue
+      const definition = workoutDefinitionSchema.parse(assessment.definition)
+      const provider = calendarPublicationState(assessmentPublicationByWorkout.get(assessment.id))
+      workouts.push({
+        id: assessment.id,
+        planId: null,
+        revisionId: null,
+        goalId: assessment.goal.id,
+        source: 'GOAL_ASSESSMENT',
+        name: definition.name,
+        purpose: 'INITIAL_ASSESSMENT',
+        sport: definition.sport,
+        definition,
+        date,
+        timezone: assessment.timezone,
+        status: assessment.activity ? 'completed' : 'planned',
+        locked: false,
+        providerCancellationRequired: provider.cancellationRequired,
+        providerRecoveryRequired: provider.recoveryRequired,
+        editable: false,
+        movedFrom: null,
+        minDate: scheduledDate,
+        maxDate: scheduledDate,
+        activity: assessment.activity
+          ? {
+              id: assessment.activity.id,
+              title: assessment.activity.activityTitle ?? assessment.activity.sportType,
+            }
+          : null,
+      })
+    }
     const windows: { startDate: string; endDate: string }[] = []
     for (const plan of plans) {
       const revision = plan.currentRevision
@@ -217,7 +293,7 @@ export async function getTrainingCalendar(
         title: a.activityTitle ?? a.sportType,
         date: calendarToday(zone, a.startedAt),
         timezone: zone,
-        linkedWorkoutId: a.plannedWorkout?.id ?? null,
+        linkedWorkoutId: a.plannedWorkout?.id ?? a.goalAssessment?.id ?? null,
       }
     })
     // Deduplicate a linked activity only when its completed prescription is

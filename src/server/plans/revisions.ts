@@ -199,10 +199,23 @@ export async function approvePlanDraft(
     const p = await prepareApproval(tx, owner, draft)
     if (draft.validatedGoalUpdatedAt?.getTime() !== p.goal.updatedAt.getTime())
       throw new PlanConflictError()
+    const linkedAssessment = !p.plan
+      ? await tx.goalAssessment.findFirst({
+          where: ownedWhere(owner, { goalId: draft.goalId, status: 'READY_TO_PLAN' }),
+          orderBy: { updatedAt: 'desc' },
+        })
+      : null
     const plan =
-      p.plan ?? (await tx.trainingPlan.create({ data: { userId, goalId: draft.goalId } }))
+      p.plan ??
+      (await tx.trainingPlan.create({
+        data: {
+          userId,
+          goalId: draft.goalId,
+          ...(linkedAssessment ? { goalAssessmentId: linkedAssessment.id } : {}),
+        },
+      }))
     const inherited = p.base ? planSnapshotSchema.safeParse(p.base.snapshot).data : undefined
-    return appendApprovedRevision(tx, owner, {
+    const revision = await appendApprovedRevision(tx, owner, {
       planId: plan.id,
       goalId: draft.goalId,
       draftId: draft.id,
@@ -230,6 +243,12 @@ export async function approvePlanDraft(
       workouts: p.workouts,
       knownIds: p.knownIds,
     })
+    if (linkedAssessment)
+      await tx.goalAssessment.update({
+        where: { userId_id: { userId, id: linkedAssessment.id } },
+        data: { status: 'PLAN_CREATED' },
+      })
+    return revision
   }
   return transaction ? approve(transaction) : planTransaction(approve)
 }
@@ -289,7 +308,11 @@ export async function getTrainingPlan(owner: OwnerContext, planId: string) {
   const prisma = await getPrismaClient()
   const plan = await prisma.trainingPlan.findFirst({
     where,
-    include: { currentRevision: true, goal: { select: { archived: true } } },
+    include: {
+      currentRevision: true,
+      goal: { select: { archived: true } },
+      goalAssessment: true,
+    },
   })
   if (!plan) throw new OwnedResourceNotFoundError()
   return plan

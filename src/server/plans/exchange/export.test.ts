@@ -66,6 +66,7 @@ const tx = {
   athleteProfile: { findUnique: vi.fn(), upsert: vi.fn() },
   planRevision: { count: vi.fn(), findFirst: vi.fn() },
   trainingPlan: { findFirst: vi.fn() },
+  goalAssessment: { findFirst: vi.fn() },
   planRevisionWorkout: { findMany: vi.fn() },
   planExchangeRequest: { create: vi.fn(), findFirst: vi.fn() },
 }
@@ -101,6 +102,7 @@ beforeEach(() => {
   })
   tx.athleteProfile.findUnique.mockResolvedValue({ measurementSystem: 'IMPERIAL' })
   tx.planRevision.count.mockResolvedValue(0)
+  tx.goalAssessment.findFirst.mockResolvedValue(null)
   tx.planExchangeRequest.create.mockImplementation(async ({ data }) => data)
   mocks.coverage.mockResolvedValue(coverageFixture())
   mocks.evidence.mockImplementation(async (context, options) =>

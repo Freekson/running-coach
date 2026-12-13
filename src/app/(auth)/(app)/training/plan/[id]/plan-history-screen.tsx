@@ -31,6 +31,20 @@ export type PlanHistoryData = {
   currentRevisionId: string | null
   canUpdate: boolean
   outcome?: 'Completed' | 'Canceled'
+  prePlanAssessment?: {
+    scheduledDate: string
+    result: {
+      durationSeconds?: number | null
+      elapsedDurationSeconds?: number | null
+      movingDurationSeconds?: number | null
+      distanceMeters?: number | null
+      paceSecondsPerKm?: number | null
+      averageHrBpm?: number | null
+    } | null
+    effort: string | null
+    discomfort: boolean | null
+    stoppedEarly: boolean | null
+  }
   versions: { id: string; number: number }[]
   revision: {
     id: string

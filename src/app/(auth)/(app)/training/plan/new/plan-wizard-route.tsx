@@ -29,6 +29,8 @@ export function PlanWizardRoute(props: {
   approvedPlans?: ApprovedPlanChoice[]
   refresh?: ApprovedPlanChoice
   feasibilityContext?: FeasibilityContext
+  assessmentAlreadyRecorded?: boolean
+  assessmentWasSkipped?: boolean
 }) {
   const locale = useBrowserLocale()
   return (

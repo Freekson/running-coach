@@ -7,6 +7,7 @@ import { listGoals } from '@/server/goals/goals'
 import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
 import { listApprovedPlans } from '@/server/plans/refresh'
 import { readPlanDraftResume } from '@/server/plans/exchange/resume'
+import { getPrePlanAssessment } from '@/server/plans/assessment/preplan'
 import { AccountUnavailable } from '../../../account-unavailable'
 import { getAppUser } from '../../../access'
 import { AppShell } from '../../../app-shell'
@@ -23,15 +24,23 @@ export default async function NewPlanPage({
   const owner = getOwnerContext(user)
   const browserTimezone = await getBrowserTimezone()
   const query = (await searchParams) ?? {}
-  const [goals, measurement, feasibility, approved, resume] = await Promise.allSettled([
-    listGoals(owner),
-    getMeasurementSystem(owner),
-    readGoalFeasibilityContext(owner, undefined, { browserTimezone }),
-    listApprovedPlans(owner),
-    query.draftId === undefined
-      ? Promise.resolve(undefined)
-      : readPlanDraftResume(owner, { draftId: query.draftId, goalId: query.goalId, planId: null }),
-  ])
+  const [goals, measurement, feasibility, approved, resume, prePlanAssessment] =
+    await Promise.allSettled([
+      listGoals(owner),
+      getMeasurementSystem(owner),
+      readGoalFeasibilityContext(owner, undefined, { browserTimezone }),
+      listApprovedPlans(owner),
+      query.draftId === undefined
+        ? Promise.resolve(undefined)
+        : readPlanDraftResume(owner, {
+            draftId: query.draftId,
+            goalId: query.goalId,
+            planId: null,
+          }),
+      typeof query.goalId === 'string' && /^[0-9a-f-]{36}$/i.test(query.goalId)
+        ? getPrePlanAssessment(owner, query.goalId)
+        : Promise.resolve(null),
+    ])
   return (
     <AppShell
       user={user}
@@ -57,6 +66,14 @@ export default async function NewPlanPage({
             approvedPlans={approved.value}
             goals={goals.value.filter((goal) => !goal.archived)}
             feasibilityContext={feasibility.status === 'fulfilled' ? feasibility.value : undefined}
+            assessmentAlreadyRecorded={
+              prePlanAssessment.status === 'fulfilled' &&
+              prePlanAssessment.value?.status === 'READY_TO_PLAN'
+            }
+            assessmentWasSkipped={
+              prePlanAssessment.status === 'fulfilled' &&
+              prePlanAssessment.value?.status === 'SKIPPED'
+            }
           />
         )
       ) : (

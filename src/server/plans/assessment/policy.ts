@@ -13,6 +13,10 @@ export function initialAssessmentPrescription(
   workoutId: string,
   startDate: string,
   constraints: PlanConstraints,
+  options: {
+    runningBackground?: 'new_runner' | 'returning_runner' | 'currently_training' | 'unknown'
+    continuousRunning?: 'yes' | 'no' | 'unsure'
+  } = {},
 ) {
   let scheduledDate = startDate
   for (let day = 0; day < 7; day++) {
@@ -21,7 +25,8 @@ export function initialAssessmentPrescription(
     scheduledDate = addHealthDays(scheduledDate, 1)
   }
   const duration = Math.min(20, constraints.maxSessionMinutes ?? 20) * 60
-  const walk = Math.min(300, duration / 4)
+  const runWalk = options.continuousRunning === 'no' || options.runningBackground === 'new_runner'
+  const walk = runWalk ? Math.min(300, duration / 4) : 0
   const active = duration - walk * 2
   const step = (name: string, seconds: number): WorkoutNode => ({
     type: 'step',
@@ -33,19 +38,23 @@ export function initialAssessmentPrescription(
   const run = Math.min(60, active / cycles / 2)
   const definition: WorkoutDefinition = {
     schemaVersion: 1,
-    name: 'Initial assessment easy run walk',
+    name: runWalk ? 'Optional easy run walk assessment' : 'Optional easy running assessment',
     sport: 'RUNNING',
     steps: [
-      step('Easy warm up walk', walk),
-      {
-        type: 'repeat',
-        count: cycles,
-        steps: [
-          step('Easy jog at conversational effort', run),
-          step('Easy walk recover fully', active / cycles - run),
-        ],
-      },
-      step('Easy cool down walk', walk),
+      ...(walk > 0 ? [step('Optional easy warm up walk', walk)] : []),
+      ...(runWalk
+        ? [
+            {
+              type: 'repeat' as const,
+              count: cycles,
+              steps: [
+                step('Easy jog slow down walk or stop whenever needed', run),
+                step('Easy walk recover fully or stop when needed', active / cycles - run),
+              ],
+            },
+          ]
+        : [step('Easy conversational running walk or stop whenever needed', active)]),
+      ...(walk > 0 ? [step('Optional easy cool down walk', walk)] : []),
     ],
   }
   return assessmentPrescriptionSchema.parse({

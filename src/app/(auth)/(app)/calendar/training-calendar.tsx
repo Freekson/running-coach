@@ -57,7 +57,15 @@ export function TrainingCalendar({
   const [skipPending, setSkipPending] = useState(false)
   const [skipResult, setSkipResult] = useState<SkipWorkoutResult | null>(null)
   async function skip() {
-    if (!skipping || !onSkip || skipPending || refreshing) return
+    if (
+      !skipping ||
+      !skipping.planId ||
+      !skipping.revisionId ||
+      !onSkip ||
+      skipPending ||
+      refreshing
+    )
+      return
     setSkipPending(true)
     setSkipResult(null)
     try {
@@ -87,7 +95,15 @@ export function TrainingCalendar({
     }
   }
   async function save() {
-    if (!editing || !onReschedule || pending || refreshing) return
+    if (
+      !editing ||
+      !editing.planId ||
+      !editing.revisionId ||
+      !onReschedule ||
+      pending ||
+      refreshing
+    )
+      return
     if (
       !localDateSchema.safeParse(date).success ||
       date < editing.minDate ||
@@ -180,7 +196,11 @@ export function TrainingCalendar({
               {workout.purpose === 'INITIAL_ASSESSMENT' && (
                 <ButtonLink
                   variant="secondary"
-                  href={`/training/plan/${workout.planId}#initial-assessment`}
+                  href={
+                    workout.source === 'GOAL_ASSESSMENT'
+                      ? `/goals/${workout.goalId}/assessment`
+                      : `/training/plan/${workout.planId}#initial-assessment`
+                  }
                 >
                   Review assessment
                 </ButtonLink>
@@ -223,7 +243,14 @@ export function TrainingCalendar({
                 </Button>
               )}
               {reviewNeeded && (
-                <ButtonLink variant="secondary" href={`/training/plan/${workout.planId}`}>
+                <ButtonLink
+                  variant="secondary"
+                  href={
+                    workout.source === 'GOAL_ASSESSMENT'
+                      ? `/goals/${workout.goalId}/assessment`
+                      : `/training/plan/${workout.planId}`
+                  }
+                >
                   Review cancellation
                 </ButtonLink>
               )}

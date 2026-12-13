@@ -7,10 +7,12 @@ import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { ConfirmDialog } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
+import { ButtonLink } from '@/components/ui/Button'
 import { GoalForm, goalTypes } from './goal-form'
-import type { FeasibilityContext } from '@/lib/goal-feasibility'
+import { evaluateGoalFeasibility, type FeasibilityContext } from '@/lib/goal-feasibility'
 import type { GoalFields, GoalType, GoalView } from './goal-view'
 import { goalStatus, GoalProgressContent, statusLabels } from './goal-progress'
+import { goalInput } from './goal-view'
 import styles from './goals.module.scss'
 
 type GoalsScreenProps = {
@@ -143,6 +145,18 @@ export function GoalsScreen({
               const definition = goalTypes.find((type) => type.value === goal.type)!
               const Icon = definition.icon
               const status = goalStatus(goal)
+              let offersAssessment = false
+              if (feasibilityContext && !goal.archived && !goal.progress?.achieved) {
+                try {
+                  offersAssessment =
+                    evaluateGoalFeasibility(goalInput(goal), {
+                      ...feasibilityContext,
+                      constraints: undefined,
+                    }).assessmentRecommendation === 'optional_easy_session'
+                } catch {
+                  offersAssessment = false
+                }
+              }
               return (
                 <Card
                   as="article"
@@ -191,6 +205,16 @@ export function GoalsScreen({
                     )}
                   </div>
                   <footer className={styles.cardActions}>
+                    {offersAssessment && (
+                      <ButtonLink
+                        href={`/goals/${goal.id}/assessment`}
+                        variant="secondary"
+                        size="compact"
+                        className={`${styles.cardAction} ${styles.editAction}`}
+                      >
+                        Start with assessment
+                      </ButtonLink>
+                    )}
                     {!goal.archived && !goal.progress?.achieved && (
                       <Button
                         variant="secondary"

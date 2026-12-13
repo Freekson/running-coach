@@ -15,8 +15,13 @@ vi.mock('@/server/intervals/publication', () => ({
   }),
 }))
 import { getOwnerContext, InvalidOwnerContextError } from '@/server/authorization/ownership'
+import { Prisma } from '@prisma/client'
 import { fixtureId, fixtureNow, initialResponseFixture } from './exchange/fixtures'
-import { previewRevisionPublication, sendRevisionPublication } from './publication'
+import {
+  previewRevisionPublication,
+  readApprovedPlanWorkout,
+  sendRevisionPublication,
+} from './publication'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 
 const owner = getOwnerContext({ id: fixtureId(900), role: 'USER', email: null })
@@ -92,6 +97,30 @@ beforeEach(() => {
   mocks.dispatch.mockResolvedValue({ id: fixtureId(800), publishRevision: 1, status: 'PUBLISHED' })
 })
 afterEach(() => vi.useRealTimers())
+it('reads a skipped pre-plan assessment as a cancellation tombstone', async () => {
+  const response = initialResponseFixture()
+  if (response.mode !== 'initial') throw new Error('Wrong fixture')
+  const assessmentId = fixtureId(700)
+  const assessmentTx = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    goalAssessment: {
+      findFirst: vi.fn().mockResolvedValue({
+        id: assessmentId,
+        userId: owner.userId,
+        status: 'SKIPPED',
+        scheduledDate: new Date('2026-11-15T00:00:00.000Z'),
+        timezone: 'Asia/Tokyo',
+        definition: response.workouts[0].definition,
+      }),
+    },
+  } as unknown as Prisma.TransactionClient
+
+  await expect(readApprovedPlanWorkout(assessmentTx, owner, assessmentId)).resolves.toMatchObject({
+    localWorkoutId: assessmentId,
+    cancelled: true,
+    locked: false,
+  })
+})
 it('previews owned approved future workouts without queuing, provider reads or dispatch', async () => {
   const result = await previewRevisionPublication(owner, input)
   expect(result.workouts[0]).toMatchObject({

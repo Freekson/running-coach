@@ -1,4 +1,4 @@
-﻿CREATE TABLE "goal_assessments" (
+CREATE TABLE "goal_assessments" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(),
   "user_id" UUID NOT NULL,
   "goal_id" UUID NOT NULL,

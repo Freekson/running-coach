@@ -12,6 +12,7 @@ import {
 } from '@/lib/plan-publication'
 import { planUuidSchema, scheduledPlanWorkoutSchema } from '@/schemas/plan-content.v1'
 import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
+import { getPrismaClient } from '@/server/db/client'
 import {
   ownerId,
   ownedWhere,
@@ -83,8 +84,47 @@ async function readPlanWorkout(
   })
 }
 
-export const readApprovedPlanWorkout: ApprovedWorkoutReader = (tx, owner, id) =>
-  readPlanWorkout(tx, owner, id, false)
+async function readPrePlanAssessmentWorkout(
+  tx: Prisma.TransactionClient,
+  owner: OwnerContext,
+  workoutId: string,
+) {
+  const userId = ownerId(owner)
+  const assessment = await tx.goalAssessment.findFirst({
+    where: {
+      userId,
+      id: planUuidSchema.parse(workoutId),
+      status: { in: ['PENDING', 'NO_DATA', 'SKIPPED'] },
+      goal: { archived: false },
+    },
+  })
+  if (!assessment) return null
+  const localDate = assessment.scheduledDate.toISOString().slice(0, 10)
+  const unavailableReason = publicationUnavailableReason({
+    localDate,
+    timeZone: assessment.timezone,
+    completed: false,
+    locked: false,
+    cancelled: assessment.status === 'SKIPPED',
+    now: new Date(),
+  })
+  return approvedWorkoutSchema.parse({
+    userId,
+    localWorkoutId: assessment.id,
+    // The session identity is the immutable publication source version until a
+    // real Plan exists. It is not persisted as a PlanRevision.
+    revisionId: assessment.id,
+    approved: true,
+    cancelled: assessment.status === 'SKIPPED',
+    locked: unavailableReason !== null,
+    workout: assessment.definition,
+    schedule: { localDate, timeZone: assessment.timezone },
+  })
+}
+
+export const readApprovedPlanWorkout: ApprovedWorkoutReader = async (tx, owner, id) =>
+  (await readPlanWorkout(tx, owner, id, false)) ??
+  (await readPrePlanAssessmentWorkout(tx, owner, id))
 export const readTerminalCleanupWorkout: ApprovedWorkoutReader = (tx, owner, id) =>
   readPlanWorkout(tx, owner, id, true)
 
@@ -275,5 +315,81 @@ export async function sendRevisionPublication(owner: OwnerContext, input: unknow
     publicationId: receipt.id,
     publishRevision: receipt.publishRevision,
     ...(parsed.paceConsent ? { paceConsent: parsed.paceConsent } : {}),
+  })
+}
+
+/** Explicit publication path for a saved pre-plan assessment; RUN-41 outbox remains authoritative. */
+export async function sendPrePlanAssessmentPublication(owner: OwnerContext, input: unknown) {
+  const userId = ownerId(owner)
+  const command = z.strictObject({ assessmentId: planUuidSchema }).parse(input)
+  const prisma = await getPrismaClient()
+  const assessment = await prisma.goalAssessment.findFirst({
+    where: {
+      userId,
+      id: command.assessmentId,
+      status: { in: ['PENDING', 'NO_DATA'] },
+      goal: { archived: false },
+    },
+  })
+  if (!assessment) throw new OwnedResourceNotFoundError()
+  const prior = await prisma.workoutPublication.findUnique({
+    where: {
+      userId_provider_localWorkoutId: {
+        userId,
+        provider: 'INTERVALS',
+        localWorkoutId: assessment.id,
+      },
+    },
+  })
+  if (prior && (prior.status === 'UNCERTAIN' || prior.pendingWrite || prior.leaseToken))
+    return publication.dispatch(owner, {
+      publicationId: prior.id,
+      publishRevision: prior.publishRevision,
+    })
+  const receipt = await publication.queue(owner, {
+    localWorkoutId: assessment.id,
+    expectedRevisionId: assessment.id,
+    expectedPublishRevision: prior?.publishRevision ?? 0,
+  })
+  if (receipt.status === 'RUNNING') throw new PublicationError('BUSY')
+  return publication.dispatch(owner, {
+    publicationId: receipt.id,
+    publishRevision: receipt.publishRevision,
+  })
+}
+
+export async function cancelPrePlanAssessmentPublication(
+  owner: OwnerContext,
+  assessmentId: string,
+) {
+  const userId = ownerId(owner)
+  const id = planUuidSchema.parse(assessmentId)
+  const prisma = await getPrismaClient()
+  const assessment = await prisma.goalAssessment.findFirst({
+    where: { userId, id, status: 'SKIPPED' },
+  })
+  if (!assessment) throw new OwnedResourceNotFoundError()
+  let prior = await prisma.workoutPublication.findUnique({
+    where: {
+      userId_provider_localWorkoutId: { userId, provider: 'INTERVALS', localWorkoutId: id },
+    },
+  })
+  if (!prior || ['CANCELLED', 'FAILED', 'SUPERSEDED'].includes(prior.status)) return null
+  if (prior.status === 'UNCERTAIN' || prior.pendingWrite || prior.leaseToken) {
+    await publication.dispatch(owner, {
+      publicationId: prior.id,
+      publishRevision: prior.publishRevision,
+    })
+    prior = await prisma.workoutPublication.findUnique({ where: { id: prior.id } })
+  }
+  if (!prior || prior.status !== 'PUBLISHED') return null
+  const receipt = await publication.queue(owner, {
+    localWorkoutId: id,
+    expectedRevisionId: id,
+    expectedPublishRevision: prior.publishRevision,
+  })
+  return publication.dispatch(owner, {
+    publicationId: receipt.id,
+    publishRevision: receipt.publishRevision,
   })
 }

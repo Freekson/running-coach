@@ -60,6 +60,8 @@ type ReviewedResponse = Pick<ImportCommand, 'goalId' | 'draftId' | 'requestId'> 
 }
 export type PlanWizardProps = {
   feasibilityContext?: FeasibilityContext
+  assessmentAlreadyRecorded?: boolean
+  assessmentWasSkipped?: boolean
   ownerId: string
   goals: GoalRecord[]
   initialGoalId?: string
@@ -239,6 +241,8 @@ function Wizard({
   publication,
   initialState,
   feasibilityContext,
+  assessmentAlreadyRecorded = false,
+  assessmentWasSkipped = false,
   approvedPlans = [],
   resume,
 }: PlanWizardProps & { initialState: WizardState }) {
@@ -816,7 +820,10 @@ function Wizard({
             legacyTargetDate={goal.legacyTargetDate}
             blocked={assessment?.status === 'blocked'}
             assessmentRecommended={
-              !refresh && assessment?.assessmentRecommendation === 'optional_easy_session'
+              !refresh &&
+              !assessmentAlreadyRecorded &&
+              !assessmentWasSkipped &&
+              assessment?.assessmentRecommendation === 'optional_easy_session'
             }
             key={`${state.setup.draftId}:${state.setup.version}:${openCount}`}
             goalId={goal.id}
@@ -971,7 +978,11 @@ function Wizard({
               goalName={goal?.name}
               sessionsPerWeek={state.setup?.constraints.sessionsPerWeek}
               measurementSystem={state.setup?.measurementSystem}
-              assessmentRecommendation={assessment?.assessmentRecommendation}
+              assessmentRecommendation={
+                assessmentAlreadyRecorded || assessmentWasSkipped
+                  ? 'not_indicated'
+                  : assessment?.assessmentRecommendation
+              }
               goalAssessment={assessment}
               eventDate={state.setup?.constraints.eventDate}
             />

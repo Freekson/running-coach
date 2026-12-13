@@ -44,6 +44,7 @@ import { planSnapshotSchema } from '@/lib/plan-snapshot'
 import { initialAssessmentPrescription } from '../assessment/policy'
 import { workoutCompletionAt } from '../completion'
 import { planCalibrationForExport } from '../assessment/service'
+import { prePlanAssessmentContextSchema } from '@/lib/plan-assessment'
 import {
   readApprovedMacroStrategy,
   projectCommitment,
@@ -299,6 +300,104 @@ export async function issuePlanExport(
     if (background?.raceOrTestResults?.some((r) => r.date > today))
       throw new PlanExportValidationError('future_result')
     const priorPlans = await tx.planRevision.count({ where: ownedWhere(owner, {}) })
+    const assessmentSession = draft.baseRevisionId
+      ? null
+      : await tx.goalAssessment.findFirst({
+          where: ownedWhere(owner, {
+            goalId: goal.id,
+            status: { in: ['READY_TO_PLAN', 'SKIPPED'] },
+          }),
+          orderBy: { updatedAt: 'desc' },
+        })
+    const prePlanAssessment =
+      assessmentSession?.status === 'READY_TO_PLAN' ? assessmentSession : null
+    const assessmentSkipped = assessmentSession?.status === 'SKIPPED'
+    const assessmentResult = prePlanAssessment?.result
+    const observed =
+      consent.recordedActivityMetrics &&
+      assessmentResult &&
+      typeof assessmentResult === 'object' &&
+      !Array.isArray(assessmentResult)
+        ? assessmentResult
+        : null
+    const prePlanContext = prePlanAssessment
+      ? prePlanAssessmentContextSchema.parse({
+          policyVersion: 'initial-assessment-v2',
+          assessmentRecorded: true,
+          confidence: 'low',
+          ...(consent.athleteReport && prePlanAssessment.continuousRunning
+            ? { continuousRunning: prePlanAssessment.continuousRunning }
+            : {}),
+          ...(observed
+            ? {
+                observation: {
+                  activityId: z.string().uuid().parse(observed.activityId),
+                  startedAt: z.iso.datetime({ offset: true }).parse(observed.startedAt),
+                  durationSeconds:
+                    typeof observed.durationSeconds === 'number' ? observed.durationSeconds : null,
+                  durationBasis: z
+                    .enum(['timer', 'elapsed', 'unavailable'])
+                    .parse(observed.durationBasis),
+                  elapsedDurationSeconds:
+                    typeof observed.elapsedDurationSeconds === 'number'
+                      ? observed.elapsedDurationSeconds
+                      : null,
+                  movingDurationSeconds:
+                    typeof observed.movingDurationSeconds === 'number'
+                      ? observed.movingDurationSeconds
+                      : null,
+                  distanceMeters:
+                    typeof observed.distanceMeters === 'number' ? observed.distanceMeters : null,
+                  paceSecondsPerKm:
+                    typeof observed.paceSecondsPerKm === 'number'
+                      ? observed.paceSecondsPerKm
+                      : null,
+                  averageHrBpm:
+                    consent.activityHeartRate && typeof observed.averageHrBpm === 'number'
+                      ? observed.averageHrBpm
+                      : null,
+                  maxHrBpm:
+                    consent.activityHeartRate && typeof observed.maxHrBpm === 'number'
+                      ? observed.maxHrBpm
+                      : null,
+                  reliability: observed.reliability,
+                  ...(consent.recordedLaps && Array.isArray(observed.splits)
+                    ? {
+                        splits: observed.splits.map((rawSplit) => {
+                          const split = z
+                            .object({
+                              index: z.number().int().nonnegative(),
+                              distanceMeters: z.number().nonnegative().nullable(),
+                              durationSeconds: z.number().nonnegative().nullable(),
+                              averageHrBpm: z.number().int().positive().max(300).nullable(),
+                            })
+                            .parse(rawSplit)
+                          return {
+                            ...split,
+                            averageHrBpm: consent.activityHeartRate ? split.averageHrBpm : null,
+                          }
+                        }),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(selection.consent.assessmentFeedback && prePlanAssessment.activityId
+            ? {
+                feedback: {
+                  effort: prePlanAssessment.effort,
+                  discomfort: prePlanAssessment.discomfort,
+                  stoppedEarly: prePlanAssessment.stoppedEarly,
+                },
+              }
+            : {}),
+          guidance: [
+            'One easy session provides low-confidence starting evidence only.',
+            'A shorter or run-walk result is useful; it is not a failure or a continuous-running claim.',
+            'No threshold, race prediction, VO2max or exact personal zones can be inferred.',
+          ],
+        })
+      : undefined
     const common = {
       schemaVersion: 2,
       requestId: randomUUID(),
@@ -330,23 +429,32 @@ export async function issuePlanExport(
         },
         ...(report ? { athleteReport: report } : {}),
         goalFeasibility:
-          consent.athleteReport && consent.recordedActivityMetrics
-            ? feasibility.assessment
-            : {
+          prePlanAssessment || assessmentSkipped
+            ? {
                 ...feasibility.assessment,
-                assessmentRecommendation: 'not_indicated',
-                message:
-                  'Use conservative progression and review the target against your current training.',
-                reasons: [],
-                progression: [
-                  'Progress gradually; do not force a target deadline. Withheld context is not evidence of beginner status.',
-                ],
-                alternatives: [],
-                confidence: 'low',
-              },
+                assessmentRecommendation: 'not_indicated' as const,
+                message: prePlanAssessment
+                  ? 'The optional initial assessment is already recorded. Use it as low-confidence starting evidence.'
+                  : 'The optional assessment was skipped. Create a conservative plan from the available evidence.',
+              }
+            : consent.athleteReport && consent.recordedActivityMetrics
+              ? feasibility.assessment
+              : {
+                  ...feasibility.assessment,
+                  assessmentRecommendation: 'not_indicated',
+                  message:
+                    'Use conservative progression and review the target against your current training.',
+                  reasons: [],
+                  progression: [
+                    'Progress gradually; do not force a target deadline. Withheld context is not evidence of beginner status.',
+                  ],
+                  alternatives: [],
+                  confidence: 'low',
+                },
         ...(consent.recovery
           ? { recoveryContext: await readStoredRecovery(tx, owner, timezone, now) }
           : {}),
+        ...(prePlanContext ? { prePlanAssessment: prePlanContext } : {}),
       },
     }
     let request: ExchangeRequest
@@ -470,10 +578,12 @@ export async function issuePlanExport(
     } else {
       if (
         selection.initialAssessment &&
+        !prePlanAssessment &&
+        !assessmentSkipped &&
         feasibility.assessment.assessmentRecommendation !== 'optional_easy_session'
       )
         throw new PlanExportValidationError('assessment_not_indicated')
-      if (selection.initialAssessment) {
+      if (selection.initialAssessment && !prePlanAssessment && !assessmentSkipped) {
         const existing = await tx.trainingPlan.findMany({
           where: ownedWhere(owner, { status: 'ACTIVE' as const }),
           include: { currentRevision: { include: { workouts: { include: { workout: true } } } } },
@@ -494,10 +604,12 @@ export async function issuePlanExport(
       request = exchangeRequestSchema.parse({
         ...common,
         mode: 'initial',
-        ...(selection.initialAssessment !== undefined
-          ? { assessmentChoice: selection.initialAssessment ? 'included' : 'skipped' }
-          : {}),
-        ...(selection.initialAssessment
+        ...(assessmentSkipped
+          ? { assessmentChoice: 'skipped' as const }
+          : !prePlanAssessment && selection.initialAssessment !== undefined
+            ? { assessmentChoice: selection.initialAssessment ? 'included' : 'skipped' }
+            : {}),
+        ...(selection.initialAssessment && !prePlanAssessment && !assessmentSkipped
           ? {
               initialAssessment: initialAssessmentPrescription(
                 randomUUID(),

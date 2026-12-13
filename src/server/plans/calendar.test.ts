@@ -35,6 +35,7 @@ const tx = {
   planRevisionWorkout: { findMany: vi.fn() },
   activity: { findMany: vi.fn() },
   workoutPublication: { findMany: vi.fn(), findUnique: vi.fn() },
+  goalAssessment: { findMany: vi.fn() },
 }
 const snapshot = {
   schemaVersion: 1,
@@ -91,6 +92,7 @@ beforeEach(() => {
   tx.planRevisionWorkout.findMany.mockResolvedValue([])
   tx.workoutPublication.findMany.mockResolvedValue([])
   tx.workoutPublication.findUnique.mockResolvedValue(null)
+  tx.goalAssessment.findMany.mockResolvedValue([])
 })
 
 it('accepts athlete-local today across UTC midnight and saves the resolved zone without changing the snapshot', async () => {

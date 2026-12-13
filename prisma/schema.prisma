@@ -83,6 +83,7 @@ model User {
   dailyHealthMetrics          DailyHealthMetric[]
   syncRuns                    SyncRun[]
   goals                       Goal[]
+  goalAssessments             GoalAssessment[]
   planDrafts                  PlanDraft[]
   trainingPlans               TrainingPlan[]
   workoutPublications         WorkoutPublication[]
@@ -247,13 +248,47 @@ model Goal {
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   planDrafts    PlanDraft[]
+  assessments   GoalAssessment[]
   trainingPlans TrainingPlan[]
 
   @@unique([userId, id])
   @@index([userId, archived, createdAt(sort: Desc), id(sort: Desc)])
   @@map("goals")
+}
+
+// A pre-plan assessment is one publishable workout attached to a Goal, not an
+// approved Plan or revision. Its identity stays stable through reschedule/retry.
+model GoalAssessment {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  goalId            String   @map("goal_id") @db.Uuid
+  policyVersion     String   @map("policy_version") @db.VarChar(32)
+  status            String   @default("PENDING") @db.VarChar(24)
+  scheduledDate     DateTime @map("scheduled_date") @db.Date
+  timezone          String   @db.VarChar(100)
+  definition        Json
+  continuousRunning String?  @map("continuous_running") @db.VarChar(16)
+  activityId        String?  @map("activity_id") @db.Uuid
+  result            Json?
+  effort            String?  @db.VarChar(16)
+  discomfort        Boolean?
+  stoppedEarly      Boolean? @map("stopped_early")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal     Goal          @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  activity Activity?     @relation(fields: [userId, activityId], references: [userId, id], onDelete: NoAction)
+  plan     TrainingPlan? @relation("PlanAssessment")
+
+  @@unique([userId, goalId])
+  @@unique([userId, id])
+  @@unique([userId, goalId, id])
+  @@unique([userId, activityId])
+  @@index([userId, status, scheduledDate])
+  @@map("goal_assessments")
 }
 
 // Scheduling values are copied from the profile, then owned independently by this draft.
@@ -320,6 +355,7 @@ model TrainingPlan {
   userId                  String     @map("user_id") @db.Uuid
   goalId                  String     @map("goal_id") @db.Uuid
   currentRevisionId       String?    @map("current_revision_id") @db.Uuid
+  goalAssessmentId        String?    @map("goal_assessment_id") @db.Uuid
   status                  PlanStatus @default(ACTIVE)
   completionSource        String?    @map("completion_source") @db.VarChar(16)
   endedAt                 DateTime?  @map("ended_at") @db.Timestamptz(6)
@@ -331,6 +367,7 @@ model TrainingPlan {
 
   user            User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   goal            Goal                 @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  goalAssessment  GoalAssessment?      @relation("PlanAssessment", fields: [userId, goalId, goalAssessmentId], references: [userId, goalId, id], onDelete: NoAction)
   currentRevision PlanRevision?        @relation("CurrentRevision", fields: [userId, id, currentRevisionId], references: [userId, planId, id], onDelete: NoAction)
   revisions       PlanRevision[]       @relation("PlanRevisions")
   drafts          PlanDraft[]
@@ -339,6 +376,8 @@ model TrainingPlan {
   refinementState PlanRefinementState?
 
   @@unique([userId, goalId, id])
+  @@unique([userId, goalAssessmentId])
+  @@unique([userId, goalId, goalAssessmentId])
   @@unique([userId, id])
   @@index([userId, updatedAt(sort: Desc)])
   @@index([userId, status, endedAt(sort: Desc)], map: "training_plans_user_status_ended_idx")
@@ -631,6 +670,7 @@ model Activity {
   duplicateCandidatesAsFirst  ActivityDuplicateCandidate[] @relation("DuplicateFirst")
   duplicateCandidatesAsSecond ActivityDuplicateCandidate[] @relation("DuplicateSecond")
   plannedWorkout              PlannedWorkout?
+  goalAssessment              GoalAssessment?
   workoutFeedback             WorkoutFeedback[]
 
   @@unique([userId, id])

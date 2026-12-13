@@ -31,6 +31,16 @@ async function load(
   const revision = await getPlanRevision(owner, id, selectedId)
   const snapshot = planSnapshotSchema.parse(revision.snapshot)
   const goal = z.object({ name: z.string() }).safeParse(snapshot.goal)
+  const prePlanResult = z
+    .object({
+      durationSeconds: z.number().positive().nullable().optional(),
+      elapsedDurationSeconds: z.number().positive().nullable().optional(),
+      movingDurationSeconds: z.number().positive().nullable().optional(),
+      distanceMeters: z.number().nonnegative().nullable().optional(),
+      paceSecondsPerKm: z.number().positive().nullable().optional(),
+      averageHrBpm: z.number().int().positive().max(300).nullable().optional(),
+    })
+    .safeParse(plan.goalAssessment?.result)
   const workouts = revision.workouts.map((workout) => ({
     workoutId: workout.workoutId,
     scheduledDate: workout.scheduledDate.toISOString().slice(0, 10),
@@ -50,6 +60,17 @@ async function load(
           ? 'Canceled'
           : undefined,
     versions: revisions.map((version) => ({ id: version.id, number: version.revisionNumber })),
+    ...(plan.goalAssessment
+      ? {
+          prePlanAssessment: {
+            scheduledDate: plan.goalAssessment.scheduledDate.toISOString().slice(0, 10),
+            result: prePlanResult.success ? prePlanResult.data : null,
+            effort: plan.goalAssessment.effort,
+            discomfort: plan.goalAssessment.discomfort,
+            stoppedEarly: plan.goalAssessment.stoppedEarly,
+          },
+        }
+      : {}),
     revision: {
       id: revision.id,
       number: revision.revisionNumber,
@@ -114,6 +135,56 @@ export default async function PlanHistoryPage({
   ) : assessmentResult?.view ? (
     <PlanAssessmentRoute data={assessmentResult.view} />
   ) : undefined
+  const prePlanAssessment = data?.prePlanAssessment ? (
+    <Card className={styles.card}>
+      <h2>Pre-plan assessment</h2>
+      <p>
+        Recorded {data.prePlanAssessment.scheduledDate}; retained with this plan as low-confidence
+        starting evidence.
+      </p>
+      {data.prePlanAssessment.result && (
+        <dl>
+          {typeof data.prePlanAssessment.result.durationSeconds === 'number' && (
+            <>
+              <dt>Recorded timer duration</dt>
+              <dd>{Math.round(data.prePlanAssessment.result.durationSeconds / 60)} min</dd>
+            </>
+          )}
+          {typeof data.prePlanAssessment.result.distanceMeters === 'number' && (
+            <>
+              <dt>Recorded distance</dt>
+              <dd>{Math.round(data.prePlanAssessment.result.distanceMeters)} m</dd>
+            </>
+          )}
+          {typeof data.prePlanAssessment.result.averageHrBpm === 'number' && (
+            <>
+              <dt>Recorded average heart rate</dt>
+              <dd>{data.prePlanAssessment.result.averageHrBpm} bpm</dd>
+            </>
+          )}
+        </dl>
+      )}
+      {(data.prePlanAssessment.effort ||
+        data.prePlanAssessment.discomfort !== null ||
+        data.prePlanAssessment.stoppedEarly !== null) && (
+        <p>
+          Athlete feedback: effort {data.prePlanAssessment.effort ?? 'not provided'}, discomfort{' '}
+          {data.prePlanAssessment.discomfort === null
+            ? 'not provided'
+            : data.prePlanAssessment.discomfort
+              ? 'reported'
+              : 'not reported'}
+          , stopped early{' '}
+          {data.prePlanAssessment.stoppedEarly === null
+            ? 'not provided'
+            : data.prePlanAssessment.stoppedEarly
+              ? 'yes'
+              : 'no'}
+          .
+        </p>
+      )}
+    </Card>
+  ) : null
   return (
     <AppShell
       user={user}
@@ -122,7 +193,16 @@ export default async function PlanHistoryPage({
       {data ? (
         <PlanHistoryRoute
           data={data}
-          assessment={assessment}
+          assessment={
+            prePlanAssessment ? (
+              <>
+                {assessment}
+                {prePlanAssessment}
+              </>
+            ) : (
+              assessment
+            )
+          }
           publication={
             data.canUpdate && data.revision.id === data.currentRevisionId ? (
               <RevisionPublicationRoute planId={data.planId} revisionId={data.revision.id} />

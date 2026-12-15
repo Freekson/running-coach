@@ -20,6 +20,7 @@ import {
 import { planTransaction, PlanConflictError, assertActivePlan } from '@/server/plans/transaction'
 import { activityReadScope } from './visibility'
 import { matchCandidate, matchingMetrics } from './matching-metrics'
+import { activityDuplicateGroup } from './duplicate-group'
 
 export class ActivityMatchError extends Error {}
 
@@ -43,30 +44,6 @@ async function requireActivity(
   })
   if (!row) throw new OwnedResourceNotFoundError()
   return row
-}
-
-// Follow the entire flagged group, including indirect cross-provider duplicates.
-async function duplicateGroup(tx: Prisma.TransactionClient, owner: OwnerContext, id: string) {
-  const ids = new Set([id])
-  let frontier = [id]
-  while (frontier.length) {
-    const edges = await tx.activityDuplicateCandidate.findMany({
-      where: ownedWhere(owner, {
-        OR: [{ firstActivityId: { in: frontier } }, { secondActivityId: { in: frontier } }],
-      }),
-      select: { firstActivityId: true, secondActivityId: true },
-    })
-    frontier = []
-    for (const edge of edges) {
-      for (const next of [edge.firstActivityId, edge.secondActivityId]) {
-        if (!ids.has(next)) {
-          ids.add(next)
-          frontier.push(next)
-        }
-      }
-    }
-  }
-  return [...ids]
 }
 
 export async function getActivityMatching(
@@ -107,13 +84,18 @@ export async function getActivityMatching(
       )
       .map((m) => matchCandidate(m, source))
     const plausible = candidates.filter((c) => c.sameLocalDate)
-    const group = await duplicateGroup(tx, owner, activity.id)
-    const duplicateLinked = !!(await tx.plannedWorkout.findFirst({
-      where: ownedWhere(owner, {
-        completedActivityId: { in: group.filter((id) => id !== activity.id) },
-      }),
-      select: { id: true },
-    }))
+    const group = await activityDuplicateGroup(tx, owner, activity.id)
+    const duplicateLinked =
+      !!(await tx.plannedWorkout.findFirst({
+        where: ownedWhere(owner, {
+          completedActivityId: { in: group.filter((id) => id !== activity.id) },
+        }),
+        select: { id: true },
+      })) ||
+      !!(await tx.goalAssessment.findFirst({
+        where: ownedWhere(owner, { activityId: { in: group } }),
+        select: { id: true },
+      }))
     const duplicateWorkouts = await tx.plannedWorkout.findMany({
       where: ownedWhere(owner, {
         completedActivityId: { in: group.filter((id) => id !== activity.id) },
@@ -214,7 +196,15 @@ export async function linkActivity(owner: OwnerContext, input: unknown) {
       throw new ActivityMatchError('Choose a workout with the same supported sport.')
     if (member.workout.completedActivityId && member.workout.completedActivityId !== activity.id)
       throw new ActivityMatchError('This workout already has a linked activity. Unlink it first.')
-    const group = await duplicateGroup(tx, owner, activity.id)
+    const group = await activityDuplicateGroup(tx, owner, activity.id)
+    const assessment = await tx.goalAssessment.findFirst({
+      where: ownedWhere(owner, { activityId: { in: group } }),
+      select: { id: true },
+    })
+    if (assessment)
+      throw new ActivityMatchError(
+        'This activity or a flagged duplicate is linked to an assessment.',
+      )
     const conflict = await tx.plannedWorkout.findFirst({
       where: ownedWhere(owner, {
         completedActivityId: { in: group.filter((id) => id !== activity.id) },

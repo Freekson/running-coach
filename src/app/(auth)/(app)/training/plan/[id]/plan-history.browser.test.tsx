@@ -166,6 +166,27 @@ it('keeps version selection and download available when plan actions are not all
   expect(host.textContent).not.toContain('Publish')
 })
 
+it('keeps publication outcomes inspectable on a terminal plan without offering a publish action', async () => {
+  await act(async () =>
+    root.render(
+      <PlanHistoryScreen
+        data={{ ...historyFixture, canUpdate: false, outcome: 'Completed' }}
+        onSelectVersion={vi.fn()}
+        publication={<button>Publish</button>}
+        publicationHistory={
+          <details>
+            <summary>Intervals.icu publication outcomes</summary>
+            <p>Published to Intervals.icu</p>
+          </details>
+        }
+      />,
+    ),
+  )
+  expect(host.textContent).toContain('Intervals.icu publication outcomes')
+  expect(host.querySelector('button')?.textContent).not.toBe('Publish')
+  expect(host.textContent).toContain('Completed plan')
+})
+
 it('downloads the exact selected snapshot only on request, without rendering it as a textarea', async () => {
   let captured: Blob | undefined
   const createUrl = vi.fn((blob: Blob) => {

@@ -244,7 +244,7 @@ export function ActivityMatching({
         )}
         {data.duplicateLinked && (
           <p role="alert">
-            A flagged duplicate is already linked. Unlink that record before linking this one.
+            This activity or a flagged duplicate is already linked to a workout or assessment.
           </p>
         )}
         {data.linkedDuplicates.map((duplicate) => (

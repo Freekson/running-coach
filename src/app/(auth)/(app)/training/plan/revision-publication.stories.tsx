@@ -38,9 +38,7 @@ export const ReviewAndConfirm: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: /Review & publish/ }))
-    await expect(
-      canvas.getByRole('dialog', { name: 'Review Intervals.icu changes' }),
-    ).toBeInTheDocument()
+    await expect(canvas.getByRole('dialog', { name: 'Review publication' })).toBeInTheDocument()
   },
 }
 export const PaceSettingsConsent: Story = {

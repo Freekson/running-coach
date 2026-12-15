@@ -17,6 +17,11 @@ import { getPrismaClient } from '@/server/db/client'
 import { assertGoalFeasible, feasibilityGoalFromRecord } from '@/server/goals/feasibility'
 import { initialAssessmentPrescription } from './policy'
 import { activityDayBoundary } from '@/server/activity/history'
+import { activityReadScope } from '@/server/activity/visibility'
+import { prePlanObservation, readPrePlanObservation } from './preplan-observation'
+import { assertSkippedAssessmentPublicationSettled } from './skipped-publication'
+import { activityDuplicateGroup } from '@/server/activity/duplicate-group'
+import { planTransaction } from '../transaction'
 
 const commandSchema = z.strictObject({
   goalId: z.uuid(),
@@ -25,10 +30,9 @@ const commandSchema = z.strictObject({
   maxSessionMinutes: z.coerce.number().int().min(5).max(20).default(20),
 })
 const assessmentIdSchema = z.uuid()
-const recordedSeconds = (value: bigint | null) =>
-  value !== null && value > BigInt(0) && value <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? Number(value) / 1000
-    : null
+async function lockAssessment(tx: Prisma.TransactionClient, userId: string, id: string) {
+  await tx.$queryRaw`SELECT id FROM goal_assessments WHERE user_id = ${userId}::uuid AND id = ${id}::uuid FOR UPDATE`
+}
 
 export class PrePlanAssessmentUnavailableError extends Error {}
 export class PrePlanAssessmentConflictError extends Error {}
@@ -39,6 +43,7 @@ export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, 
   const input = commandSchema.parse(raw)
   const prisma = await getPrismaClient()
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${input.goalId}::uuid FOR UPDATE`
     const goal = await tx.goal.findFirst({
       where: ownedIdWhere(owner, input.goalId),
     })
@@ -63,6 +68,8 @@ export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, 
       where: { userId, goalId: goal.id },
     })
     if (existing && !['CANCELED', 'SKIPPED'].includes(existing.status)) return existing
+    if (existing?.status === 'SKIPPED')
+      await assertSkippedAssessmentPublicationSettled(tx, owner, goal.id)
     const scheduledDate = healthLocalDay(now.toISOString(), constraints.timezone)
     const prescription = initialAssessmentPrescription(
       existing?.id ?? randomUUID(),
@@ -93,10 +100,13 @@ export async function getPrePlanAssessment(owner: OwnerContext, goalId: string) 
   const userId = ownerId(owner)
   const id = assessmentIdSchema.parse(goalId)
   const prisma = await getPrismaClient()
-  return prisma.goalAssessment.findFirst({
+  const assessment = await prisma.goalAssessment.findFirst({
     where: { userId, goalId: id },
     include: { plan: { select: { id: true } } },
   })
+  if (!assessment) return null
+  const result = await readPrePlanObservation(prisma, owner, assessment.activityId)
+  return { ...assessment, result }
 }
 
 export async function reschedulePrePlanAssessment(
@@ -108,13 +118,22 @@ export async function reschedulePrePlanAssessment(
   const parsedId = assessmentIdSchema.parse(assessmentId)
   const date = z.iso.date().parse(scheduledDate)
   const prisma = await getPrismaClient()
-  const assessment = await prisma.goalAssessment.findFirst({
-    where: { userId, id: parsedId, status: { in: ['PENDING', 'NO_DATA'] } },
-  })
-  if (!assessment) throw new PrePlanAssessmentConflictError()
-  return prisma.goalAssessment.update({
-    where: { userId_id: { userId, id: parsedId } },
-    data: { scheduledDate: new Date(`${date}T00:00:00.000Z`), status: 'PENDING' },
+  return prisma.$transaction(async (tx) => {
+    await lockAssessment(tx, userId, parsedId)
+    const assessment = await tx.goalAssessment.findFirst({
+      where: {
+        userId,
+        id: parsedId,
+        status: { in: ['PENDING', 'NO_DATA'] },
+        goal: { archived: false },
+      },
+    })
+    if (!assessment || date < healthLocalDay(new Date().toISOString(), assessment.timezone))
+      throw new PrePlanAssessmentConflictError()
+    return tx.goalAssessment.update({
+      where: { userId_id: { userId, id: parsedId } },
+      data: { scheduledDate: new Date(`${date}T00:00:00.000Z`), status: 'PENDING' },
+    })
   })
 }
 
@@ -140,11 +159,14 @@ export async function skipPrePlanAssessmentForGoal(
   const id = assessmentIdSchema.parse(goalId)
   const prisma = await getPrismaClient()
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${id}::uuid FOR UPDATE`
     const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, id) })
     if (!goal || goal.archived) throw new OwnedResourceNotFoundError()
     const existing = await tx.goalAssessment.findFirst({ where: { userId, goalId: id } })
     if (existing) {
-      if (!['PENDING', 'NO_DATA', 'SKIPPED'].includes(existing.status))
+      await lockAssessment(tx, userId, existing.id)
+      const current = await tx.goalAssessment.findFirst({ where: { userId, id: existing.id } })
+      if (!current || !['PENDING', 'NO_DATA', 'SKIPPED'].includes(current.status))
         throw new PrePlanAssessmentConflictError()
       return tx.goalAssessment.update({
         where: { userId_id: { userId, id: existing.id } },
@@ -188,20 +210,25 @@ export async function recordPrePlanAssessmentActivity(
   const userId = ownerId(owner)
   const id = assessmentIdSchema.parse(assessmentId)
   const activityKey = assessmentIdSchema.parse(activityId)
-  const prisma = await getPrismaClient()
-  return prisma.$transaction(async (tx) => {
+  return planTransaction(async (tx) => {
+    await lockAssessment(tx, userId, id)
     const assessment = await tx.goalAssessment.findFirst({
-      where: { userId, id, status: { in: ['PENDING', 'NO_DATA'] } },
+      where: { userId, id, status: { in: ['PENDING', 'NO_DATA'] }, goal: { archived: false } },
     })
     if (!assessment) throw new PrePlanAssessmentConflictError()
+    const scope = await activityReadScope(owner, tx)
     const activity = await tx.activity.findFirst({
       where: {
-        userId,
-        id: activityKey,
-        sourceProvider: 'GARMIN',
-        sportType: 'RUNNING',
-        plannedWorkout: null,
-        goalAssessment: null,
+        AND: [
+          scope,
+          {
+            id: activityKey,
+            sourceProvider: 'GARMIN',
+            sportType: 'RUNNING',
+            plannedWorkout: null,
+            goalAssessment: null,
+          },
+        ],
       },
       include: { laps: { orderBy: { lapIndex: 'asc' }, take: 20 } },
     })
@@ -212,14 +239,7 @@ export async function recordPrePlanAssessmentActivity(
     )
     if (activity.startedAt < assessmentStart || activity.startedAt > now)
       throw new PrePlanAssessmentConflictError()
-    const peers = await tx.activityDuplicateCandidate.findMany({
-      where: {
-        userId,
-        OR: [{ firstActivityId: activity.id }, { secondActivityId: activity.id }],
-      },
-      select: { firstActivityId: true, secondActivityId: true },
-    })
-    const duplicateIds = peers.flatMap((peer) => [peer.firstActivityId, peer.secondActivityId])
+    const duplicateIds = await activityDuplicateGroup(tx, owner, activity.id)
     if (
       duplicateIds.length &&
       ((await tx.plannedWorkout.findFirst({
@@ -233,74 +253,15 @@ export async function recordPrePlanAssessmentActivity(
     )
       throw new PrePlanAssessmentConflictError()
     workoutDefinitionSchema.parse(assessment.definition)
-    const durationMs = activity.totalMs ?? activity.elapsedMs
-    const durationSeconds = recordedSeconds(durationMs)
-    const rawDistanceMeters = activity.distanceMeters?.toNumber() ?? null
-    const distanceMeters =
-      rawDistanceMeters !== null && Number.isFinite(rawDistanceMeters) && rawDistanceMeters >= 0
-        ? rawDistanceMeters
-        : null
+    const result = prePlanObservation(activity)
     if (
-      (durationSeconds === null || durationSeconds <= 0) &&
-      (distanceMeters === null || distanceMeters <= 0)
+      (result.durationSeconds === null || result.durationSeconds <= 0) &&
+      (result.distanceMeters === null || result.distanceMeters <= 0)
     ) {
       return tx.goalAssessment.update({
         where: { userId_id: { userId, id } },
         data: { status: 'NO_DATA' },
       })
-    }
-    const reliable =
-      durationSeconds !== null &&
-      durationSeconds > 0 &&
-      distanceMeters !== null &&
-      distanceMeters > 0 &&
-      distanceMeters / durationSeconds <= 15 &&
-      !(
-        activity.movingMs !== null &&
-        activity.elapsedMs !== null &&
-        activity.movingMs > activity.elapsedMs
-      ) &&
-      !(
-        activity.totalMs !== null &&
-        activity.elapsedMs !== null &&
-        activity.totalMs > activity.elapsedMs
-      )
-    const result = {
-      activityId: activity.id,
-      startedAt: activity.startedAt.toISOString(),
-      source: 'GARMIN',
-      durationSeconds,
-      durationBasis: recordedSeconds(activity.totalMs)
-        ? 'timer'
-        : recordedSeconds(activity.elapsedMs)
-          ? 'elapsed'
-          : 'unavailable',
-      elapsedDurationSeconds: recordedSeconds(activity.elapsedMs),
-      movingDurationSeconds: recordedSeconds(activity.movingMs),
-      distanceMeters,
-      paceSecondsPerKm:
-        reliable && distanceMeters ? durationSeconds! / (distanceMeters / 1000) : null,
-      averageHrBpm:
-        activity.avgHrBpm !== null && activity.avgHrBpm > 0 && activity.avgHrBpm <= 300
-          ? activity.avgHrBpm
-          : null,
-      maxHrBpm:
-        activity.maxHrBpm !== null && activity.maxHrBpm > 0 && activity.maxHrBpm <= 300
-          ? activity.maxHrBpm
-          : null,
-      splits: activity.laps.map((lap) => ({
-        index: lap.lapIndex,
-        distanceMeters:
-          lap.distanceMeters &&
-          Number.isFinite(lap.distanceMeters.toNumber()) &&
-          lap.distanceMeters.toNumber() >= 0
-            ? lap.distanceMeters.toNumber()
-            : null,
-        durationSeconds: recordedSeconds(lap.timerMs) ?? recordedSeconds(lap.elapsedMs),
-        averageHrBpm:
-          lap.avgHrBpm !== null && lap.avgHrBpm > 0 && lap.avgHrBpm <= 300 ? lap.avgHrBpm : null,
-      })),
-      reliability: reliable ? 'paired_observation' : 'partial_observation',
     }
     return tx.goalAssessment.update({
       where: { userId_id: { userId, id } },
@@ -322,20 +283,25 @@ export async function listPrePlanAssessmentActivities(owner: OwnerContext, asses
   const prisma = await getPrismaClient()
   const assessment = await prisma.goalAssessment.findFirst({ where: { userId, id } })
   if (!assessment) throw new OwnedResourceNotFoundError()
+  const scope = await activityReadScope(owner, prisma)
   return prisma.activity.findMany({
     where: {
-      userId,
-      sourceProvider: 'GARMIN',
-      sportType: 'RUNNING',
-      startedAt: {
-        gte: activityDayBoundary(
-          assessment.scheduledDate.toISOString().slice(0, 10),
-          assessment.timezone,
-        ),
-        lte: new Date(),
-      },
-      plannedWorkout: null,
-      goalAssessment: null,
+      AND: [
+        scope,
+        {
+          sourceProvider: 'GARMIN',
+          sportType: 'RUNNING',
+          startedAt: {
+            gte: activityDayBoundary(
+              assessment.scheduledDate.toISOString().slice(0, 10),
+              assessment.timezone,
+            ),
+            lte: new Date(),
+          },
+          plannedWorkout: null,
+          goalAssessment: null,
+        },
+      ],
     },
     select: {
       id: true,

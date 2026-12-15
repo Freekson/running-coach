@@ -19,6 +19,10 @@ import { Prisma } from '@prisma/client'
 import { fixtureId, fixtureNow, initialResponseFixture } from './exchange/fixtures'
 import {
   previewRevisionPublication,
+  previewPrePlanAssessmentPublication,
+  sendPrePlanAssessmentPublication,
+  readRevisionPublicationHistory,
+  cancelPrePlanAssessmentPublication,
   readApprovedPlanWorkout,
   sendRevisionPublication,
 } from './publication'
@@ -95,6 +99,161 @@ beforeEach(() => {
   tx.workoutPublication.findMany.mockResolvedValue([])
   mocks.queue.mockResolvedValue({ id: fixtureId(800), publishRevision: 1, status: 'QUEUED' })
   mocks.dispatch.mockResolvedValue({ id: fixtureId(800), publishRevision: 1, status: 'PUBLISHED' })
+})
+
+it('requires a current owner-scoped review and passes a payload guard for assessment publication', async () => {
+  const response = initialResponseFixture()
+  if (response.mode !== 'initial') throw new Error('Wrong fixture')
+  const assessment = {
+    id: fixtureId(700),
+    scheduledDate: new Date('2026-11-15'),
+    timezone: 'Asia/Tokyo',
+    definition: response.workouts[0].definition,
+  }
+  const client = {
+    goalAssessment: {
+      findFirst: vi.fn(({ where }) => (where.userId === owner.userId ? assessment : null)),
+    },
+    workoutPublication: { findUnique: vi.fn().mockResolvedValue(null) },
+  }
+  mocks.client.mockResolvedValue(client)
+  const preview = await previewPrePlanAssessmentPublication(owner, { assessmentId: assessment.id })
+  expect(preview.changes).toHaveLength(1)
+  const command = {
+    planId: assessment.id,
+    expectedRevisionId: assessment.id,
+    workoutId: assessment.id,
+    reviewToken: preview.changes[0].reviewToken,
+    confirm: true,
+  }
+  await expect(
+    previewPrePlanAssessmentPublication(other, { assessmentId: assessment.id }),
+  ).rejects.toThrow()
+  await expect(
+    previewPrePlanAssessmentPublication({ userId: owner.userId }, { assessmentId: assessment.id }),
+  ).rejects.toBeInstanceOf(InvalidOwnerContextError)
+  await expect(sendPrePlanAssessmentPublication(other, command)).rejects.toThrow()
+  await expect(
+    sendPrePlanAssessmentPublication(owner, { ...command, reviewToken: 'a'.repeat(64) }),
+  ).rejects.toThrow()
+  const originalDate = assessment.scheduledDate
+  assessment.scheduledDate = new Date('2026-11-16')
+  await expect(sendPrePlanAssessmentPublication(owner, command)).rejects.toThrow('changed')
+  expect(mocks.queue).not.toHaveBeenCalled()
+  assessment.scheduledDate = originalDate
+  await sendPrePlanAssessmentPublication(owner, command)
+  expect(mocks.queue).toHaveBeenCalledWith(
+    owner,
+    expect.objectContaining({ expectedPayloadHash: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+  )
+})
+
+it('returns only owner-scoped current publication outcomes for saved revisions', async () => {
+  const response = initialResponseFixture()
+  if (response.mode !== 'initial') throw new Error('Wrong fixture')
+  const workout = response.workouts[0]
+  const client = {
+    trainingPlan: {
+      findFirst: vi.fn(({ where }) =>
+        where.userId === owner.userId ? { id: input.planId } : null,
+      ),
+    },
+    planRevision: {
+      findFirst: vi.fn(({ where }) =>
+        where.userId === owner.userId &&
+        where.planId === input.planId &&
+        where.id === input.expectedRevisionId
+          ? { id: input.expectedRevisionId }
+          : null,
+      ),
+    },
+    planRevisionWorkout: {
+      findMany: vi.fn().mockResolvedValue([
+        {
+          workoutId: workout.workoutId,
+          definition: workout.definition,
+          scheduledDate: new Date(workout.scheduledDate),
+        },
+      ]),
+    },
+    workoutPublication: {
+      findMany: vi
+        .fn()
+        .mockResolvedValue([
+          { localWorkoutId: workout.workoutId, status: 'PUBLISHED', leaseExpiresAt: null },
+        ]),
+    },
+  }
+  mocks.client.mockResolvedValue(client)
+  await expect(readRevisionPublicationHistory(other, input)).rejects.toThrow()
+  await expect(
+    readRevisionPublicationHistory(owner, { ...input, expectedRevisionId: fixtureId(999) }),
+  ).rejects.toThrow()
+  await expect(
+    readRevisionPublicationHistory({ userId: owner.userId }, input),
+  ).rejects.toBeInstanceOf(InvalidOwnerContextError)
+  await expect(readRevisionPublicationHistory(owner, input)).resolves.toMatchObject([
+    { workoutId: workout.workoutId, status: 'PUBLISHED' },
+  ])
+  expect(client.workoutPublication.findMany).toHaveBeenCalledWith(
+    expect.objectContaining({ where: expect.objectContaining({ userId: owner.userId }) }),
+  )
+})
+
+it('retries a failed assessment cancellation and rejects unresolved outcomes', async () => {
+  const assessmentId = fixtureId(700)
+  const prior = {
+    id: fixtureId(800),
+    publishRevision: 2,
+    status: 'FAILED',
+    pendingWrite: null,
+    leaseToken: null,
+  }
+  const client = {
+    goalAssessment: {
+      findFirst: vi.fn(({ where }) =>
+        where.userId === owner.userId ? { id: assessmentId } : null,
+      ),
+    },
+    workoutPublication: { findUnique: vi.fn().mockResolvedValue(prior) },
+  }
+  mocks.client.mockResolvedValue(client)
+  mocks.queue.mockResolvedValue({ id: prior.id, publishRevision: 3, status: 'QUEUED' })
+  mocks.dispatch
+    .mockResolvedValueOnce({ status: 'UNCERTAIN' })
+    .mockResolvedValueOnce({ status: 'CANCELLED' })
+  await expect(cancelPrePlanAssessmentPublication(other, assessmentId)).rejects.toThrow()
+  await expect(cancelPrePlanAssessmentPublication(owner, assessmentId)).rejects.toMatchObject({
+    code: 'RECOVERY_REQUIRED',
+  })
+  await expect(cancelPrePlanAssessmentPublication(owner, assessmentId)).resolves.toMatchObject({
+    status: 'CANCELLED',
+  })
+  expect(mocks.queue).toHaveBeenCalledTimes(2)
+})
+
+it('does not queue a cancellation while an earlier assessment write remains uncertain', async () => {
+  const assessmentId = fixtureId(700)
+  mocks.client.mockResolvedValue({
+    goalAssessment: { findFirst: vi.fn().mockResolvedValue({ id: assessmentId }) },
+    workoutPublication: {
+      findUnique: vi.fn().mockResolvedValue({
+        id: fixtureId(800),
+        publishRevision: 2,
+        status: 'UNCERTAIN',
+        pendingWrite: { kind: 'LEGACY' },
+      }),
+    },
+  })
+  mocks.dispatch.mockResolvedValue({ status: 'UNCERTAIN' })
+  await expect(cancelPrePlanAssessmentPublication(owner, assessmentId)).rejects.toMatchObject({
+    code: 'RECOVERY_REQUIRED',
+  })
+  expect(mocks.dispatch).toHaveBeenCalledWith(
+    owner,
+    expect.objectContaining({ reconcileOnly: true }),
+  )
+  expect(mocks.queue).not.toHaveBeenCalled()
 })
 afterEach(() => vi.useRealTimers())
 it('reads a skipped pre-plan assessment as a cancellation tombstone', async () => {
@@ -191,6 +350,7 @@ it('previews and dispatches same-day assessment and ordinary workouts after expl
     localWorkoutId: assessment.workoutId,
     expectedRevisionId: input.expectedRevisionId,
     expectedPublishRevision: 0,
+    expectedStatus: null,
   })
   expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, {
     publicationId: fixtureId(800),
@@ -232,6 +392,7 @@ it('allows a same-day reschedule from a confirmed prior date', async () => {
     localWorkoutId: workout.workoutId,
     expectedRevisionId: input.expectedRevisionId,
     expectedPublishRevision: pending.publishRevision,
+    expectedStatus: 'FAILED',
   })
 })
 it.each([
@@ -405,6 +566,7 @@ it('queues and dispatches only the exact change after separate explicit confirma
     localWorkoutId: change.workoutId,
     expectedRevisionId: input.expectedRevisionId,
     expectedPublishRevision: 0,
+    expectedStatus: null,
   })
   expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, {
     publicationId: fixtureId(800),
@@ -466,7 +628,10 @@ it('reconciles an uncertain earlier intent before queuing changes from a newer r
     }),
   ).toMatchObject({ status: 'SUPERSEDED' })
   expect(mocks.queue).not.toHaveBeenCalled()
-  expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, change.recovery)
+  expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, {
+    ...change.recovery,
+    reconcileOnly: true,
+  })
 })
 it.each(['locked', 'completed', 'past'] as const)(
   'keeps uncertain %s workouts recoverable without queuing new prescriptions',
@@ -500,7 +665,10 @@ it.each(['locked', 'completed', 'past'] as const)(
       confirm: true,
     })
     expect(mocks.queue).not.toHaveBeenCalled()
-    expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, change.recovery)
+    expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, {
+      ...change.recovery,
+      reconcileOnly: true,
+    })
     tx.workoutPublication.findMany.mockResolvedValue([
       { ...receipt, status: 'SUPERSEDED', pendingWrite: null },
     ])

@@ -49,6 +49,11 @@ export const Duplicate: Story = {
     },
   },
 }
+export const AssessmentLinked: Story = {
+  args: {
+    data: { ...matchingFixture(), suggestionWorkoutId: null, duplicateLinked: true },
+  },
+}
 export const Empty: Story = {
   args: { data: { ...matchingFixture(), candidates: [], suggestionWorkoutId: null, laps: [] } },
 }

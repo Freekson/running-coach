@@ -100,6 +100,63 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     })
   }
 
+  it('does not approve an existing initial draft while a skipped assessment cancellation is unresolved', async () => {
+    const goal = await prisma.goal.create({
+      data: {
+        userId: owner.userId,
+        name: 'Synthetic cancellation goal',
+        type: 'COMPLETION',
+        distanceMeters: 12500,
+        surface: 'ANY',
+        targetDate: new Date('2090-03-31'),
+      },
+    })
+    const draft = await initial(contentFixture(), owner, goal.id)
+    const assessment = await prisma.goalAssessment.create({
+      data: {
+        userId: owner.userId,
+        goalId: goal.id,
+        policyVersion: 'initial-assessment-v2',
+        status: 'SKIPPED',
+        scheduledDate: new Date('2090-01-05'),
+        timezone: 'UTC',
+        definition: contentFixture().workouts[0].definition,
+      },
+    })
+    const receipt = await prisma.workoutPublication.create({
+      data: {
+        userId: owner.userId,
+        localWorkoutId: assessment.id,
+        approvedRevisionId: assessment.id,
+        publishRevision: 1,
+        operation: 'CANCEL',
+        status: 'FAILED',
+        attemptCount: 1,
+        remoteEventId: 123,
+        externalId: `assessment-${assessment.id}`,
+        payloadHash: 'a'.repeat(64),
+        payload: {},
+      },
+    })
+    const command = {
+      draftId: draft.id,
+      expectedVersion: draft.version,
+      expectedRevisionId: null,
+      approve: true,
+    }
+    await expect(approvePlanDraft(owner, command)).rejects.toThrow(
+      'assessment cancellation is not confirmed',
+    )
+    expect(
+      await prisma.trainingPlan.count({ where: { userId: owner.userId, goalId: goal.id } }),
+    ).toBe(0)
+    await prisma.workoutPublication.update({
+      where: { id: receipt.id },
+      data: { status: 'CANCELLED' },
+    })
+    await expect(approvePlanDraft(owner, command)).resolves.toHaveProperty('id')
+  })
+
   it('keeps a completed UTC volume Plan completed after the profile timezone changes', async () => {
     const goal = await prisma.goal.create({
       data: {

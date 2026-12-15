@@ -265,11 +265,6 @@
   margin: 0;
   padding: 0;
 }
-.publicationSteps {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-  gap: var(--card-gap);
-}
 .publicationResults {
   min-width: 0;
   color: var(--color-text-muted);

@@ -20,11 +20,17 @@ import {
   ExistingApprovedPlanError,
 } from '@/server/plans/transaction'
 import { openRefreshSchema } from '@/lib/plan-refresh'
-import { previewRevisionPublication, sendRevisionPublication } from '@/server/plans/publication'
+import {
+  previewRevisionPublication,
+  sendRevisionPublication,
+  previewPrePlanAssessmentPublication,
+  sendPrePlanAssessmentPublication,
+} from '@/server/plans/publication'
 import { PublicationError } from '@/server/intervals/publication-contract'
 import { IntervalsWorkoutMappingError } from '@/server/intervals/workout-mapping'
 import { GoalFeasibilityError } from '@/server/goals/feasibility'
 import { IntervalsPaceConsentRequiredError } from '@/server/intervals/pace-consent'
+import { AssessmentCancellationPendingError } from '@/server/plans/assessment/skipped-publication'
 
 async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
   try {
@@ -42,6 +48,8 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
     if (error instanceof OwnedResourceNotFoundError)
       return { success: false as const, error: 'Goal or draft not found.' }
     if (error instanceof ExistingApprovedPlanError)
+      return { success: false as const, error: error.message }
+    if (error instanceof AssessmentCancellationPendingError)
       return { success: false as const, error: error.message }
     if (error instanceof PlanConflictError || error instanceof PlanStateError)
       return {
@@ -123,4 +131,22 @@ export async function previewRevisionPublicationAction(input: unknown) {
 
 export async function sendRevisionPublicationAction(input: unknown) {
   return run((owner) => sendRevisionPublication(owner, input))
+}
+
+export async function previewAssessmentPublicationAction(input: unknown) {
+  return run((owner) => {
+    const parsed = z
+      .strictObject({ planId: planUuidSchema, expectedRevisionId: planUuidSchema })
+      .parse(input)
+    if (parsed.planId !== parsed.expectedRevisionId) throw new PlanConflictError()
+    return previewPrePlanAssessmentPublication(owner, { assessmentId: parsed.planId })
+  })
+}
+
+export async function sendAssessmentPublicationAction(input: unknown) {
+  return run(async (owner) => {
+    const result = await sendPrePlanAssessmentPublication(owner, input)
+    revalidatePath('/calendar')
+    return result
+  })
 }

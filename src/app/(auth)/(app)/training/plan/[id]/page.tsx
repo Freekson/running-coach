@@ -16,6 +16,12 @@ import type { PlanHistoryData } from './plan-history-screen'
 import styles from '../plan-detail.module.scss'
 import { getPlanAssessment } from '@/server/plans/assessment/service'
 import { PlanAssessmentRoute } from '../assessment/assessment-route'
+import {
+  previewRevisionPublication,
+  readRevisionPublicationHistory,
+} from '@/server/plans/publication'
+import { publicationStatusLabels } from '@/lib/workout-publication'
+import { getProviderConnectionStatus } from '@/server/provider/vault'
 
 async function load(
   owner: ReturnType<typeof getOwnerContext>,
@@ -119,6 +125,23 @@ export default async function PlanHistoryPage({
     getMeasurementSystem(owner),
   ])
   const data = result.status === 'fulfilled' ? result.value : null
+  const publicationContext =
+    data?.canUpdate && data.revision.id === data.currentRevisionId
+      ? await Promise.allSettled([
+          previewRevisionPublication(owner, {
+            planId: data.planId,
+            expectedRevisionId: data.revision.id,
+          }),
+          getProviderConnectionStatus(owner, 'INTERVALS'),
+        ])
+      : undefined
+  const publicationHistory =
+    data && (!data.canUpdate || data.revision.id !== data.currentRevisionId)
+      ? await readRevisionPublicationHistory(owner, {
+          planId: data.planId,
+          expectedRevisionId: data.revision.id,
+        }).catch(() => null)
+      : undefined
   const assessmentResult = data?.revision.hasAssessment
     ? await getPlanAssessment(owner, data.planId, new Date(), data.revision.id).then(
         (view) => ({ view, failed: false }),
@@ -205,7 +228,39 @@ export default async function PlanHistoryPage({
           }
           publication={
             data.canUpdate && data.revision.id === data.currentRevisionId ? (
-              <RevisionPublicationRoute planId={data.planId} revisionId={data.revision.id} />
+              <RevisionPublicationRoute
+                planId={data.planId}
+                revisionId={data.revision.id}
+                initialPreview={
+                  publicationContext?.[0].status === 'fulfilled'
+                    ? publicationContext[0].value
+                    : undefined
+                }
+                disconnected={
+                  publicationContext?.[1].status === 'fulfilled' &&
+                  publicationContext[1].value.status === 'DISCONNECTED'
+                }
+              />
+            ) : undefined
+          }
+          publicationHistory={
+            publicationHistory === null ? (
+              <p role="status">Publication outcomes could not be loaded.</p>
+            ) : publicationHistory?.length ? (
+              <details>
+                <summary>Intervals.icu publication outcomes ({publicationHistory.length})</summary>
+                <p>
+                  Current saved outcomes for workouts in this version; they may reflect later
+                  versions.
+                </p>
+                <ul>
+                  {publicationHistory.map((entry) => (
+                    <li key={entry.workoutId}>
+                      {entry.scheduledDate} · {entry.name} — {publicationStatusLabels[entry.status]}
+                    </li>
+                  ))}
+                </ul>
+              </details>
             ) : undefined
           }
         />

@@ -28,10 +28,12 @@ import {
 import {
   approvedWorkoutSchema,
   publicationPayloadSchema,
+  publicationPayloadHash,
   PublicationError,
   type ApprovedWorkoutReader,
 } from '@/server/intervals/publication-contract'
 import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
+import { hasNoAssessmentPublicationEffect } from './assessment/skipped-publication'
 
 /** Lock the current-revision pointer for the outbox's supplied transaction. */
 async function readPlanWorkout(
@@ -90,6 +92,7 @@ async function readPrePlanAssessmentWorkout(
   workoutId: string,
 ) {
   const userId = ownerId(owner)
+  await tx.$queryRaw`SELECT id FROM goal_assessments WHERE user_id = ${userId}::uuid AND id = ${planUuidSchema.parse(workoutId)}::uuid FOR UPDATE`
   const assessment = await tx.goalAssessment.findFirst({
     where: {
       userId,
@@ -288,6 +291,48 @@ export async function previewRevisionPublication(owner: OwnerContext, input: unk
   return planTransaction((tx) => inspect(tx, owner, parsed))
 }
 
+/** Current provider outcomes for workouts in a saved revision, including terminal plans. */
+export async function readRevisionPublicationHistory(owner: OwnerContext, input: unknown) {
+  const userId = ownerId(owner)
+  const parsed = revisionPublicationSchema.parse(input)
+  const prisma = await getPrismaClient()
+  const plan = await prisma.trainingPlan.findFirst({
+    where: { id: parsed.planId, userId },
+    select: { id: true },
+  })
+  if (!plan) throw new OwnedResourceNotFoundError()
+  const revision = await prisma.planRevision.findFirst({
+    where: { id: parsed.expectedRevisionId, planId: plan.id, userId },
+    select: { id: true },
+  })
+  if (!revision) throw new OwnedResourceNotFoundError()
+  const rows = await prisma.planRevisionWorkout.findMany({
+    where: { userId, planId: plan.id, revisionId: revision.id },
+    select: { workoutId: true, scheduledDate: true, definition: true },
+  })
+  const receipts = await prisma.workoutPublication.findMany({
+    where: {
+      userId,
+      provider: 'INTERVALS',
+      localWorkoutId: { in: rows.map((row) => row.workoutId) },
+    },
+  })
+  const byId = new Map(receipts.map((receipt) => [receipt.localWorkoutId, receipt]))
+  return rows.flatMap((row) => {
+    const receipt = byId.get(row.workoutId)
+    return receipt
+      ? [
+          {
+            workoutId: row.workoutId,
+            name: workoutDefinitionSchema.parse(row.definition).name,
+            scheduledDate: row.scheduledDate.toISOString().slice(0, 10),
+            status: publicationStatusAt(receipt),
+          },
+        ]
+      : []
+  })
+}
+
 /** An explicit per-workout confirmation queues and dispatches through RUN-41. */
 export async function sendRevisionPublication(owner: OwnerContext, input: unknown) {
   ownerId(owner)
@@ -303,12 +348,14 @@ export async function sendRevisionPublication(owner: OwnerContext, input: unknow
   if (change.recovery)
     return publication.dispatch(owner, {
       ...change.recovery,
+      reconcileOnly: true,
       ...(parsed.paceConsent ? { paceConsent: parsed.paceConsent } : {}),
     })
   const receipt = await publication.queue(owner, {
     localWorkoutId: parsed.workoutId,
     expectedRevisionId: parsed.expectedRevisionId,
     expectedPublishRevision: change.expectedPublishRevision,
+    expectedStatus: change.status,
   })
   if (receipt.status === 'RUNNING') throw new PublicationError('BUSY')
   return publication.dispatch(owner, {
@@ -318,8 +365,11 @@ export async function sendRevisionPublication(owner: OwnerContext, input: unknow
   })
 }
 
-/** Explicit publication path for a saved pre-plan assessment; RUN-41 outbox remains authoritative. */
-export async function sendPrePlanAssessmentPublication(owner: OwnerContext, input: unknown) {
+/** Preview the real assessment source without creating a plan or contacting Intervals.icu. */
+export async function previewPrePlanAssessmentPublication(
+  owner: OwnerContext,
+  input: unknown,
+): Promise<RevisionPublicationPreview> {
   const userId = ownerId(owner)
   const command = z.strictObject({ assessmentId: planUuidSchema }).parse(input)
   const prisma = await getPrismaClient()
@@ -341,20 +391,141 @@ export async function sendPrePlanAssessmentPublication(owner: OwnerContext, inpu
       },
     },
   })
-  if (prior && (prior.status === 'UNCERTAIN' || prior.pendingWrite || prior.leaseToken))
-    return publication.dispatch(owner, {
-      publicationId: prior.id,
-      publishRevision: prior.publishRevision,
-    })
-  const receipt = await publication.queue(owner, {
+  const scheduledDate = assessment.scheduledDate.toISOString().slice(0, 10)
+  const unavailableReason = publicationUnavailableReason({
+    localDate: scheduledDate,
+    timeZone: assessment.timezone,
+    completed: false,
+    locked: false,
+    cancelled: false,
+    now: new Date(),
+  })
+  const definition = workoutDefinitionSchema.parse(assessment.definition)
+  const after = {
+    workoutId: assessment.id,
+    scheduledDate,
+    definition,
+    cancelled: false,
+    timezone: assessment.timezone,
+  }
+  const payload = publicationPayloadSchema.parse({
     localWorkoutId: assessment.id,
-    expectedRevisionId: assessment.id,
-    expectedPublishRevision: prior?.publishRevision ?? 0,
+    revisionId: assessment.id,
+    approved: true,
+    cancelled: false,
+    locked: false,
+    workout: definition,
+    schedule: { localDate: scheduledDate, timeZone: assessment.timezone },
+  })
+  const baseline = prior ? confirmedPublicationPayload(prior) : null
+  const before = baseline ? asWorkout(baseline) : null
+  const needsRecovery =
+    !!prior && !!(prior.status === 'UNCERTAIN' || prior.pendingWrite || prior.leaseToken)
+  const same = JSON.stringify(before) === JSON.stringify(after)
+  const status = prior ? publicationStatusAt(prior) : null
+  const baselineStatus = baseline
+    ? ('confirmed' as const)
+    : prior
+      ? ('unknown' as const)
+      : ('not_published' as const)
+  const operation = publicationOperation(payload, baseline, prior)
+  const reviewToken = createHash('sha256')
+    .update(
+      JSON.stringify({
+        assessmentId: assessment.id,
+        before,
+        after,
+        publishRevision: prior?.publishRevision ?? 0,
+        status,
+        needsRecovery,
+        unavailableReason,
+      }),
+    )
+    .digest('hex')
+  const changed =
+    needsRecovery ||
+    (!unavailableReason &&
+      !(
+        same &&
+        prior &&
+        !prior.pendingWrite &&
+        !prior.leaseToken &&
+        ['PUBLISHED', 'CANCELLED'].includes(prior.status)
+      ))
+  return {
+    planId: assessment.id,
+    revisionId: assessment.id,
+    workouts: [
+      {
+        workoutId: assessment.id,
+        name: definition.name,
+        scheduledDate,
+        cancelled: false,
+        status,
+        fromEarlierRevision: false,
+        errorCode: prior?.errorCode ?? null,
+        unavailableReason,
+      },
+    ],
+    changes: changed
+      ? [
+          {
+            workoutId: assessment.id,
+            kind: !before && !prior ? 'created' : 'changed',
+            before,
+            after,
+            operation,
+            reviewToken,
+            expectedPublishRevision: prior?.publishRevision ?? 0,
+            status,
+            baselineStatus,
+            remoteStateUncertain: needsRecovery,
+            ...(prior && needsRecovery
+              ? { recovery: { publicationId: prior.id, publishRevision: prior.publishRevision } }
+              : {}),
+            ...(unavailableReason && needsRecovery ? { recoveryOnly: true as const } : {}),
+          },
+        ]
+      : [],
+  }
+}
+
+/** Require a fresh explicit review for the real assessment source. */
+export async function sendPrePlanAssessmentPublication(owner: OwnerContext, input: unknown) {
+  const command = sendRevisionPublicationSchema.parse(input)
+  if (command.planId !== command.expectedRevisionId || command.planId !== command.workoutId)
+    throw new PlanConflictError()
+  const preview = await previewPrePlanAssessmentPublication(owner, { assessmentId: command.planId })
+  const change = preview.changes[0]
+  if (!change || change.reviewToken !== command.reviewToken) throw new PlanConflictError()
+  if (change.recovery)
+    return publication.dispatch(owner, {
+      ...change.recovery,
+      reconcileOnly: true,
+    })
+  const expectedPayloadHash = publicationPayloadHash(
+    publicationPayloadSchema.parse({
+      localWorkoutId: change.workoutId,
+      revisionId: command.expectedRevisionId,
+      approved: true,
+      cancelled: false,
+      locked: false,
+      workout: change.after.definition,
+      schedule: { localDate: change.after.scheduledDate, timeZone: change.after.timezone },
+    }),
+  )
+  const receipt = await publication.queue(owner, {
+    localWorkoutId: change.workoutId,
+    expectedRevisionId: command.expectedRevisionId,
+    expectedPublishRevision: change.expectedPublishRevision,
+    expectedPayloadHash,
+    expectedStatus: change.status,
   })
   if (receipt.status === 'RUNNING') throw new PublicationError('BUSY')
   return publication.dispatch(owner, {
     publicationId: receipt.id,
     publishRevision: receipt.publishRevision,
+    ...(command.paceConsent ? { paceConsent: command.paceConsent } : {}),
   })
 }
 
@@ -374,22 +545,32 @@ export async function cancelPrePlanAssessmentPublication(
       userId_provider_localWorkoutId: { userId, provider: 'INTERVALS', localWorkoutId: id },
     },
   })
-  if (!prior || ['CANCELLED', 'FAILED', 'SUPERSEDED'].includes(prior.status)) return null
+  if (!prior) return null
+  if (hasNoAssessmentPublicationEffect(prior)) return null
   if (prior.status === 'UNCERTAIN' || prior.pendingWrite || prior.leaseToken) {
-    await publication.dispatch(owner, {
+    const checked = await publication.dispatch(owner, {
       publicationId: prior.id,
       publishRevision: prior.publishRevision,
+      reconcileOnly: true,
     })
+    if (
+      !['PUBLISHED', 'CANCELLED', 'SUPERSEDED'].includes(checked.status) &&
+      !(checked.status === 'FAILED' && checked.errorCode === 'RECOVERY_REQUIRED')
+    )
+      throw new PublicationError('RECOVERY_REQUIRED')
     prior = await prisma.workoutPublication.findUnique({ where: { id: prior.id } })
   }
-  if (!prior || prior.status !== 'PUBLISHED') return null
+  if (!prior) throw new PublicationError('RECOVERY_REQUIRED')
+  if (prior.status === 'CANCELLED') return null
   const receipt = await publication.queue(owner, {
     localWorkoutId: id,
     expectedRevisionId: id,
     expectedPublishRevision: prior.publishRevision,
   })
-  return publication.dispatch(owner, {
+  const result = await publication.dispatch(owner, {
     publicationId: receipt.id,
     publishRevision: receipt.publishRevision,
   })
+  if (result.status !== 'CANCELLED') throw new PublicationError('RECOVERY_REQUIRED')
+  return result
 }

@@ -72,6 +72,7 @@ export function PlanReminderBanner({
         <span className={styles.divider} aria-hidden="true" />
         <div className={styles.copy}>
           <h2 id={titleId}>
+            {reminder.goalName}:{' '}
             {reminder.nextAction === 'refresh' ? (
               <>
                 Your approved plan {reminder.exhausted ? 'ended' : 'ends'} on{' '}

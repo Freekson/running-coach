@@ -41,6 +41,7 @@ const dispatchSchema = z.strictObject({
   publicationId: z.uuid(),
   publishRevision: z.number().int().positive(),
   paceConsent: intervalsPaceConsentSchema.optional(),
+  reconcileOnly: z.boolean().optional(),
 })
 const leaseMs = 120_000
 
@@ -102,11 +103,22 @@ export function createIntervalsPublicationService(
         const externalId = publicationExternalId(userId, localWorkoutId)
         if (!payload.cancelled) publicationMapping(payload, externalId)
         const payloadHash = publicationPayloadHash(payload)
+        if (command.data.expectedPayloadHash && command.data.expectedPayloadHash !== payloadHash)
+          throw new PublicationError('STALE_REVISION')
         const prior = await tx.workoutPublication.findUnique({
           where: {
             userId_provider_localWorkoutId: { userId, provider: 'INTERVALS', localWorkoutId },
           },
         })
+        if (command.data.expectedStatus !== undefined) {
+          if (
+            (prior?.publishRevision ?? 0) !== expectedPublishRevision ||
+            (prior ? publicationStatusAt(prior, now()) : null) !== command.data.expectedStatus
+          )
+            throw new PublicationError('STALE_REVISION')
+          if (prior?.pendingWrite || prior?.leaseToken)
+            throw new PublicationError('RECOVERY_REQUIRED')
+        }
         // Exact repeated clicks return the original receipt, including its failure state.
         if (prior?.payloadHash === payloadHash && prior.approvedRevisionId === expectedRevisionId)
           return summary(prior)
@@ -302,6 +314,12 @@ export function createIntervalsPublicationService(
         const needsWrite = mapping
           ? !remote || !sameRemotePublication(remote, mapping.event)
           : remote !== null
+        if (needsWrite && command.data.reconcileOnly) {
+          return checkpoint(
+            { status: 'FAILED', errorCode: 'RECOVERY_REQUIRED' },
+            { status: 'FAILED', errorCode: 'RECOVERY_REQUIRED' },
+          )
+        }
         if (needsWrite) {
           if (mapping?.requirements.runPaceConfiguration) {
             const prepared = await preflightIntervalsPace(owner, {
@@ -416,14 +434,21 @@ export function createIntervalsPublicationService(
         reportOperationalFailure('intervals_publish', code)
         // An expired/interrupted runner is always uncertain, even before local code
         // observed an HTTP result. Keep the intent and remote ID for manual recovery.
+        // Consent is requested before any calendar write. A previously known
+        // event or an earlier attempt does not make this particular call uncertain.
         const status =
-          mutationStarted ||
-          row.pendingWrite !== null ||
-          pendingWrite !== null ||
-          row.attemptCount > 1 ||
-          remoteEventId !== null
-            ? 'UNCERTAIN'
-            : 'FAILED'
+          error instanceof IntervalsPaceConsentRequiredError &&
+          !mutationStarted &&
+          !pendingWrite &&
+          !row.pendingWrite
+            ? 'FAILED'
+            : mutationStarted ||
+                row.pendingWrite !== null ||
+                pendingWrite !== null ||
+                row.attemptCount > 1 ||
+                remoteEventId !== null
+              ? 'UNCERTAIN'
+              : 'FAILED'
         const result = await checkpoint(
           { status, remoteEventId, errorCode: code },
           { status, errorCode: code },

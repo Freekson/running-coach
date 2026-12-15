@@ -67,12 +67,14 @@ export function PlanHistoryScreen({
   pending = false,
   publication,
   assessment,
+  publicationHistory,
 }: {
   data: PlanHistoryData
   onSelectVersion: (revisionId: string) => void
   pending?: boolean
   publication?: ReactNode
   assessment?: ReactNode
+  publicationHistory?: ReactNode
 }) {
   const timezone = useAthleteTimezone()
   const locale = useBrowserLocale()
@@ -166,6 +168,7 @@ export function PlanHistoryScreen({
             </p>
           )
         )}
+        {publicationHistory}
       </Card>
       <Card as="section" className={styles.card} aria-labelledby="saved-plan-summary">
         <SectionHeading

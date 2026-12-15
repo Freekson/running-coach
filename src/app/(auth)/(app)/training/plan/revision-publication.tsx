@@ -2,15 +2,15 @@
 
 import { useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
-import { Button } from '@/components/ui/Button'
+import { Button, ButtonLink } from '@/components/ui/Button'
 import { Dialog, ConfirmDialog } from '@/components/ui/Dialog'
-import { WorkoutSteps } from '@/components/training/TrainingCalendar/workout-steps'
 import {
   intervalsPaceConsentDescription,
   type IntervalsPaceConsent,
 } from '@/lib/intervals-pace-consent'
 import { intervalsPaceMessages } from '@/lib/intervals-pace-status'
 import type { RevisionPublicationPreview } from '@/lib/plan-publication'
+import type { WorkoutNode } from '@/schemas/workout-definition.v1'
 import { formatLocalDate } from '@/lib/local-date-format'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import { publicationStatusLabels, type PublicationSummary } from '@/lib/workout-publication'
@@ -39,7 +39,11 @@ const operationLabels = {
 type Result<T> =
   | { success: true; value: T }
   | { success: false; error: string; paceConfirmation?: IntervalsPaceConsent }
-type Receipt = PublicationSummary & { workoutName: string; recoveryOnly?: true }
+type Receipt = PublicationSummary & {
+  workoutName: string
+  scheduledDate: string
+  recoveryOnly?: true
+}
 type Change = RevisionPublicationPreview['changes'][number]
 type PaceConfirmation = {
   workoutId: string
@@ -78,21 +82,99 @@ function summarizedChanges(changes: Change[]) {
     .join(' · ')
 }
 
+function publicationState(preview: RevisionPublicationPreview) {
+  const workouts = preview.workouts.filter(
+    (workout) => !workout.cancelled && !workout.unavailableReason,
+  )
+  if (preview.changes.some((change) => change.recovery)) return 'Publication status needs checking'
+  if (preview.changes.some((change) => change.status === 'FAILED')) return 'Retry needed'
+  if (preview.changes.some((change) => change.status === 'QUEUED' || change.status === 'RUNNING'))
+    return 'Publication pending'
+  const published = workouts.filter((workout) => workout.status === 'PUBLISHED').length
+  if (preview.changes.some((change) => change.operation !== 'CREATE')) return 'Changes pending'
+  if (published && published < workouts.length) return 'Partially published'
+  if (published && preview.changes.length) return 'Changes pending'
+  if (published) return 'Published to Intervals.icu'
+  return 'Not published'
+}
+
+function stepFields(nodes: WorkoutNode[]): { targets: unknown[]; durations: unknown[] } {
+  const targets: unknown[] = []
+  const durations: unknown[] = []
+  for (const node of nodes) {
+    if (node.type === 'repeat') {
+      const nested = stepFields(node.steps)
+      targets.push(...nested.targets)
+      durations.push({ count: node.count, steps: nested.durations })
+    } else {
+      targets.push(node.target)
+      durations.push(node.termination)
+    }
+  }
+  return { targets, durations }
+}
+
+function changeSummary(change: Change, locale: string) {
+  if (change.recovery) return 'Publication status needs checking'
+  if (change.baselineStatus === 'unknown')
+    return `${operationLabels[change.operation]} in Intervals.icu. Previously published workout is unknown; review the current workout before publishing.`
+  if (change.operation === 'CREATE') return 'Add to Intervals.icu'
+  if (change.operation === 'CANCEL') return 'Remove from Intervals.icu'
+  if (!change.before || change.baselineStatus !== 'confirmed')
+    return 'Previously published workout is unknown. Review the current workout before publishing.'
+  const { before, after } = change
+  const parts: string[] = []
+  if (before.scheduledDate !== after.scheduledDate)
+    parts.push(`Rescheduled from ${formatLocalDate(before.scheduledDate, locale)}`)
+  if (before.definition.name !== after.definition.name)
+    parts.push(`Renamed from ${before.definition.name}`)
+  if (before.definition.sport !== after.definition.sport)
+    parts.push(
+      `Sport changed from ${before.definition.sport.toLowerCase()} to ${after.definition.sport.toLowerCase()}`,
+    )
+  if (JSON.stringify(before.definition.steps) !== JSON.stringify(after.definition.steps)) {
+    const previous = stepFields(before.definition.steps)
+    const proposed = stepFields(after.definition.steps)
+    if (JSON.stringify(previous.durations) !== JSON.stringify(proposed.durations))
+      parts.push('Duration or distance changed')
+    if (JSON.stringify(previous.targets) !== JSON.stringify(proposed.targets))
+      parts.push('Targets changed')
+    parts.push('Workout steps changed')
+  }
+  if (before.timezone !== after.timezone) parts.push('Time zone changed')
+  return parts.join(' · ') || 'Workout changed'
+}
+
 export function RevisionPublication({
   planId,
   revisionId,
   onPreview,
   onSend,
-}: PublicationActions & { planId: string; revisionId: string }) {
+  initialPreview,
+  disconnected = false,
+  workoutDetailHref,
+}: PublicationActions & {
+  planId: string
+  revisionId: string
+  initialPreview?: RevisionPublicationPreview
+  disconnected?: boolean
+  workoutDetailHref?: string
+}) {
   const locale = useBrowserLocale()
-  const [preview, setPreview] = useState<RevisionPublicationPreview>()
+  const [preview, setPreview] = useState<RevisionPublicationPreview | undefined>(initialPreview)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [receipts, setReceipts] = useState<Receipt[]>([])
   const [pending, setPending] = useState(false)
-  const [progress, setProgress] = useState<{ name: string; index: number; total: number }>()
+  const [progress, setProgress] = useState<{
+    name: string
+    index: number
+    total: number
+    checking: boolean
+  }>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [paceConfirmation, setPaceConfirmation] = useState<PaceConfirmation>()
+  const [recoveryAttempted, setRecoveryAttempted] = useState(false)
   const busy = useRef(false)
 
   async function loadPreview() {
@@ -114,6 +196,7 @@ export function RevisionPublication({
     setError('')
     setNotice('')
     setReceipts([])
+    setRecoveryAttempted(false)
     try {
       const next = await loadPreview()
       if (next) setReviewOpen(true)
@@ -148,6 +231,7 @@ export function RevisionPublication({
       {
         ...receipt,
         workoutName: change.after.definition.name,
+        scheduledDate: change.after.scheduledDate,
         ...(change.recoveryOnly ? { recoveryOnly: true as const } : {}),
       },
     ])
@@ -159,9 +243,11 @@ export function RevisionPublication({
       : changes
   }
 
-  async function publishBatch() {
+  async function publishBatch(otherChanges = false) {
     if (busy.current || !preview?.changes.length) return
-    const batch = recoveryBatch(preview.changes)
+    const batch = otherChanges
+      ? preview.changes.filter((change) => !change.recovery)
+      : recoveryBatch(preview.changes)
     if (!batch.length) return
 
     busy.current = true
@@ -170,17 +256,34 @@ export function RevisionPublication({
     setNotice('')
     setReceipts([])
     let completed = 0
+    const recoveryErrors: string[] = []
     try {
       for (const [index, change] of batch.entries()) {
-        setProgress({ name: change.after.definition.name, index, total: batch.length })
-        const result = await onSend({
-          planId,
-          expectedRevisionId: revisionId,
-          workoutId: change.workoutId,
-          reviewToken: change.reviewToken,
-          confirm: true,
+        setProgress({
+          name: change.after.definition.name,
+          index,
+          total: batch.length,
+          checking: !!change.recovery,
         })
+        let result: Awaited<ReturnType<PublicationActions['onSend']>>
+        try {
+          result = await onSend({
+            planId,
+            expectedRevisionId: revisionId,
+            workoutId: change.workoutId,
+            reviewToken: change.reviewToken,
+            confirm: true,
+          })
+        } catch (sendError) {
+          if (!change.recovery) throw sendError
+          recoveryErrors.push(`${change.after.definition.name}: Publication check failed`)
+          continue
+        }
         if (!result.success) {
+          if (change.recovery && !result.paceConfirmation) {
+            recoveryErrors.push(`${change.after.definition.name}: ${result.error}`)
+            continue
+          }
           if (result.paceConfirmation) {
             const refreshed = await onPreview({ planId, expectedRevisionId: revisionId })
             const current = refreshed.success
@@ -220,14 +323,32 @@ export function RevisionPublication({
           return
         }
         recordReceipt(change, result.value)
+        if (!['PUBLISHED', 'CANCELLED', 'SUPERSEDED'].includes(result.value.status)) {
+          if (change.recovery) {
+            recoveryErrors.push(
+              `${change.after.definition.name}: ${publicationStatusLabels[result.value.status]}`,
+            )
+            continue
+          }
+          setError(
+            `${change.after.definition.name}: ${publicationStatusLabels[result.value.status]}. Review the current status before retrying.`,
+          )
+          await refreshAfterAction()
+          return
+        }
         completed += 1
       }
 
       const refreshed = await refreshAfterAction()
       if (!refreshed) return
+      if (batch.some((change) => change.recovery)) setRecoveryAttempted(true)
+      if (recoveryErrors.length) {
+        setError(`Some publication checks need attention: ${recoveryErrors.join('; ')}.`)
+        return
+      }
       if (batch.some((change) => change.recovery) && refreshed.changes.length) {
         setNotice(
-          'Recovery checks are complete. Review and confirm the remaining changes separately.',
+          'Publication status checked. Review and confirm the remaining changes separately.',
         )
       } else if (refreshed.changes.length) {
         setNotice('Some changes remain pending. Review the refreshed batch before continuing.')
@@ -273,8 +394,16 @@ export function RevisionPublication({
       if (result.success) {
         recordReceipt(current, result.value)
         setPaceConfirmation(undefined)
+        if (!['PUBLISHED', 'CANCELLED', 'SUPERSEDED'].includes(result.value.status)) {
+          setError(
+            `${current.after.definition.name}: ${publicationStatusLabels[result.value.status]}. Review the current status before retrying.`,
+          )
+        }
         const refreshed = await refreshAfterAction()
-        if (refreshed?.changes.length) {
+        if (
+          refreshed?.changes.length &&
+          ['PUBLISHED', 'CANCELLED', 'SUPERSEDED'].includes(result.value.status)
+        ) {
           setNotice(
             'Pace settings were approved for this workout. Review and confirm any remaining changes separately.',
           )
@@ -340,19 +469,32 @@ export function RevisionPublication({
 
   return (
     <div className={styles.publicationControl}>
-      <Button
-        variant="secondary"
-        loading={pending && !reviewOpen && !paceConfirmation}
-        disabled={pending}
-        aria-haspopup="dialog"
-        aria-expanded={reviewOpen || undefined}
-        onClick={() => void review()}
-      >
-        <Upload size={18} strokeWidth={2} aria-hidden="true" focusable="false" /> Review &amp;
-        publish
-      </Button>
+      {preview && <span role="status">{publicationState(preview)}</span>}
+      {disconnected ? (
+        <ButtonLink href="/settings#connections-heading" variant="secondary">
+          Connect Intervals.icu
+        </ButtonLink>
+      ) : (
+        <Button
+          variant="secondary"
+          loading={pending && !reviewOpen && !paceConfirmation}
+          disabled={pending}
+          aria-haspopup="dialog"
+          aria-expanded={reviewOpen || undefined}
+          onClick={() => void review()}
+        >
+          <Upload size={18} strokeWidth={2} aria-hidden="true" focusable="false" />{' '}
+          {preview
+            ? publicationState(preview) === 'Retry needed'
+              ? 'Retry failed'
+              : preview.workouts.some((workout) => workout.status === 'PUBLISHED')
+                ? 'Review changes'
+                : 'Publish workouts'
+            : 'Review & publish'}
+        </Button>
+      )}
 
-      {error && (
+      {error && !reviewOpen && (
         <p role="alert" className={styles.publicationError}>
           {error}
         </p>
@@ -360,11 +502,26 @@ export function RevisionPublication({
       {notice && <p role="status">{notice}</p>}
       {!!receipts.length && (
         <details className={styles.publicationResults}>
-          <summary>Recent Intervals.icu results ({receipts.length})</summary>
+          <summary>
+            Recent Intervals.icu results ({receipts.length}) ·{' '}
+            {
+              receipts.filter(
+                (receipt) => receipt.status === 'PUBLISHED' || receipt.status === 'CANCELLED',
+              ).length
+            }{' '}
+            confirmed ·{' '}
+            {
+              receipts.filter(
+                (receipt) => receipt.status === 'FAILED' || receipt.status === 'UNCERTAIN',
+              ).length
+            }{' '}
+            need attention
+          </summary>
           <ul>
             {receipts.map((receipt) => (
               <li key={receipt.id}>
-                <strong>{receipt.workoutName}</strong> —{' '}
+                <strong>{receipt.workoutName}</strong> ·{' '}
+                {formatLocalDate(receipt.scheduledDate, locale)} —{' '}
                 {receipt.recoveryOnly && receipt.status === 'SUPERSEDED'
                   ? 'Previous publication reconciled; the protected workout was not sent again.'
                   : publicationStatusLabels[receipt.status]}
@@ -377,7 +534,7 @@ export function RevisionPublication({
 
       <Dialog
         open={reviewOpen}
-        title="Review Intervals.icu changes"
+        title="Review publication"
         description={
           changes.length
             ? `${changes.length} pending ${changes.length === 1 ? 'change' : 'changes'} · ${summarizedChanges(changes)}.`
@@ -397,8 +554,14 @@ export function RevisionPublication({
             {!!batch.length && (
               <Button loading={pending} onClick={() => void publishBatch()}>
                 {recoveriesFirst
-                  ? `Confirm and reconcile ${batch.length} ${batch.length === 1 ? 'recovery check' : 'recovery checks'}`
+                  ? 'Check publication status'
                   : `Confirm and publish ${batch.length} ${batch.length === 1 ? 'change' : 'changes'}`}
+              </Button>
+            )}
+            {recoveryAttempted && recoveriesFirst && changes.some((change) => !change.recovery) && (
+              <Button disabled={pending} onClick={() => void publishBatch(true)}>
+                Confirm and publish {changes.filter((change) => !change.recovery).length} other{' '}
+                {changes.filter((change) => !change.recovery).length === 1 ? 'change' : 'changes'}
               </Button>
             )}
           </>
@@ -406,84 +569,61 @@ export function RevisionPublication({
       >
         {preview && (
           <div className={styles.publicationReview}>
+            {error && (
+              <p role="alert" className={styles.publicationError}>
+                {error}
+              </p>
+            )}
+            {notice && <p role="status">{notice}</p>}
+            {!!receipts.length && (
+              <p role="status">
+                {
+                  receipts.filter(
+                    (receipt) => receipt.status === 'PUBLISHED' || receipt.status === 'CANCELLED',
+                  ).length
+                }{' '}
+                confirmed ·{' '}
+                {
+                  receipts.filter(
+                    (receipt) => receipt.status === 'FAILED' || receipt.status === 'UNCERTAIN',
+                  ).length
+                }{' '}
+                need attention
+              </p>
+            )}
             {progress && (
               <p role="status">
                 {progress.index < progress.total
-                  ? `Publishing ${progress.name} (${progress.index + 1} of ${progress.total})…`
+                  ? `${progress.checking ? 'Checking' : 'Publishing'} ${progress.name} (${progress.index + 1} of ${progress.total})…`
                   : `Recorded ${progress.index} of ${progress.total} changes. Refreshing the review…`}
               </p>
             )}
             {recoveriesFirst && (
-              <p>
-                An earlier publication needs reconciliation. This confirmation covers {batch.length}{' '}
-                recovery {batch.length === 1 ? 'check' : 'checks'}; other pending changes will need
-                a separate review and confirmation.
-              </p>
+              <p>Publication status needs checking before changes can be published.</p>
             )}
             {!changes.length && <p>No pending publication changes for eligible workouts.</p>}
             {!!changes.length && (
               <ul className={styles.publicationList} aria-label="Proposed publication changes">
                 {changes.map((change) => (
                   <li className={styles.day} key={change.workoutId}>
-                    <h3>
-                      {operationLabels[change.operation]} · {change.after.definition.name}
-                    </h3>
-                    {change.before && change.baselineStatus === 'confirmed' && (
-                      <p>
-                        Before: {change.before.definition.name} ·{' '}
-                        {formatLocalDate(change.before.scheduledDate, locale)} ·{' '}
-                        {change.before.definition.sport.toLowerCase()}
-                      </p>
-                    )}
-                    <p>
-                      Proposed: {formatLocalDate(change.after.scheduledDate, locale)} ·{' '}
-                      {change.after.definition.sport.toLowerCase()}
-                      {change.after.cancelled ? ' · canceled in the plan' : ''}
-                    </p>
-                    {change.baselineStatus === 'not_published' && (
-                      <p>No earlier publication is recorded for this workout.</p>
-                    )}
-                    {change.baselineStatus === 'unknown' && (
-                      <p role="status">
-                        The previous confirmed schedule is unknown; the pending intent does not
-                        establish the remote schedule.
-                      </p>
-                    )}
-                    {change.remoteStateUncertain && (
-                      <p role="status">
-                        An earlier write may already have taken effect. The last confirmed schedule
-                        is a historical reference only.
-                      </p>
-                    )}
-                    {change.recovery && (
-                      <p>
-                        {change.recoveryOnly
-                          ? 'This workout is completed, locked or past. Only its earlier publication can be reconciled; this prescription will not be sent again.'
-                          : 'Reconcile the earlier publication before this change can be queued.'}
-                      </p>
-                    )}
-                    {change.status && (
-                      <p>Previous outbox status: {publicationStatusLabels[change.status]}</p>
-                    )}
-                    <details>
-                      <summary>Review workout steps</summary>
-                      <div className={styles.publicationSteps}>
-                        {change.before && change.baselineStatus === 'confirmed' && (
-                          <section>
-                            <h4>Before</h4>
-                            <WorkoutSteps nodes={change.before.definition.steps} />
-                          </section>
-                        )}
-                        <section>
-                          <h4>Proposed</h4>
-                          <WorkoutSteps nodes={change.after.definition.steps} />
-                        </section>
-                      </div>
-                    </details>
+                    <strong>
+                      {formatLocalDate(change.after.scheduledDate, locale)} ·{' '}
+                      {change.after.definition.name}
+                    </strong>
+                    <p>{changeSummary(change, locale)}</p>
                   </li>
                 ))}
               </ul>
             )}
+            {!!changes.length && (
+              <a
+                href={workoutDetailHref ?? `/training/plan/${planId}#saved-plan-schedule`}
+                onClick={() => setReviewOpen(false)}
+              >
+                View workouts in saved schedule
+              </a>
+            )}
+            <p>Compared with saved publication records; Garmin watch delivery is not verified.</p>
             {!!unavailable.length && (
               <details>
                 <summary>Unavailable workouts ({unavailable.length})</summary>

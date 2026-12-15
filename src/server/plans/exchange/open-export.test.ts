@@ -29,6 +29,7 @@ const tx = {
   trainingPlan: { findFirst: vi.fn() },
   goal: { findFirst: vi.fn() },
   athleteProfile: { findUnique: vi.fn() },
+  goalAssessment: { findFirst: vi.fn() },
   planDraft: { findFirst: vi.fn(), create: vi.fn() },
 }
 beforeEach(() => {
@@ -50,6 +51,7 @@ beforeEach(() => {
       : null,
   )
   tx.athleteProfile.findUnique.mockResolvedValue(null)
+  tx.goalAssessment.findFirst.mockResolvedValue(null)
   tx.planDraft.findFirst.mockResolvedValue(null)
   tx.trainingPlan.findFirst.mockResolvedValue(null)
   tx.planDraft.create.mockImplementation(({ data }) => ({ ...data, id: goalId, version: 0 }))

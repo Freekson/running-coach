@@ -234,6 +234,91 @@ describe.skipIf(!enabled)('RUN-41 durable outbox on PostgreSQL and local provide
     ).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  it('checks an uncertain pre-write outcome without sending a workout', async () => {
+    const ctx = await setup()
+    const queued = await ctx.queue()
+    ctx.provider.control.failReads = true
+    expect(await ctx.dispatch(queued)).toMatchObject({ status: 'FAILED' })
+    await prisma.workoutPublication.update({
+      where: { id: queued.id },
+      data: { status: 'UNCERTAIN' },
+    })
+    ctx.provider.control.failReads = false
+    const checked = await ctx.service.dispatch(ctx.owner, {
+      publicationId: queued.id,
+      publishRevision: queued.publishRevision,
+      reconcileOnly: true,
+    })
+    expect(checked).toMatchObject({ status: 'FAILED', errorCode: 'RECOVERY_REQUIRED' })
+    expect(ctx.provider.calls.filter((call) => call.method !== 'GET')).toHaveLength(0)
+    await expect(
+      ctx.service.dispatch(ctx.other, {
+        publicationId: queued.id,
+        publishRevision: queued.publishRevision,
+        reconcileOnly: true,
+      }),
+    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+  })
+
+  it('rejects a payload that changed after review before queueing', async () => {
+    const ctx = await setup()
+    const { userId, ...payload } = ctx.source
+    expect(userId).toBe(ctx.owner.userId)
+    const expectedPayloadHash = publicationPayloadHash(payload)
+    ctx.source.workout.name = 'Changed after review'
+    await expect(
+      ctx.service.queue(ctx.owner, {
+        localWorkoutId: ctx.source.localWorkoutId,
+        expectedRevisionId: ctx.source.revisionId,
+        expectedPublishRevision: 0,
+        expectedPayloadHash,
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_REVISION' })
+    expect(await prisma.workoutPublication.count({ where: { userId: ctx.user.id } })).toBe(0)
+    expect(ctx.provider.calls).toHaveLength(0)
+  })
+
+  it('rejects a concurrently created or uncertain receipt before dispatch', async () => {
+    const ctx = await setup()
+    const queued = await ctx.queue()
+    const command = {
+      localWorkoutId: ctx.source.localWorkoutId,
+      expectedRevisionId: ctx.source.revisionId,
+      expectedPublishRevision: 0,
+      expectedStatus: null,
+    }
+    await expect(ctx.service.queue(ctx.owner, command)).rejects.toMatchObject({
+      code: 'STALE_REVISION',
+    })
+    await prisma.workoutPublication.update({
+      where: { id: queued.id },
+      data: { status: 'UNCERTAIN', pendingWrite: { kind: 'LEGACY' } },
+    })
+    await expect(
+      ctx.service.queue(ctx.owner, {
+        ...command,
+        expectedPublishRevision: queued.publishRevision,
+        expectedStatus: 'QUEUED',
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_REVISION' })
+    expect(ctx.provider.calls).toHaveLength(0)
+  })
+
+  it('does not resend an ambiguous write during a status check', async () => {
+    const ctx = await setup()
+    const queued = await ctx.queue()
+    ctx.provider.control.loseWriteResponse = true
+    expect(await ctx.dispatch(queued)).toMatchObject({ status: 'UNCERTAIN' })
+    ctx.provider.control.failReads = true
+    const checked = await ctx.service.dispatch(ctx.owner, {
+      publicationId: queued.id,
+      publishRevision: queued.publishRevision,
+      reconcileOnly: true,
+    })
+    expect(checked.status).toBe('UNCERTAIN')
+    expect(ctx.provider.calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+  })
+
   it('retains local approval and queued intent through offline/disconnected failures and explicit retry', async () => {
     const ctx = await setup()
     const queued = await ctx.queue()
@@ -583,6 +668,44 @@ describe.skipIf(!enabled)('RUN-41 durable outbox on PostgreSQL and local provide
     expect(ctx.provider.events.get(ctx.key)?.size).toBe(1)
     await ctx.dispatch(queued)
     expect(ctx.provider.events.get(ctx.key)?.size).toBe(1)
+  })
+
+  it('keeps consent retryable for an existing remote workout after repeated declines', async () => {
+    const ctx = await setup()
+    const initial = await ctx.queue()
+    expect(await ctx.dispatch(initial)).toMatchObject({ status: 'PUBLISHED' })
+    ctx.source.revisionId = randomUUID()
+    ctx.source.workout.steps = [
+      {
+        type: 'step',
+        termination: { type: 'time', durationSeconds: 600 },
+        target: { type: 'pace', minSecondsPerKm: 300, maxSecondsPerKm: 330 },
+      },
+    ]
+    ctx.provider.control.paceExport = true
+    ctx.provider.control.runSettings.threshold_pace = null
+    ctx.provider.control.runSettings.pace_zones = null
+    const update = await ctx.queue(1)
+    const writesBefore = ctx.provider.calls.filter((call) => call.method !== 'GET').length
+    let consent: IntervalsPaceConsentRequiredError['confirmation'] | undefined
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const error = await ctx.dispatch(update).catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(IntervalsPaceConsentRequiredError)
+      if (!(error instanceof IntervalsPaceConsentRequiredError)) throw error
+      consent = error.confirmation
+      expect((await ctx.service.list(ctx.owner))[0]).toMatchObject({
+        status: 'FAILED',
+        errorCode: 'CONFIGURATION_CONFIRMATION_REQUIRED',
+      })
+      expect(ctx.provider.calls.filter((call) => call.method !== 'GET')).toHaveLength(writesBefore)
+    }
+    expect(consent).toBeDefined()
+    const result = await ctx.service.dispatch(ctx.owner, {
+      publicationId: update.id,
+      publishRevision: update.publishRevision,
+      paceConsent: consent,
+    })
+    expect(result).toMatchObject({ status: 'PUBLISHED', operation: 'UPDATE' })
   })
 
   it('preserves incompatible settings and reports the actionable preflight failure without publishing', async () => {

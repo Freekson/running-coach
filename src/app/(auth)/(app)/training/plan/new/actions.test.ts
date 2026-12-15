@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { mapWorkoutToIntervals } from '@/server/intervals/workout-mapping'
 import { definitionFixture } from '@/server/plans/fixtures'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
+import { AssessmentCancellationPendingError } from '@/server/plans/assessment/skipped-publication'
 vi.mock('server-only', () => ({}))
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),
@@ -10,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   revalidate: vi.fn(),
   send: vi.fn(),
   preview: vi.fn(),
+  assessmentPreview: vi.fn(),
+  assessmentSend: vi.fn(),
   resume: vi.fn(),
 }))
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }))
@@ -24,6 +27,8 @@ vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.re
 vi.mock('@/server/plans/publication', () => ({
   previewRevisionPublication: mocks.preview,
   sendRevisionPublication: mocks.send,
+  previewPrePlanAssessmentPublication: mocks.assessmentPreview,
+  sendPrePlanAssessmentPublication: mocks.assessmentSend,
 }))
 import {
   approveWizardPlanAction,
@@ -31,6 +36,8 @@ import {
   openRefreshDraftAction,
   previewRevisionPublicationAction,
   sendRevisionPublicationAction,
+  previewAssessmentPublicationAction,
+  sendAssessmentPublicationAction,
 } from './actions'
 
 beforeEach(() => {
@@ -48,10 +55,21 @@ it('requires a verified session for opening and approving', async () => {
   expect((await openRefreshDraftAction({})).success).toBe(false)
   expect((await previewRevisionPublicationAction({})).success).toBe(false)
   expect((await sendRevisionPublicationAction({})).success).toBe(false)
+  expect((await previewAssessmentPublicationAction({})).success).toBe(false)
+  expect((await sendAssessmentPublicationAction({})).success).toBe(false)
   expect(mocks.open).not.toHaveBeenCalled()
   expect(mocks.approve).not.toHaveBeenCalled()
   expect(mocks.send).not.toHaveBeenCalled()
   expect(mocks.preview).not.toHaveBeenCalled()
+  expect(mocks.assessmentSend).not.toHaveBeenCalled()
+  expect(mocks.assessmentPreview).not.toHaveBeenCalled()
+})
+it('explains how to recover an unresolved assessment cancellation', async () => {
+  mocks.open.mockRejectedValueOnce(new AssessmentCancellationPendingError())
+  expect(await openWizardDraftAction({ goalId: '00000000-0000-4000-8000-000000000102' })).toEqual({
+    success: false,
+    error: expect.stringContaining('Return to the assessment and retry'),
+  })
 })
 it.each([
   {

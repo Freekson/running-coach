@@ -3,18 +3,17 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
-import { AccountUnavailableError, getCurrentUser } from '@/server/auth/current-user'
+import { getCurrentUser } from '@/server/auth/current-user'
 import { getOwnerContext } from '@/server/authorization/ownership'
 import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 import {
   recordPrePlanAssessmentActivity,
+  getPrePlanAssessment,
+  reschedulePrePlanAssessment,
   skipPrePlanAssessmentForGoal,
   startPrePlanAssessment,
 } from '@/server/plans/assessment/preplan'
-import {
-  cancelPrePlanAssessmentPublication,
-  sendPrePlanAssessmentPublication,
-} from '@/server/plans/publication'
+import { cancelPrePlanAssessmentPublication } from '@/server/plans/publication'
 
 const goalIdSchema = z.uuid()
 
@@ -42,19 +41,22 @@ export async function startAssessmentAction(formData: FormData) {
   redirect(`/goals/${goalId}/assessment`)
 }
 
-export async function publishAssessmentAction(formData: FormData) {
+export async function rescheduleAssessmentAction(formData: FormData) {
   const assessmentId = goalIdSchema.parse(formData.get('assessmentId'))
   const goalId = goalIdSchema.parse(formData.get('goalId'))
+  const date = z.iso.date().parse(formData.get('scheduledDate'))
   const user = await getCurrentUser()
   if (!user) redirect('/sign-in')
+  const owner = getOwnerContext(user)
   try {
-    await sendPrePlanAssessmentPublication(getOwnerContext(user), { assessmentId })
-  } catch (error) {
-    if (error instanceof AccountUnavailableError) redirect('/sign-in')
-    redirect(`/goals/${goalId}/assessment?error=publish`)
+    const assessment = await getPrePlanAssessment(owner, goalId)
+    if (!assessment || assessment.id !== assessmentId) throw new Error('Assessment unavailable')
+    await reschedulePrePlanAssessment(owner, assessmentId, date)
+  } catch {
+    redirect(`/goals/${goalId}/assessment?error=reschedule`)
   }
   revalidatePath('/calendar')
-  redirect(`/goals/${goalId}/assessment?published=1`)
+  redirect(`/goals/${goalId}/assessment?rescheduled=1`)
 }
 
 export async function matchAssessmentAction(formData: FormData) {

@@ -45,6 +45,8 @@ import { initialAssessmentPrescription } from '../assessment/policy'
 import { workoutCompletionAt } from '../completion'
 import { planCalibrationForExport } from '../assessment/service'
 import { prePlanAssessmentContextSchema } from '@/lib/plan-assessment'
+import { readPrePlanObservation } from '../assessment/preplan-observation'
+import { assertSkippedAssessmentPublicationSettled } from '../assessment/skipped-publication'
 import {
   readApprovedMacroStrategy,
   projectCommitment,
@@ -97,6 +99,7 @@ export async function openPlanExport(
       : null
     if (selected && (!plan || !base)) throw new OwnedResourceNotFoundError()
     if (selected && base?.id !== selected.expectedRevisionId) throw new PlanConflictError()
+    if (!base) await assertSkippedAssessmentPublicationSettled(tx, owner, goalId)
     if (base)
       readApprovedMacroStrategy(
         z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan,
@@ -168,6 +171,8 @@ export async function issuePlanExport(
     const now = new Date()
     const draft = await requireDraft(tx, owner, selection.draftId)
     requireDraftVersion(draft, selection.expectedVersion)
+    if (!draft.baseRevisionId)
+      await assertSkippedAssessmentPublicationSettled(tx, owner, draft.goalId)
     const goal = await tx.goal.findFirst({
       where: ownedWhere(owner, { id: draft.goalId, archived: false }),
     })
@@ -312,7 +317,9 @@ export async function issuePlanExport(
     const prePlanAssessment =
       assessmentSession?.status === 'READY_TO_PLAN' ? assessmentSession : null
     const assessmentSkipped = assessmentSession?.status === 'SKIPPED'
-    const assessmentResult = prePlanAssessment?.result
+    const assessmentResult = prePlanAssessment
+      ? await readPrePlanObservation(tx, owner, prePlanAssessment.activityId)
+      : null
     const observed =
       consent.recordedActivityMetrics &&
       assessmentResult &&

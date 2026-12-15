@@ -1116,16 +1116,37 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
             confirm: true,
           }),
         ).rejects.toThrow()
-        expect(
-          (
-            await sendRevisionPublication(owner, {
-              ...input,
-              workoutId: retry.workoutId,
-              reviewToken: retry.reviewToken,
-              confirm: true,
-            })
-          ).status,
-        ).toBe('PUBLISHED')
+        const writesBeforeCheck = provider.calls.filter((call) => call.method !== 'GET').length
+        const checked = await sendRevisionPublication(owner, {
+          ...input,
+          workoutId: retry.workoutId,
+          reviewToken: retry.reviewToken,
+          confirm: true,
+        })
+        expect(provider.calls.filter((call) => call.method !== 'GET')).toHaveLength(
+          writesBeforeCheck,
+        )
+        if (failure === 'lost_response') {
+          expect(checked.status).toBe('PUBLISHED')
+        } else {
+          expect(checked.status).toBe('FAILED')
+          const reviewed = (await previewRevisionPublication(owner, input)).changes[0]
+          expect(reviewed).toMatchObject({
+            before: { scheduledDate: dateA },
+            after: { scheduledDate: dateB },
+          })
+          expect(reviewed.recovery).toBeUndefined()
+          expect(
+            (
+              await sendRevisionPublication(owner, {
+                ...input,
+                workoutId: reviewed.workoutId,
+                reviewToken: reviewed.reviewToken,
+                confirm: true,
+              })
+            ).status,
+          ).toBe('PUBLISHED')
+        }
         expect(
           publicationPayloadSchema.parse(
             (await prisma.workoutPublication.findUniqueOrThrow({ where: { id: failed.id } }))

@@ -15,12 +15,12 @@ import { estimateWorkout } from '@/lib/workout-estimate'
 import { getAppUser } from '../../../access'
 import { AccountUnavailable } from '../../../account-unavailable'
 import { AppShell } from '../../../app-shell'
-import {
-  matchAssessmentAction,
-  publishAssessmentAction,
-  skipAndCreatePlanAction,
-  startAssessmentAction,
-} from './actions'
+import { matchAssessmentAction, skipAndCreatePlanAction, startAssessmentAction } from './actions'
+import { AssessmentPublication } from './assessment-publication'
+import { previewPrePlanAssessmentPublication } from '@/server/plans/publication'
+import { getProviderConnectionStatus } from '@/server/provider/vault'
+import { RescheduleAssessment } from './reschedule-assessment'
+import { calendarToday } from '@/lib/training-calendar'
 
 export default async function GoalAssessmentPage({
   params,
@@ -76,6 +76,13 @@ export default async function GoalAssessmentPage({
     ? Math.ceil(estimateWorkout(definition).durationSeconds.max / 60)
     : 20
   const date = assessment?.scheduledDate.toISOString().slice(0, 10)
+  const publicationContext =
+    assessment && ['PENDING', 'NO_DATA'].includes(assessment.status)
+      ? await Promise.allSettled([
+          previewPrePlanAssessmentPublication(owner, { assessmentId: assessment.id }),
+          getProviderConnectionStatus(owner, 'INTERVALS'),
+        ])
+      : undefined
   return (
     <AppShell user={user} measurementSystem={measurementSystem}>
       <main>
@@ -221,17 +228,38 @@ export default async function GoalAssessmentPage({
                     Publish it to Intervals.icu when you are ready. Walk, slow down or stop whenever
                     needed; a partial effort is useful and is never a failure.
                   </p>
-                  {query.published === '1' && (
-                    <p role="status">Publication request sent to Intervals.icu.</p>
+                  <AssessmentPublication
+                    assessmentId={assessment.id}
+                    initialPreview={
+                      publicationContext?.[0].status === 'fulfilled'
+                        ? publicationContext[0].value
+                        : undefined
+                    }
+                    disconnected={
+                      publicationContext?.[1].status === 'fulfilled' &&
+                      publicationContext[1].value.status === 'DISCONNECTED'
+                    }
+                  />
+                  {assessment.status === 'NO_DATA' && (
+                    <p role="status">
+                      No usable activity data was recorded. Choose another run or reschedule.
+                    </p>
                   )}
-                  {query.error === 'publish' && (
-                    <p role="alert">The assessment could not be published. You can try again.</p>
+                  {query.error === 'reschedule' && (
+                    <p role="alert">
+                      The assessment could not be rescheduled. Choose today or a future date and try
+                      again.
+                    </p>
                   )}
-                  <form action={publishAssessmentAction}>
-                    <input type="hidden" name="assessmentId" value={assessment.id} />
-                    <input type="hidden" name="goalId" value={goal.id} />
-                    <Button type="submit">Publish to Intervals.icu</Button>
-                  </form>
+                  {query.rescheduled === '1' && (
+                    <p role="status">Assessment date saved. Review publication if needed.</p>
+                  )}
+                  <RescheduleAssessment
+                    assessmentId={assessment.id}
+                    goalId={goal.id}
+                    scheduledDate={date ?? calendarToday(assessment.timezone)}
+                    today={calendarToday(assessment.timezone)}
+                  />
                   <p>
                     <ButtonLink href="/dashboard" variant="secondary">
                       Open Garmin Sync

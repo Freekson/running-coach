@@ -61,6 +61,9 @@ it('renders a labeled non-modal region, semantic date and direct manual-refresh 
   expect(document.getElementById(section.getAttribute('aria-labelledby')!)?.textContent).toContain(
     'Your approved plan ends on',
   )
+  expect(document.getElementById(section.getAttribute('aria-labelledby')!)?.textContent).toContain(
+    reminder.goalName,
+  )
   expect(host.querySelector('time')?.dateTime).toBe('2090-01-28')
   expect(host.querySelector('a')?.getAttribute('href')).toBe(
     '/training/plan/refresh?planId=synthetic-plan',

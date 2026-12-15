@@ -23,6 +23,7 @@ import { PlanConflictError } from '@/server/plans/transaction'
 import { contentFixture, constraintsFixture } from '@/server/plans/fixtures'
 import { projectCommitment } from '@/server/plans/exchange/refresh-context'
 import { workoutCompletionAt } from '@/server/plans/completion'
+import { recordPrePlanAssessmentActivity } from '@/server/plans/assessment/preplan'
 import { disconnectProvider, deleteAllImportedGarminData } from '@/server/provider/vault'
 import { canonicalActivitySchema } from './normalization'
 import { importCanonicalActivity } from './import'
@@ -454,6 +455,87 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
         where: { userId: owner.userId, completedActivityId: { in: [a.id, b.id, legacy.id] } },
       }),
     ).toBe(1)
+  })
+  it('blocks linking an assessment activity or its transitive duplicates to a planned workout', async () => {
+    const approved = await approve(),
+      a = await activity(),
+      b = await activity()
+    const raw = payload()
+    raw.source.provider = 'INTERVALS'
+    await activity(raw)
+    await prisma.goalAssessment.create({
+      data: {
+        userId: owner.userId,
+        goalId,
+        policyVersion: 'initial-assessment-v2',
+        status: 'READY_TO_PLAN',
+        scheduledDate: new Date('2090-01-04'),
+        timezone: 'UTC',
+        definition: approved.content.workouts[0].definition,
+        activityId: a.id,
+      },
+    })
+    expect((await read(a.id)).duplicateLinked).toBe(true)
+    expect((await read(b.id)).duplicateLinked).toBe(true)
+    await expect(linkActivity(owner, command(a.id, approved))).rejects.toBeInstanceOf(
+      ActivityMatchError,
+    )
+    await expect(linkActivity(owner, command(b.id, approved))).rejects.toBeInstanceOf(
+      ActivityMatchError,
+    )
+    await expect(linkActivity(other, command(a.id, approved))).rejects.toThrow()
+  })
+  it('serializes concurrent assessment and planned-workout links for the same activity', async () => {
+    const approved = await approve(),
+      a = await activity()
+    const assessment = await prisma.goalAssessment.create({
+      data: {
+        userId: owner.userId,
+        goalId,
+        policyVersion: 'initial-assessment-v2',
+        status: 'PENDING',
+        scheduledDate: new Date('2090-01-04'),
+        timezone: 'UTC',
+        definition: approved.content.workouts[0].definition,
+      },
+    })
+    const results = await Promise.allSettled([
+      recordPrePlanAssessmentActivity(owner, assessment.id, a.id, {}, new Date('2090-01-06')),
+      linkActivity(owner, command(a.id, approved)),
+    ])
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1)
+    const saved = await prisma.goalAssessment.findUniqueOrThrow({ where: { id: assessment.id } })
+    const workout = await prisma.plannedWorkout.findUniqueOrThrow({
+      where: { id: approved.content.workouts[0].workoutId },
+    })
+    expect(Number(saved.activityId === a.id) + Number(workout.completedActivityId === a.id)).toBe(1)
+  })
+  it('rejects assessment recording when a transitive duplicate completes a workout', async () => {
+    const approved = await approve(),
+      a = await activity(),
+      b = await activity()
+    const raw = payload()
+    raw.source.provider = 'INTERVALS'
+    await activity(raw)
+    await linkActivity(owner, command(a.id, approved))
+    const assessment = await prisma.goalAssessment.create({
+      data: {
+        userId: owner.userId,
+        goalId,
+        policyVersion: 'initial-assessment-v2',
+        status: 'PENDING',
+        scheduledDate: new Date('2090-01-04'),
+        timezone: 'UTC',
+        definition: approved.content.workouts[0].definition,
+      },
+    })
+    await expect(
+      recordPrePlanAssessmentActivity(owner, assessment.id, b.id, {}, new Date('2090-01-06')),
+    ).rejects.toThrow()
+    expect(
+      (await prisma.goalAssessment.findUniqueOrThrow({ where: { id: assessment.id } })).activityId,
+    ).toBeNull()
   })
   it('serializes competing activity links to one workout', async () => {
     const approved = await approve(),

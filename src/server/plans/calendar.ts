@@ -130,7 +130,7 @@ export async function getTrainingCalendar(
     const publicationByWorkout = new Map(publications.map((row) => [row.localWorkoutId, row]))
     const assessments = await tx.goalAssessment.findMany({
       where: ownedWhere(owner, {
-        status: { in: ['PENDING', 'RECORDED', 'READY_TO_PLAN'] },
+        status: { in: ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'] },
         goal: { archived: false },
         OR: [
           {
@@ -168,9 +168,10 @@ export async function getTrainingCalendar(
     )
     for (const assessment of assessments) {
       const scheduledDate = assessment.scheduledDate.toISOString().slice(0, 10)
-      const date = assessment.activity
-        ? calendarToday(assessment.timezone, assessment.activity.startedAt)
-        : scheduledDate
+      const activity = assessment.activity
+        ? visibleActivities.get(assessment.activity.id)
+        : undefined
+      const date = activity ? calendarToday(assessment.timezone, activity.startedAt) : scheduledDate
       if (date < range.start || date > range.end) continue
       const definition = workoutDefinitionSchema.parse(assessment.definition)
       const provider = calendarPublicationState(assessmentPublicationByWorkout.get(assessment.id))
@@ -186,7 +187,7 @@ export async function getTrainingCalendar(
         definition,
         date,
         timezone: assessment.timezone,
-        status: assessment.activity ? 'completed' : 'planned',
+        status: activity ? 'completed' : 'planned',
         locked: false,
         providerCancellationRequired: provider.cancellationRequired,
         providerRecoveryRequired: provider.recoveryRequired,
@@ -194,10 +195,10 @@ export async function getTrainingCalendar(
         movedFrom: null,
         minDate: scheduledDate,
         maxDate: scheduledDate,
-        activity: assessment.activity
+        activity: activity
           ? {
-              id: assessment.activity.id,
-              title: assessment.activity.activityTitle ?? assessment.activity.sportType,
+              id: activity.id,
+              title: activity.activityTitle ?? activity.sportType,
             }
           : null,
       })

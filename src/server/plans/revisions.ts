@@ -1,5 +1,7 @@
 import 'server-only'
 import { reconcilePlanCompletion } from './automatic-completion'
+import { readPrePlanObservation } from './assessment/preplan-observation'
+import { assertSkippedAssessmentPublicationSettled } from './assessment/skipped-publication'
 import { planSnapshotSchema, skippedWorkoutIds } from '@/lib/plan-snapshot'
 import { assessmentMetadataSchema, calibrationProvenanceSchema } from '@/lib/plan-assessment'
 import { assertConservativeCalibration } from './assessment/policy'
@@ -194,6 +196,8 @@ export async function approvePlanDraft(
   const approve = async (tx: Prisma.TransactionClient) => {
     const draft = await requireDraft(tx, owner, parsed.draftId)
     requireDraftVersion(draft, parsed.expectedVersion)
+    if (!draft.baseRevisionId)
+      await assertSkippedAssessmentPublicationSettled(tx, owner, draft.goalId)
     if (draft.state !== 'VALIDATED') throw new PlanStateError()
     if (parsed.expectedRevisionId !== draft.baseRevisionId) throw new PlanConflictError()
     const p = await prepareApproval(tx, owner, draft)
@@ -315,7 +319,15 @@ export async function getTrainingPlan(owner: OwnerContext, planId: string) {
     },
   })
   if (!plan) throw new OwnedResourceNotFoundError()
-  return plan
+  return plan.goalAssessment
+    ? {
+        ...plan,
+        goalAssessment: {
+          ...plan.goalAssessment,
+          result: await readPrePlanObservation(prisma, owner, plan.goalAssessment.activityId),
+        },
+      }
+    : plan
 }
 
 export async function listPlanRevisions(owner: OwnerContext, planId: string) {

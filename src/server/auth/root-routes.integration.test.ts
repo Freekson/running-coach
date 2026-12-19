@@ -19,6 +19,7 @@ import {
   getTrainingPlan,
 } from '@/server/plans/revisions'
 import { endTrainingPlan } from '@/server/plans/lifecycle'
+import { skipPrePlanAssessmentForGoal } from '@/server/plans/assessment/preplan'
 import { constraintsFixture, contentFixture } from '@/server/plans/fixtures'
 
 const requested = process.env.npm_lifecycle_event === 'test:routes'
@@ -108,6 +109,8 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
         },
       })
     ).id
+    // Route fixtures exercise approved plans, not the assessment workflow.
+    await skipPrePlanAssessmentForGoal(athlete.owner, goalId)
     const draft = await createPlanDraft(athlete.owner, { goalId, constraints: constraintsFixture })
     draftId = draft.id
     for (const completed of [false, true]) {

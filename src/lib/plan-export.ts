@@ -85,6 +85,8 @@ export type ExportSetup = {
 }
 export type ExportArtifact = {
   requestId: string
+  /** Opaque source version, kept outside the package shared with ChatGPT. */
+  sourceRevision?: string
   json: string
   prompt: string
   bytes: number

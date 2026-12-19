@@ -31,6 +31,7 @@ import { planContentSchema } from './content'
 import { addCalendarDays } from '@/lib/training-calendar'
 import { constraintsFixture, contentFixture } from './fixtures'
 import { CalendarEditError, getTrainingCalendar, rescheduleCalendarWorkout } from './calendar'
+import { seedRecordedAssessment } from './assessment/preplan.integration.fixtures'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -77,6 +78,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
   })
 
   async function approve(content = contentFixture(), constraints = constraintsFixture) {
+    await seedRecordedAssessment(prisma, owner, goalId)
     const draft = await createPlanDraft(owner, { goalId, constraints })
     const saved = await saveGeneratedPlan(owner, { draftId: draft.id, expectedVersion: 0 }, content)
     const valid = await validateGeneratedPlan(owner, {
@@ -536,11 +538,15 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     title: string,
     sourceProvider: 'MANUAL' | 'GARMIN' = 'MANUAL',
   ) {
+    const connection = await prisma.integrationConnection.findUnique({
+      where: { userId_provider: { userId, provider: 'GARMIN' } },
+      select: { externalAccountId: true },
+    })
     return prisma.activity.create({
       data: {
         userId,
         sourceProvider,
-        garminAccountId: 'synthetic-account',
+        garminAccountId: connection?.externalAccountId ?? 'synthetic-account',
         sportType: 'RUNNING',
         activityTitle: title,
         startedAt: new Date('2090-01-04T16:00:00Z'),
@@ -551,14 +557,16 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
   }
 
   it('shows saved disconnected Garmin activities on athlete-local dates and preserves source provenance', async () => {
-    await prisma.integrationConnection.create({
-      data: {
+    await prisma.integrationConnection.upsert({
+      where: { userId_provider: { userId: owner.userId, provider: 'GARMIN' } },
+      create: {
         userId: owner.userId,
         provider: 'GARMIN',
         authMethod: 'FILE',
         status: 'REVOKED',
         externalAccountId: 'synthetic-account',
       },
+      update: { authMethod: 'FILE', status: 'REVOKED' },
     })
     const saved = await activity(owner.userId, 'Synthetic saved run', 'GARMIN')
     const privateActivity = await activity(other.userId, 'Other athlete run')

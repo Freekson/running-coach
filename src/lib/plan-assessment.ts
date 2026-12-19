@@ -66,6 +66,9 @@ export const observedAssessmentSchema = z.strictObject({
     .max(20),
 })
 export type ObservedAssessment = z.infer<typeof observedAssessmentSchema>
+// The request byte limit is reached before this array can contain 2,048 valid rows.
+// Keep the schema bounded without discarding feedback that fits in a request.
+export const MAX_PLAN_FEEDBACK_ENTRIES = 2048
 export const planCalibrationContextSchema = z.strictObject({
   policyVersion: z.literal('plan-calibration-v1'),
   stage: z.enum(['assessment', 'follow_up']),
@@ -81,7 +84,7 @@ export const planCalibrationContextSchema = z.strictObject({
         ...workoutFeedbackSchema.shape,
       }),
     )
-    .max(200)
+    .max(MAX_PLAN_FEEDBACK_ENTRIES)
     .optional(),
   guidance: z.array(z.string()).max(10),
 })

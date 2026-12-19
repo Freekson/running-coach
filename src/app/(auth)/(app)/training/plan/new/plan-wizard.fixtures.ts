@@ -27,8 +27,15 @@ export const wizardSetup: ExportSetup = {
 }
 export const wizardArtifact = {
   requestId: request.requestId,
-  json: JSON.stringify(packet),
-  prompt: `Follow this request package and return JSON: ${JSON.stringify(packet)}`,
+  sourceRevision: 'a'.repeat(64),
+  json: JSON.stringify({
+    ...packet,
+    request: {
+      ...packet.request,
+      consent: { ...packet.request.consent, assessmentFeedback: false },
+    },
+  }),
+  prompt: `Follow this request package and return JSON: ${JSON.stringify({ ...packet, request: { ...packet.request, consent: { ...packet.request.consent, assessmentFeedback: false } } })}`,
   bytes: JSON.stringify(packet).length,
 }
 export const wizardSaved: WizardState = {

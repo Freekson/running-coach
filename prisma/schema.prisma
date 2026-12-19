@@ -283,7 +283,8 @@ model GoalAssessment {
   activity Activity?     @relation(fields: [userId, activityId], references: [userId, id], onDelete: NoAction)
   plan     TrainingPlan? @relation("PlanAssessment")
 
-  @@unique([userId, goalId])
+  // The database also enforces at most one unresolved assessment per goal.
+  @@index([userId, goalId, createdAt(sort: Desc)])
   @@unique([userId, id])
   @@unique([userId, goalId, id])
   @@unique([userId, activityId])
@@ -306,6 +307,7 @@ model PlanDraft {
   state                  String    @default("DRAFT") @db.VarChar(16)
   version                Int       @default(0)
   content                Json?
+  approvalReceiptHash    String?   @map("approval_receipt_hash") @db.VarChar(64)
   validatedGoalUpdatedAt DateTime? @map("validated_goal_updated_at") @db.Timestamptz(6)
   planId                 String?   @map("plan_id") @db.Uuid
   baseRevisionId         String?   @map("base_revision_id") @db.Uuid

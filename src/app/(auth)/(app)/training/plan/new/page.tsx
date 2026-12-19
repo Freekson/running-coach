@@ -7,7 +7,7 @@ import { listGoals } from '@/server/goals/goals'
 import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
 import { listApprovedPlans } from '@/server/plans/refresh'
 import { readPlanDraftResume } from '@/server/plans/exchange/resume'
-import { getPrePlanAssessment } from '@/server/plans/assessment/preplan'
+import { listPrePlanAssessmentStates } from '@/server/plans/assessment/preplan'
 import { AccountUnavailable } from '../../../account-unavailable'
 import { getAppUser } from '../../../access'
 import { AppShell } from '../../../app-shell'
@@ -24,8 +24,8 @@ export default async function NewPlanPage({
   const owner = getOwnerContext(user)
   const browserTimezone = await getBrowserTimezone()
   const query = (await searchParams) ?? {}
-  const [goals, measurement, feasibility, approved, resume, prePlanAssessment] =
-    await Promise.allSettled([
+  const [goals, measurement, feasibility, approved, resume, assessments] = await Promise.allSettled(
+    [
       listGoals(owner),
       getMeasurementSystem(owner),
       readGoalFeasibilityContext(owner, undefined, { browserTimezone }),
@@ -37,17 +37,28 @@ export default async function NewPlanPage({
             goalId: query.goalId,
             planId: null,
           }),
-      typeof query.goalId === 'string' && /^[0-9a-f-]{36}$/i.test(query.goalId)
-        ? getPrePlanAssessment(owner, query.goalId)
-        : Promise.resolve(null),
-    ])
+      listPrePlanAssessmentStates(owner),
+    ],
+  )
   return (
     <AppShell
       user={user}
       measurementSystem={measurement.status === 'fulfilled' ? measurement.value : 'METRIC'}
     >
       {resume.status === 'rejected' ? (
-        <DraftUnavailable />
+        <DraftUnavailable
+          ownerId={user.id}
+          draftId={typeof query.draftId === 'string' ? query.draftId : undefined}
+          goalId={typeof query.goalId === 'string' ? query.goalId : undefined}
+        />
+      ) : assessments.status === 'rejected' ? (
+        <main>
+          <Card>
+            <h1>Assessment status unavailable</h1>
+            <p>Your draft is preserved. Reload to check your assessment before continuing.</p>
+            <ButtonLink href="/training/plan/new">Try again</ButtonLink>
+          </Card>
+        </main>
       ) : goals.status === 'fulfilled' && approved.status === 'fulfilled' ? (
         typeof query.goalId === 'string' &&
         !goals.value.some((goal) => goal.id === query.goalId && !goal.archived) ? (
@@ -66,14 +77,8 @@ export default async function NewPlanPage({
             approvedPlans={approved.value}
             goals={goals.value.filter((goal) => !goal.archived)}
             feasibilityContext={feasibility.status === 'fulfilled' ? feasibility.value : undefined}
-            assessmentAlreadyRecorded={
-              prePlanAssessment.status === 'fulfilled' &&
-              prePlanAssessment.value?.status === 'READY_TO_PLAN'
-            }
-            assessmentWasSkipped={
-              prePlanAssessment.status === 'fulfilled' &&
-              prePlanAssessment.value?.status === 'SKIPPED'
-            }
+            assessmentStates={assessments.value}
+            returningFromAssessment={query.fromAssessment === '1'}
           />
         )
       ) : (

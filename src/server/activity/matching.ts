@@ -21,6 +21,7 @@ import { planTransaction, PlanConflictError, assertActivePlan } from '@/server/p
 import { activityReadScope } from './visibility'
 import { matchCandidate, matchingMetrics } from './matching-metrics'
 import { activityDuplicateGroup } from './duplicate-group'
+import { preferredWorkoutFeedback } from '@/server/plans/assessment/feedback-selection'
 
 export class ActivityMatchError extends Error {}
 
@@ -254,12 +255,35 @@ export async function linkActivity(owner: OwnerContext, input: unknown) {
 }
 
 export async function unlinkActivity(owner: OwnerContext, input: unknown) {
-  ownerId(owner)
+  const userId = ownerId(owner)
   const command = unlinkActivitySchema.parse(input)
   return planTransaction(async (tx) => {
     const activity = await requireActivity(tx, owner, command.activityId, false)
     if (activity.plannedWorkout?.id !== command.expectedWorkoutId)
       throw new PlanConflictError('Activity link changed; reload before continuing.')
+    const feedback = await tx.workoutFeedback.findMany({
+      where: { userId, activityId: activity.id },
+    })
+    const selected = preferredWorkoutFeedback(
+      feedback,
+      activity.plannedWorkout.id,
+      activity.plannedWorkout.planId,
+    )
+    if (selected) {
+      // Preserve the feedback visible at unlinking for a subsequent assessment.
+      // Other workout records remain intact, including explicit empty feedback.
+      const latest = Math.max(Date.now(), ...feedback.map((row) => row.updatedAt.getTime()))
+      await tx.workoutFeedback.update({
+        where: {
+          userId_workoutId_activityId: {
+            userId,
+            workoutId: selected.workoutId,
+            activityId: activity.id,
+          },
+        },
+        data: { updatedAt: new Date(latest + 1) },
+      })
+    }
     await tx.trainingPlan.update({
       where: { id: activity.plannedWorkout.planId },
       data: { updatedAt: new Date() },

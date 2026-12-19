@@ -39,7 +39,9 @@ it('shows recorded metrics, missing HR and manual workflow links without fabrica
   expect(host.textContent).toContain('Timer duration')
   expect(host.textContent).toContain('Missing readings are unavailable')
   expect(host.querySelector('a[href^="/training/plan/refresh?planId="]')).not.toBeNull()
-  expect(host.textContent).toContain('excluded from ChatGPT unless you explicitly include it')
+  expect(host.textContent).toContain(
+    'Your saved feedback is included automatically when you create or update a plan with ChatGPT.',
+  )
   expect(actions.onSave).not.toHaveBeenCalled()
 })
 

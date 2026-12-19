@@ -29,6 +29,8 @@ import {
   validRequestFixtures,
 } from './fixtures'
 import { buildTrainingEvidence } from './evidence'
+import { exportValidationMessage } from './export-errors'
+import { MAX_PLAN_FEEDBACK_ENTRIES } from '@/lib/plan-assessment'
 
 const owner = getOwnerContext({ id: fixtureId(900), role: 'USER', email: null })
 const other = getOwnerContext({ id: fixtureId(901), role: 'ADMIN', email: null })
@@ -60,6 +62,51 @@ describe('RUN-34 versioned initial/refresh contracts', () => {
     refresh.allowedDetailWindow = initial.allowedDetailWindow
     expect(paths(exchangeRequestSchema, refresh)).toContain('allowedDetailWindow')
   })
+  it('accepts 201 feedback entries while rejecting oversized requests without truncation', () => {
+    const request = refreshFixture(owner)
+    request.consent.assessmentFeedback = true
+    const feedback = Array.from({ length: 201 }, (_, index) => ({
+      activityId: fixtureId(index + 1000),
+      workoutId: fixtureId(index + 4000),
+      effort: 'hard' as const,
+      discomfort: true,
+      stoppedEarly: false,
+    }))
+    request.trainingContext.planCalibration = {
+      policyVersion: 'plan-calibration-v1',
+      stage: 'follow_up',
+      confidence: 'low',
+      evidenceKey: 'a'.repeat(64),
+      activityIds: [],
+      observations: [],
+      feedback,
+      guidance: [],
+    }
+    expect(
+      createPlanExchangePackage(request).request.trainingContext.planCalibration?.feedback,
+    ).toEqual(feedback)
+    const oversized = structuredClone(request)
+    oversized.trainingContext.planCalibration!.feedback = Array.from(
+      { length: 1700 },
+      (_, index) => ({
+        activityId: fixtureId(index + 1000),
+        workoutId: fixtureId(index + 4000),
+        effort: 'hard' as const,
+        discomfort: true,
+        stoppedEarly: false,
+      }),
+    )
+    expect(() => createPlanExchangePackage(oversized)).toThrow('byte limit')
+    oversized.trainingContext.planCalibration!.feedback = Array.from(
+      { length: MAX_PLAN_FEEDBACK_ENTRIES + 1 },
+      () => feedback[0],
+    )
+    const result = exchangeRequestSchema.safeParse(oversized)
+    expect(result.success).toBe(false)
+    if (!result.success)
+      expect(exportValidationMessage(result.error)).toContain('request is too large')
+  })
+
   it('roundtrips all valid synthetic requests, including unknown/nullable history', () => {
     for (const fixture of Object.values(validRequestFixtures(owner))) {
       expect(parsePlanRequestJson(JSON.stringify(fixture))).toEqual(fixture)

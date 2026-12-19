@@ -917,7 +917,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/__schema49" }
         },
-        "feedback": { "maxItems": 200, "type": "array", "items": { "$ref": "#/$defs/__schema52" } },
+        "feedback": {
+          "maxItems": 2048,
+          "type": "array",
+          "items": { "$ref": "#/$defs/__schema52" }
+        },
         "guidance": { "maxItems": 10, "type": "array", "items": { "$ref": "#/$defs/__schema56" } }
       },
       "required": [

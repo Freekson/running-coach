@@ -1,6 +1,7 @@
 import 'server-only'
 
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { goalInputSchema } from '@/lib/goals'
 import { healthLocalDay } from '@/lib/health-history'
@@ -18,6 +19,7 @@ import {
   type ExchangeRequest,
 } from '@/schemas/plan-exchange.v1'
 import { athleteReportSchema } from '@/schemas/training-context.v1'
+import { trainingEvidenceSchema } from '@/schemas/training-context.v1'
 import { assertGoalFeasible, feasibilityGoalFromRecord } from '@/server/goals/feasibility'
 import { macroPlanSchema } from '@/schemas/plan-content.v1'
 import {
@@ -38,15 +40,26 @@ import {
 } from '../transaction'
 import { buildTrainingEvidence, readTrainingEvidence } from './evidence'
 import { createPlanExchangePackage, PLAN_EXCHANGE_OUTPUT_INSTRUCTIONS } from './package'
+import {
+  exchangeCompletionsAreCurrent,
+  exchangeGoalIsCurrent,
+  latestInitialAssessment,
+} from './current'
 import { readStoredActivityCoverage, readStoredRecovery } from './stored-context'
 import { PlanExportValidationError } from './export-errors'
-import { planSnapshotSchema } from '@/lib/plan-snapshot'
-import { initialAssessmentPrescription } from '../assessment/policy'
-import { workoutCompletionAt } from '../completion'
 import { planCalibrationForExport } from '../assessment/service'
+import { resolvePrePlanAssessmentId } from '../assessment/preplan-link'
 import { prePlanAssessmentContextSchema } from '@/lib/plan-assessment'
-import { readPrePlanObservation } from '../assessment/preplan-observation'
-import { assertSkippedAssessmentPublicationSettled } from '../assessment/skipped-publication'
+import {
+  projectPrePlanObservation,
+  readPrePlanActivity,
+  usablePrePlanObservation,
+} from '../assessment/preplan-observation'
+import {
+  assertAssessmentResolved,
+  assertRequiredAssessment,
+  assertSkippedAssessmentPublicationSettled,
+} from '../assessment/skipped-publication'
 import {
   readApprovedMacroStrategy,
   projectCommitment,
@@ -146,6 +159,13 @@ export async function openPlanExport(
       timezone: draft.timezone,
       goalId: goal.id,
     })
+    if (!draft.baseRevisionId)
+      await assertRequiredAssessment(
+        tx,
+        owner,
+        goal.id,
+        feasibility.assessment.assessmentRecommendation,
+      )
     return {
       feasibilityContext: feasibility.context,
       runningBackground: feasibility.context.background,
@@ -167,12 +187,15 @@ export async function issuePlanExport(
 ): Promise<ExportArtifact> {
   const userId = ownerId(owner)
   const selection = exportSelectionSchema.parse(input)
+  if (selection.initialAssessment) throw new PlanExportValidationError('assessment_separate')
   return planTransaction(async (tx) => {
     const now = new Date()
     const draft = await requireDraft(tx, owner, selection.draftId)
     requireDraftVersion(draft, selection.expectedVersion)
-    if (!draft.baseRevisionId)
+    if (!draft.baseRevisionId) {
+      await assertAssessmentResolved(tx, owner, draft.goalId)
       await assertSkippedAssessmentPublicationSettled(tx, owner, draft.goalId)
+    }
     const goal = await tx.goal.findFirst({
       where: ownedWhere(owner, { id: draft.goalId, archived: false }),
     })
@@ -192,6 +215,17 @@ export async function issuePlanExport(
     const reportedNovice =
       selection.runningBackground === 'new_runner' ||
       selection.background?.experience === 'new_runner'
+    const savedBackground = await tx.athleteProfile.findUnique({
+      where: { userId },
+      select: { runningBackground: true },
+    })
+    if (
+      savedBackground?.runningBackground &&
+      ((selection.runningBackground !== undefined &&
+        selection.runningBackground !== savedBackground.runningBackground) ||
+        (reportedNovice && savedBackground.runningBackground !== 'new_runner'))
+    )
+      throw new PlanExportValidationError('background_changed')
     const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
       now,
       constraints: {
@@ -202,6 +236,13 @@ export async function issuePlanExport(
       goalId: goal.id,
       ...(reportedNovice ? { background: 'new_runner' } : {}),
     })
+    if (!draft.baseRevisionId)
+      await assertRequiredAssessment(
+        tx,
+        owner,
+        goal.id,
+        feasibility.assessment.assessmentRecommendation,
+      )
     // Retain a known legacy report independently of future AI-sharing choices.
     if (feasibility.context.background === 'new_runner')
       await tx.athleteProfile.upsert({
@@ -217,6 +258,7 @@ export async function issuePlanExport(
       throw new PlanExportValidationError('goal_date')
     const consent = {
       ...selection.consent,
+      assessmentFeedback: selection.consent.assessmentFeedback ?? false,
       activityHeartRate:
         selection.consent.recordedActivityMetrics && selection.consent.activityHeartRate,
       recordedLaps: selection.consent.recordedActivityMetrics && selection.consent.recordedLaps,
@@ -305,28 +347,54 @@ export async function issuePlanExport(
     if (background?.raceOrTestResults?.some((r) => r.date > today))
       throw new PlanExportValidationError('future_result')
     const priorPlans = await tx.planRevision.count({ where: ownedWhere(owner, {}) })
-    const assessmentSession = draft.baseRevisionId
-      ? null
-      : await tx.goalAssessment.findFirst({
-          where: ownedWhere(owner, {
-            goalId: goal.id,
-            status: { in: ['READY_TO_PLAN', 'SKIPPED'] },
-          }),
-          orderBy: { updatedAt: 'desc' },
-        })
-    const prePlanAssessment =
-      assessmentSession?.status === 'READY_TO_PLAN' ? assessmentSession : null
-    const assessmentSkipped = assessmentSession?.status === 'SKIPPED'
-    const assessmentResult = prePlanAssessment
-      ? await readPrePlanObservation(tx, owner, prePlanAssessment.activityId)
-      : null
-    const observed =
-      consent.recordedActivityMetrics &&
-      assessmentResult &&
-      typeof assessmentResult === 'object' &&
-      !Array.isArray(assessmentResult)
-        ? assessmentResult
+    const refreshPlan =
+      draft.baseRevisionId && draft.planId
+        ? await tx.trainingPlan.findFirst({
+            where: ownedWhere(owner, { id: draft.planId, goalId: goal.id }),
+          })
         : null
+    const refreshBase =
+      refreshPlan && draft.baseRevisionId
+        ? await tx.planRevision.findFirst({
+            where: ownedWhere(owner, { id: draft.baseRevisionId, planId: refreshPlan.id }),
+          })
+        : null
+    const prePlanId =
+      refreshPlan && refreshBase
+        ? await resolvePrePlanAssessmentId(tx, owner, {
+            planId: refreshPlan.id,
+            goalId: goal.id,
+            snapshot: refreshBase.snapshot,
+            linkedId: refreshPlan.goalAssessmentId,
+          })
+        : null
+    const assessmentSession =
+      draft.baseRevisionId && !draft.planId
+        ? null
+        : !draft.baseRevisionId
+          ? await latestInitialAssessment(tx, owner, goal.id)
+          : await tx.goalAssessment.findFirst({
+              where: ownedWhere(owner, {
+                goalId: goal.id,
+                status: { in: ['READY_TO_PLAN', 'PLAN_CREATED', 'SKIPPED'] },
+                ...(draft.baseRevisionId && draft.planId
+                  ? prePlanId
+                    ? { id: prePlanId }
+                    : { plan: { id: draft.planId } }
+                  : {}),
+              }),
+              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            })
+    const prePlanAssessment =
+      assessmentSession && ['READY_TO_PLAN', 'PLAN_CREATED'].includes(assessmentSession.status)
+        ? assessmentSession
+        : null
+    const assessmentSkipped = assessmentSession?.status === 'SKIPPED'
+    const assessmentActivity = prePlanAssessment
+      ? await readPrePlanActivity(tx, owner, prePlanAssessment.activityId)
+      : null
+    const assessmentResult = usablePrePlanObservation(assessmentActivity)
+    const observed = projectPrePlanObservation(assessmentResult, consent)
     const prePlanContext = prePlanAssessment
       ? prePlanAssessmentContextSchema.parse({
           policyVersion: 'initial-assessment-v2',
@@ -335,61 +403,8 @@ export async function issuePlanExport(
           ...(consent.athleteReport && prePlanAssessment.continuousRunning
             ? { continuousRunning: prePlanAssessment.continuousRunning }
             : {}),
-          ...(observed
-            ? {
-                observation: {
-                  activityId: z.string().uuid().parse(observed.activityId),
-                  startedAt: z.iso.datetime({ offset: true }).parse(observed.startedAt),
-                  durationSeconds:
-                    typeof observed.durationSeconds === 'number' ? observed.durationSeconds : null,
-                  durationBasis: z
-                    .enum(['timer', 'elapsed', 'unavailable'])
-                    .parse(observed.durationBasis),
-                  elapsedDurationSeconds:
-                    typeof observed.elapsedDurationSeconds === 'number'
-                      ? observed.elapsedDurationSeconds
-                      : null,
-                  movingDurationSeconds:
-                    typeof observed.movingDurationSeconds === 'number'
-                      ? observed.movingDurationSeconds
-                      : null,
-                  distanceMeters:
-                    typeof observed.distanceMeters === 'number' ? observed.distanceMeters : null,
-                  paceSecondsPerKm:
-                    typeof observed.paceSecondsPerKm === 'number'
-                      ? observed.paceSecondsPerKm
-                      : null,
-                  averageHrBpm:
-                    consent.activityHeartRate && typeof observed.averageHrBpm === 'number'
-                      ? observed.averageHrBpm
-                      : null,
-                  maxHrBpm:
-                    consent.activityHeartRate && typeof observed.maxHrBpm === 'number'
-                      ? observed.maxHrBpm
-                      : null,
-                  reliability: observed.reliability,
-                  ...(consent.recordedLaps && Array.isArray(observed.splits)
-                    ? {
-                        splits: observed.splits.map((rawSplit) => {
-                          const split = z
-                            .object({
-                              index: z.number().int().nonnegative(),
-                              distanceMeters: z.number().nonnegative().nullable(),
-                              durationSeconds: z.number().nonnegative().nullable(),
-                              averageHrBpm: z.number().int().positive().max(300).nullable(),
-                            })
-                            .parse(rawSplit)
-                          return {
-                            ...split,
-                            averageHrBpm: consent.activityHeartRate ? split.averageHrBpm : null,
-                          }
-                        }),
-                      }
-                    : {}),
-                },
-              }
-            : {}),
-          ...(selection.consent.assessmentFeedback && prePlanAssessment.activityId
+          ...(observed ? { observation: observed } : {}),
+          ...(consent.assessmentFeedback && assessmentActivity
             ? {
                 feedback: {
                   effort: prePlanAssessment.effort,
@@ -441,8 +456,8 @@ export async function issuePlanExport(
                 ...feasibility.assessment,
                 assessmentRecommendation: 'not_indicated' as const,
                 message: prePlanAssessment
-                  ? 'The optional initial assessment is already recorded. Use it as low-confidence starting evidence.'
-                  : 'The optional assessment was skipped. Create a conservative plan from the available evidence.',
+                  ? 'The initial assessment is already recorded. Use it as low-confidence starting evidence.'
+                  : 'No assessment was recorded. Use the available current evidence.',
               }
             : consent.athleteReport && consent.recordedActivityMetrics
               ? feasibility.assessment
@@ -505,9 +520,7 @@ export async function issuePlanExport(
             .filter((date) => date >= window.startDate && date <= window.endDate),
         ),
       ]
-      const calibration = planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment
-        ? await planCalibrationForExport(tx, owner, plan.id, consent, now)
-        : undefined
+      const calibration = await planCalibrationForExport(tx, owner, plan.id, consent, now)
       request = exchangeRequestSchema.parse({
         ...common,
         mode: 'refresh',
@@ -583,31 +596,6 @@ export async function issuePlanExport(
         request = candidate
       }
     } else {
-      if (
-        selection.initialAssessment &&
-        !prePlanAssessment &&
-        !assessmentSkipped &&
-        feasibility.assessment.assessmentRecommendation !== 'optional_easy_session'
-      )
-        throw new PlanExportValidationError('assessment_not_indicated')
-      if (selection.initialAssessment && !prePlanAssessment && !assessmentSkipped) {
-        const existing = await tx.trainingPlan.findMany({
-          where: ownedWhere(owner, { status: 'ACTIVE' as const }),
-          include: { currentRevision: { include: { workouts: { include: { workout: true } } } } },
-        })
-        const pending = existing.some((plan) => {
-          const snapshot = planSnapshotSchema.safeParse(plan.currentRevision?.snapshot).data
-          const id = snapshot?.initialAssessment?.workoutId
-          return (
-            id &&
-            !snapshot?.skippedWorkoutIds?.includes(id) &&
-            plan.currentRevision?.workouts.some(
-              (row) => row.workoutId === id && !row.cancelled && !workoutCompletionAt(row.workout),
-            )
-          )
-        })
-        if (pending) throw new PlanExportValidationError('assessment_already_planned')
-      }
       request = exchangeRequestSchema.parse({
         ...common,
         mode: 'initial',
@@ -616,15 +604,6 @@ export async function issuePlanExport(
           : !prePlanAssessment && selection.initialAssessment !== undefined
             ? { assessmentChoice: selection.initialAssessment ? 'included' : 'skipped' }
             : {}),
-        ...(selection.initialAssessment && !prePlanAssessment && !assessmentSkipped
-          ? {
-              initialAssessment: initialAssessmentPrescription(
-                randomUUID(),
-                window.startDate,
-                constraints,
-              ),
-            }
-          : {}),
       })
     }
     exportArtifact(request)
@@ -642,8 +621,232 @@ export async function issuePlanExport(
     })
     // Prisma/PostgreSQL JSON numeric serialization can normalize trailing precision.
     // Build both outputs from the stored representation used by subsequent imports.
-    return exportArtifact(saved.snapshot)
+    return {
+      ...exportArtifact(saved.snapshot),
+      sourceRevision: await exportSourceRevision(tx, owner, request.requestId),
+    }
   })
+}
+
+async function exportSourceRevision(
+  tx: Prisma.TransactionClient,
+  owner: OwnerContext,
+  requestId: string,
+) {
+  const userId = ownerId(owner)
+  const connection = await tx.integrationConnection.findUnique({
+    where: { userId_provider: { userId, provider: 'GARMIN' } },
+    select: { id: true, externalAccountId: true },
+  })
+  const profile = await tx.athleteProfile.findUnique({
+    where: { userId },
+    select: { measurementSystem: true, experienceLevel: true, runningBackground: true },
+  })
+  const secret = process.env.BETTER_AUTH_SECRET
+  if (!secret || secret.length < 32) throw new Error('BETTER_AUTH_SECRET is required')
+  return createHmac('sha256', secret)
+    .update(JSON.stringify(['plan-export-source-v3', userId, requestId, connection, profile]))
+    .digest('hex')
+}
+
+/** Recheck the cached request's owner, draft, dates and shared evidence before sharing it. */
+export async function validatePlanExportArtifact(
+  owner: OwnerContext,
+  input: unknown,
+  now = new Date(),
+) {
+  const command = z
+    .strictObject({ requestId: z.uuid(), sourceRevision: z.string().regex(/^[a-f0-9]{64}$/) })
+    .parse(input)
+  return planTransaction(async (tx) => {
+    const row = await tx.planExchangeRequest.findFirst({
+      where: ownedWhere(owner, { id: command.requestId }),
+    })
+    if (!row) return null
+    const latest = await tx.planExchangeRequest.findFirst({
+      where: ownedWhere(owner, { draftId: row.draftId }),
+      orderBy: { issuanceSequence: 'desc' },
+      select: { id: true },
+    })
+    if (latest?.id !== row.id) return null
+    const draft = await tx.planDraft.findFirst({
+      where: ownedWhere(owner, {
+        id: row.draftId,
+        goalId: row.goalId,
+        state: { not: 'APPROVED' },
+        goal: { archived: false },
+      }),
+    })
+    if (!draft || draft.version !== row.draftVersion) return null
+    const snapshot = exchangeRequestSchema.parse(row.snapshot)
+    const goal = await tx.goal.findFirst({
+      where: ownedWhere(owner, { id: row.goalId, archived: false }),
+    })
+    if (!goal || !exchangeGoalIsCurrent(snapshot, goal)) return null
+    const today = healthLocalDay(now.toISOString(), snapshot.timezone)
+    if (
+      snapshot.allowedDetailWindow.startDate < today ||
+      (snapshot.mode === 'refresh' && snapshot.allowedDetailWindow.startDate === today)
+    )
+      return null
+    let linkedAssessmentId: string | null = null
+    if (draft.planId) {
+      if (snapshot.mode !== 'refresh' || !draft.baseRevisionId) return null
+      const plan = await tx.trainingPlan.findFirst({
+        where: ownedWhere(owner, {
+          id: draft.planId,
+          goalId: draft.goalId,
+          status: 'ACTIVE' as const,
+        }),
+        select: { currentRevisionId: true, goalAssessmentId: true },
+      })
+      if (!plan || plan.currentRevisionId !== draft.baseRevisionId) return null
+      const base = await tx.planRevision.findFirst({
+        where: ownedWhere(owner, { id: draft.baseRevisionId, planId: draft.planId }),
+        select: { snapshot: true },
+      })
+      if (!base) return null
+      const rows = await tx.planRevisionWorkout.findMany({
+        where: ownedWhere(owner, { revisionId: draft.baseRevisionId, planId: draft.planId }),
+        include: { workout: true },
+      })
+      if (!exchangeCompletionsAreCurrent(snapshot, rows)) return null
+      linkedAssessmentId = await resolvePrePlanAssessmentId(tx, owner, {
+        planId: draft.planId,
+        goalId: draft.goalId,
+        snapshot: base.snapshot,
+        linkedId: plan.goalAssessmentId,
+      })
+    } else {
+      if (draft.baseRevisionId || snapshot.mode !== 'initial') return null
+      const pending = await tx.goalAssessment.findFirst({
+        where: ownedWhere(owner, {
+          goalId: draft.goalId,
+          status: { in: ['PENDING', 'NO_DATA', 'RECORDED'] },
+        }),
+        select: { id: true },
+      })
+      if (pending) return null
+    }
+    const sourceRevision = await exportSourceRevision(tx, owner, row.id)
+    if (
+      !timingSafeEqual(
+        Buffer.from(sourceRevision, 'hex'),
+        Buffer.from(command.sourceRevision, 'hex'),
+      )
+    )
+      return null
+    if (
+      snapshot.mode === 'refresh' &&
+      snapshot.currentApprovedRevision.narrativePolicy !== 'withheld'
+    )
+      return null
+    const coverage = await readStoredActivityCoverage(tx, owner, snapshot.timezone, now)
+    const options = {
+      timezone: snapshot.timezone,
+      now,
+      coverage,
+      includeHeartRate: snapshot.consent.activityHeartRate,
+      includeLaps: snapshot.consent.recordedLaps,
+    }
+    const evidence = snapshot.consent.recordedActivityMetrics
+      ? await readTrainingEvidence(owner, options, tx)
+      : buildTrainingEvidence(owner, [], {
+          ...options,
+          coverage: { ...coverage, status: 'unknown', completeWindows: [] },
+        })
+    if (!snapshot.consent.recordedActivityMetrics) evidence.activityHistoryCoverage = coverage
+    const issuedEvidence = trainingEvidenceSchema.parse(
+      Object.fromEntries(
+        Object.keys(trainingEvidenceSchema.shape).map((key) => [
+          key,
+          snapshot.trainingContext[key as keyof typeof trainingEvidenceSchema.shape],
+        ]),
+      ),
+    )
+    if (stableEvidence(evidence) !== stableEvidence(issuedEvidence)) return null
+    if (snapshot.consent.recovery) {
+      const recovery = await readStoredRecovery(tx, owner, snapshot.timezone, now)
+      if (stableEvidence(recovery) !== stableEvidence(snapshot.trainingContext.recoveryContext))
+        return null
+    }
+    const assessment = !draft.planId
+      ? await latestInitialAssessment(tx, owner, draft.goalId)
+      : await tx.goalAssessment.findFirst({
+          where: ownedWhere(owner, {
+            goalId: draft.goalId,
+            status: { in: ['READY_TO_PLAN', 'PLAN_CREATED', 'SKIPPED'] },
+            ...(draft.planId
+              ? linkedAssessmentId
+                ? { id: linkedAssessmentId }
+                : { plan: { id: draft.planId } }
+              : {}),
+          }),
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        })
+    const prePlan =
+      assessment && ['READY_TO_PLAN', 'PLAN_CREATED'].includes(assessment.status)
+        ? assessment
+        : null
+    const activity = prePlan ? await readPrePlanActivity(tx, owner, prePlan.activityId) : null
+    const feedback =
+      snapshot.consent.assessmentFeedback && prePlan && activity
+        ? {
+            effort: prePlan.effort,
+            discomfort: prePlan.discomfort,
+            stoppedEarly: prePlan.stoppedEarly,
+          }
+        : undefined
+    const observation = projectPrePlanObservation(
+      usablePrePlanObservation(activity),
+      snapshot.consent,
+    )
+    const issuedAssessment = snapshot.trainingContext.prePlanAssessment
+    if (
+      !!prePlan !== !!issuedAssessment ||
+      JSON.stringify(feedback) !== JSON.stringify(issuedAssessment?.feedback) ||
+      JSON.stringify(observation) !== JSON.stringify(issuedAssessment?.observation) ||
+      (snapshot.consent.athleteReport ? (prePlan?.continuousRunning ?? undefined) : undefined) !==
+        (issuedAssessment?.continuousRunning ?? undefined)
+    )
+      return null
+    if (draft.planId) {
+      const calibration = await planCalibrationForExport(
+        tx,
+        owner,
+        draft.planId,
+        snapshot.consent,
+        now,
+      )
+      if (calibration?.evidenceKey !== snapshot.trainingContext.planCalibration?.evidenceKey)
+        return null
+    }
+    return { ...exportArtifact(snapshot), sourceRevision }
+  })
+}
+
+/** Derived and unavailable timestamps describe projection time, not changed source data. */
+function stableEvidence(value: unknown): string {
+  function normalize(item: unknown): unknown {
+    // PostgreSQL JSON can round insignificant trailing binary precision.
+    if (typeof item === 'number' && Number.isFinite(item)) return Number(item.toPrecision(12))
+    if (Array.isArray(item)) return item.map(normalize)
+    if (!item || typeof item !== 'object') return item
+    const record = item as Record<string, unknown>
+    return Object.fromEntries(
+      Object.keys(record)
+        .filter(
+          (key) =>
+            !(
+              key === 'observedAt' &&
+              (record.source === 'DERIVED' || record.quality === 'unavailable')
+            ),
+        )
+        .sort()
+        .map((key) => [key, normalize(record[key])]),
+    )
+  }
+  return JSON.stringify(normalize(value))
 }
 
 export function exportArtifact(request: unknown): ExportArtifact {

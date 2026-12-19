@@ -30,10 +30,7 @@ export function GoalFeasibilityFeedback({
       <strong>{labels[assessment.status]}</strong>
       <p role="status">{assessment.message}</p>
       {assessment.assessmentRecommendation === 'optional_easy_session' && (
-        <p>
-          A short, easy assessment run–walk can help gather current evidence. It is optional and
-          does not replace preparation for your goal.
-        </p>
+        <p>A short, easy assessment gathers current evidence to guide training.</p>
       )}
       {assessment.requiredPaceSecondsPerKm !== null && (
         <p>

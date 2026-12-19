@@ -9,7 +9,7 @@ import {
   OwnedResourceNotFoundError,
   type OwnerContext,
 } from '@/server/authorization/ownership'
-import { approvePlanImport } from '@/server/plans/exchange/approve'
+import { approvePlanImport, recoverPlanApproval } from '@/server/plans/exchange/approve'
 import { openPlanExport } from '@/server/plans/exchange/export'
 import { readPlanDraftResume } from '@/server/plans/exchange/resume'
 import { planUuidSchema } from '@/schemas/plan-content.v1'
@@ -25,14 +25,25 @@ import {
   sendRevisionPublication,
   previewPrePlanAssessmentPublication,
   sendPrePlanAssessmentPublication,
+  cancelPrePlanAssessmentPublication,
 } from '@/server/plans/publication'
+import {
+  PrePlanAssessmentConflictError,
+  skipPrePlanAssessmentForGoal,
+} from '@/server/plans/assessment/preplan'
 import { PublicationError } from '@/server/intervals/publication-contract'
 import { IntervalsWorkoutMappingError } from '@/server/intervals/workout-mapping'
 import { GoalFeasibilityError } from '@/server/goals/feasibility'
 import { IntervalsPaceConsentRequiredError } from '@/server/intervals/pace-consent'
-import { AssessmentCancellationPendingError } from '@/server/plans/assessment/skipped-publication'
+import {
+  AssessmentCancellationPendingError,
+  AssessmentPendingError,
+} from '@/server/plans/assessment/skipped-publication'
 
-async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
+async function run<T>(
+  operation: (owner: OwnerContext) => Promise<T>,
+  fallback = 'The plan could not be saved. Your draft is preserved. Please try again.',
+) {
   try {
     const user = await getCurrentUser()
     if (!user) return { success: false as const, error: 'Sign in to create a plan.' }
@@ -47,9 +58,17 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
       return { success: false as const, error: 'This account is unavailable.' }
     if (error instanceof OwnedResourceNotFoundError)
       return { success: false as const, error: 'Goal or draft not found.' }
+    if (error instanceof PrePlanAssessmentConflictError)
+      return {
+        success: false as const,
+        error: 'The assessment changed. Open the assessment to review its current status.',
+      }
     if (error instanceof ExistingApprovedPlanError)
       return { success: false as const, error: error.message }
-    if (error instanceof AssessmentCancellationPendingError)
+    if (
+      error instanceof AssessmentCancellationPendingError ||
+      error instanceof AssessmentPendingError
+    )
       return { success: false as const, error: error.message }
     if (error instanceof PlanConflictError || error instanceof PlanStateError)
       return {
@@ -74,9 +93,29 @@ async function run<T>(operation: (owner: OwnerContext) => Promise<T>) {
       }
     return {
       success: false as const,
-      error: 'The plan could not be saved. Your draft is preserved. Please try again.',
+      error: fallback,
     }
   }
+}
+
+export async function skipAssessmentAndOpenDraftAction(input: unknown) {
+  return run(async (owner) => {
+    const { createNewPlan, ...selection } = openExportSchema
+      .extend({ createNewPlan: z.boolean().optional() })
+      .parse(input)
+    const assessment = await skipPrePlanAssessmentForGoal(
+      owner,
+      selection.goalId,
+      selection.browserTimezone,
+    )
+    try {
+      await cancelPrePlanAssessmentPublication(owner, assessment.id)
+    } catch {
+      throw new AssessmentCancellationPendingError()
+    }
+    revalidatePath('/calendar')
+    return openPlanExport(owner, selection, { initialOnly: true, preventDuplicate: !createNewPlan })
+  }, 'The training schedule could not be opened. Your work is preserved. Please try again.')
 }
 
 export async function openWizardDraftAction(input: unknown) {
@@ -120,6 +159,21 @@ export async function approveWizardPlanAction(command: unknown, text: unknown) {
       revalidatePath('/calendar')
       revalidatePath('/training')
       revalidatePath('/plans')
+      revalidatePath(`/training/plan/${result.planId}`)
+    }
+    return result
+  })
+}
+
+export async function recoverWizardApprovalAction(command: unknown, text: unknown) {
+  return run(async (owner) => {
+    if (typeof text !== 'string') throw new PlanStateError()
+    const result = await recoverPlanApproval(owner, command, text)
+    if (result) {
+      revalidatePath('/calendar')
+      revalidatePath('/training')
+      revalidatePath('/plans')
+      revalidatePath(`/training/plan/${result.planId}`)
     }
     return result
   })

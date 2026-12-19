@@ -5,6 +5,7 @@ import { ToastProvider } from '@/components/ui/Toast'
 import { PlansScreen } from './plans-screen'
 
 const data: PlansOverview = {
+  assessments: [],
   plans: [
     {
       id: 'plan',
@@ -68,11 +69,126 @@ export const SavedPlans: Story = {
     await expect(canvas.getByRole('link', { name: 'Goal: First comfortable 10 km' })).toHaveFocus()
   },
 }
-export const Empty: Story = { args: { data: { plans: [], drafts: [] } } }
+export const Empty: Story = { args: { data: { assessments: [], plans: [], drafts: [] } } }
 export const Loading: Story = { args: { loading: true } }
 export const Unavailable: Story = { args: { data: undefined } }
+export const SingleAssessment: Story = {
+  args: {
+    data: {
+      plans: [],
+      drafts: [],
+      assessments: [
+        {
+          goalId: 'one',
+          goalName: 'Complete a 10 km run',
+          goalType: 'COMPLETION',
+          scheduledDate: '2026-12-16',
+          datePassed: false,
+          stage: 'scheduled',
+          draftId: null,
+        },
+      ],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement).getByRole('article')
+    const grid = card.closest('ul')!
+    if (grid.clientWidth >= 700)
+      await expect(card.getBoundingClientRect().width).toBeLessThan(grid.clientWidth * 0.6)
+    await expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth)
+  },
+}
+export const SingleAssessmentNarrow: Story = {
+  args: SingleAssessment.args,
+  decorators: [
+    (Story) => (
+      <div style={{ width: 320, maxWidth: '100%' }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: SingleAssessment.play,
+}
+export const AssessmentJourney: Story = {
+  args: {
+    data: {
+      plans: [],
+      drafts: [],
+      assessments: [
+        {
+          goalId: 'one',
+          goalName: 'Run my first 10 km',
+          goalType: 'COMPLETION',
+          scheduledDate: '2026-12-16',
+          datePassed: false,
+          stage: 'scheduled',
+          draftId: null,
+        },
+        {
+          goalId: 'two',
+          goalName: 'Build a consistent running habit',
+          goalType: 'CONSISTENCY',
+          scheduledDate: '2026-12-15',
+          datePassed: true,
+          stage: 'record',
+          draftId: null,
+        },
+        {
+          goalId: 'three',
+          goalName: 'Improve my 5 km',
+          goalType: 'PERFORMANCE',
+          scheduledDate: '2026-12-15',
+          datePassed: true,
+          stage: 'needs_attention',
+          draftId: null,
+        },
+        {
+          goalId: 'four',
+          goalName: 'Run comfortably again',
+          goalType: 'COMPLETION',
+          scheduledDate: '2026-12-14',
+          datePassed: true,
+          stage: 'ready',
+          draftId: null,
+        },
+      ],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByText('Assessment scheduled')).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'Create training plan' })).toBeVisible()
+  },
+}
+export const AssessmentJourneyNarrow: Story = {
+  args: AssessmentJourney.args,
+  decorators: [
+    (Story) => (
+      <div style={{ width: 320, maxWidth: '100%' }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const main = canvasElement.querySelector('main')!
+    await expect(main.scrollWidth).toBeLessThanOrEqual(main.clientWidth)
+    for (const card of main.querySelectorAll('article'))
+      await expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth)
+  },
+}
+export const AssessmentJourneyZoomed: Story = {
+  args: AssessmentJourney.args,
+  decorators: [
+    (Story) => (
+      <div style={{ width: 375, maxWidth: '100%', fontSize: '200%' }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: AssessmentJourneyNarrow.play,
+}
 export const Recovery: Story = {
-  args: { data: { plans: [], drafts: [{ ...data.drafts[0], resumable: false }] } },
+  args: { data: { assessments: [], plans: [], drafts: [{ ...data.drafts[0], resumable: false }] } },
   play: async ({ canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('radio', { name: 'Drafts' }))
   },
@@ -106,6 +222,7 @@ export const Zoomed: Story = {
 export const PastPlans: Story = {
   args: {
     data: {
+      assessments: [],
       plans: [
         {
           ...data.plans[0],
@@ -158,6 +275,7 @@ export const CancelConfirmation: Story = {
 export const ThreeActivePlans: Story = {
   args: {
     data: {
+      assessments: [],
       plans: [
         {
           ...data.plans[0],
@@ -186,6 +304,7 @@ export const ThreeActivePlans: Story = {
 export const DraftRows: Story = {
   args: {
     data: {
+      assessments: [],
       plans: [],
       drafts: [
         {

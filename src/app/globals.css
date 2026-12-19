@@ -485,6 +485,18 @@ h1 {
   max-width: 680px;
   padding: clamp(60px, 9vw, 120px) 0;
 }
+.error-page {
+  display: grid;
+  min-height: 100svh;
+  width: 100%;
+  padding: 24px;
+  place-items: center;
+}
+.error-page .status-panel {
+  width: 100%;
+  padding: 0;
+  text-align: center;
+}
 .status-panel h1 {
   font-size: var(--type-size-page);
 }

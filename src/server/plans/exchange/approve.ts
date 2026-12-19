@@ -1,5 +1,6 @@
 import 'server-only'
-import { planSnapshotSchema, skippedWorkoutIds } from '@/lib/plan-snapshot'
+import { createHash } from 'node:crypto'
+import { skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import { z } from 'zod'
 import { planImportCommandSchema } from '@/lib/plan-import'
@@ -9,16 +10,57 @@ import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from
 import { previewPlanImport } from './import'
 import { constraintsFromDraft } from '../content'
 import { buildImportProposal } from './proposal'
-import { exchangeRequestSchema } from '@/schemas/plan-exchange.v1'
+import { exchangeRequestSchema, EXCHANGE_LIMITS } from '@/schemas/plan-exchange.v1'
 import { calibrationProvenanceForApproval } from '../assessment/service'
+import { latestInitialAssessment } from './current'
 
 const approvalSchema = planImportCommandSchema.extend({ approve: z.literal(true) })
+const receiptSchema = planImportCommandSchema.pick({ goalId: true, draftId: true, requestId: true })
+
+function receiptHash(requestId: string, text: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([requestId, text]))
+    .digest('hex')
+}
+
+/** A receipt identifies a committed approval, never a new approval or a changed response. */
+export async function findPlanApprovalReceipt(
+  tx: import('@prisma/client').Prisma.TransactionClient,
+  owner: OwnerContext,
+  input: { goalId: string; draftId: string; requestId: string },
+  text: string,
+) {
+  if (Buffer.byteLength(text, 'utf8') > EXCHANGE_LIMITS.responseBytes) return null
+  const draft = await tx.planDraft.findFirst({
+    where: ownedWhere(owner, { id: input.draftId, goalId: input.goalId, state: 'APPROVED' }),
+    select: {
+      approvalReceiptHash: true,
+      approvedRevision: { select: { id: true, planId: true, revisionNumber: true } },
+    },
+  })
+  if (!draft?.approvedRevision || draft.approvalReceiptHash !== receiptHash(input.requestId, text))
+    return null
+  return {
+    approved: true as const,
+    planId: draft.approvedRevision.planId,
+    revisionId: draft.approvedRevision.id,
+    revisionNumber: draft.approvedRevision.revisionNumber,
+  }
+}
+
+export async function recoverPlanApproval(owner: OwnerContext, command: unknown, text: string) {
+  ownerId(owner)
+  const input = receiptSchema.parse(command)
+  return planTransaction((tx) => findPlanApprovalReceipt(tx, owner, input, text))
+}
 
 /** Revalidate the original response and commit local approval in one serializable view. */
 export async function approvePlanImport(owner: OwnerContext, command: unknown, text: string) {
   ownerId(owner)
   const { approve, ...input } = approvalSchema.parse(command)
   return planTransaction(async (tx) => {
+    const receipt = await findPlanApprovalReceipt(tx, owner, input, text)
+    if (receipt) return receipt
     const result = await previewPlanImport(owner, input, text, tx)
     if (!result.valid) return { approved: false as const, validation: result }
     const { response, review } = result.preview
@@ -51,6 +93,16 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
           include: { workouts: { include: { workout: true } } },
         })
       : null
+    const assessment =
+      request.mode === 'initial' && request.trainingContext.prePlanAssessment
+        ? await latestInitialAssessment(tx, owner, draft.goalId)
+        : null
+    if (
+      request.mode === 'initial' &&
+      request.trainingContext.prePlanAssessment &&
+      (!assessment || assessment.status === 'SKIPPED')
+    )
+      throw new PlanConflictError()
     const { content } = buildImportProposal(
       (base?.workouts ?? []).map((row) => ({
         ...row,
@@ -68,6 +120,7 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
       where: { id: draft.id, userId: owner.userId, version: result.preview.draftVersion },
       data: {
         content,
+        approvalReceiptHash: receiptHash(input.requestId, text),
         state: 'VALIDATED',
         validatedGoalUpdatedAt: goal.updatedAt,
         version: { increment: 1 },
@@ -83,6 +136,7 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
       },
       tx,
       {
+        ...(assessment ? { prePlanAssessmentId: assessment.id } : {}),
         ...(request.mode === 'initial' && request.assessmentChoice
           ? {
               initialAssessment: {
@@ -94,7 +148,7 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
               },
             }
           : {}),
-        ...(base && planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment
+        ...(base
           ? { calibration: await calibrationProvenanceForApproval(tx, owner, base.planId) }
           : {}),
       },

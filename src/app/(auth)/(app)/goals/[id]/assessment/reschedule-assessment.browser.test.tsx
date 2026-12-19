@@ -1,39 +1,72 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
-vi.mock('./actions', () => ({ rescheduleAssessmentAction: vi.fn() }))
+import { afterEach, expect, it, vi } from 'vitest'
 import { RescheduleAssessment } from './reschedule-assessment'
+import { AssessmentScheduleProvider } from './assessment-schedule'
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 
-it('offers a date starting today for a missed assessment and keeps the selected date in the form', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const host = document.createElement('div')
-  document.body.append(host)
-  const root = createRoot(host)
-  try {
-    await act(async () =>
+vi.mock('./actions', () => ({
+  rescheduleAssessmentAction: vi.fn(),
+  prepareAssessmentPublicationAction: vi.fn(),
+}))
+
+const host = document.createElement('div')
+document.body.append(host)
+const root = createRoot(host)
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+afterEach(() => {
+  act(() => root.render(null))
+  host.replaceChildren()
+})
+
+it('keeps a missed assessment on its saved date until the user selects another', () => {
+  act(() =>
+    root.render(
+      <AssessmentScheduleProvider
+        assessmentId="assessment"
+        goalId="goal"
+        scheduledDate="2026-12-15"
+        today="2026-12-16"
+      >
+        <RescheduleAssessment assessmentId="assessment" goalId="goal" />
+      </AssessmentScheduleProvider>,
+    ),
+  )
+  expect(host.querySelector('#assessment-date')?.textContent).toContain('Dec 15, 2026')
+  expect(new FormData(host.querySelector('form')!).get('scheduledDate')).toBe('2026-12-15')
+  expect(host.querySelector('button[type="submit"]')).toBeNull()
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Missed')
+  act(() => host.querySelector<HTMLButtonElement>('#assessment-date')!.click())
+  expect(
+    host.querySelector<HTMLButtonElement>('button[aria-label="December 15, 2026"]')!.disabled,
+  ).toBe(true)
+  act(() =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="December 17, 2026"]')!.click(),
+  )
+  const form = host.querySelector('form')!
+  expect(new FormData(form).get('scheduledDate')).toBe('2026-12-17')
+  expect(host.querySelector('button[type="submit"]')?.textContent).toContain('Save date')
+})
+
+it.each(['2026-12-16', '2026-12-20'])(
+  'keeps an assessment scheduled for %s without suggesting a change',
+  (scheduledDate) => {
+    act(() =>
       root.render(
-        <RescheduleAssessment
+        <AssessmentScheduleProvider
           assessmentId="assessment"
           goalId="goal"
-          scheduledDate="2026-11-10"
-          today="2026-11-15"
-        />,
+          scheduledDate={scheduledDate}
+          today="2026-12-16"
+        >
+          <RescheduleAssessment assessmentId="assessment" goalId="goal" />
+        </AssessmentScheduleProvider>,
       ),
     )
-    const input = host.querySelector<HTMLInputElement>('input[name="scheduledDate"]')!
-    expect(input.value).toBe('2026-11-15')
-    const trigger = host.querySelector<HTMLButtonElement>('#assessment-date')!
-    await act(async () => trigger.click())
-    const tomorrow = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="November 16, 2026"]',
-    )!
-    await act(async () => tomorrow.click())
-    expect(input.value).toBe('2026-11-16')
-    expect(host.textContent).toContain('Review publication separately')
-  } finally {
-    await act(async () => root.unmount())
-    host.remove()
-    vi.unstubAllGlobals()
-  }
-})
+    expect(new FormData(host.querySelector('form')!).get('scheduledDate')).toBe(scheduledDate)
+    expect(host.querySelector('button[type="submit"]')).toBeNull()
+    expect(host.querySelector('[role="status"]')).toBeNull()
+  },
+)

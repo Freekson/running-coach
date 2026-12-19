@@ -38,7 +38,7 @@ export function initialAssessmentPrescription(
   const run = Math.min(60, active / cycles / 2)
   const definition: WorkoutDefinition = {
     schemaVersion: 1,
-    name: runWalk ? 'Optional easy run walk assessment' : 'Optional easy running assessment',
+    name: runWalk ? 'Easy run walk assessment' : 'Easy running assessment',
     sport: 'RUNNING',
     steps: [
       ...(walk > 0 ? [step('Optional easy warm up walk', walk)] : []),

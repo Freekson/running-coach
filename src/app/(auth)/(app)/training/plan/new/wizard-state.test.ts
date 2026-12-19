@@ -136,6 +136,21 @@ it('does not reuse cached core-excluded JSON even when the control metadata alre
   expect(restored.text).toBe(saved.text)
   expect(restored.step).toBe(2)
 })
+it('reissues a cached request that includes feedback without an explicit opt-in', () => {
+  const saved = structuredClone(wizardSaved)
+  saved.step = 3
+  const exported = saved.exportState!
+  const packet = JSON.parse(exported.result!.json)
+  packet.request.consent.assessmentFeedback = true
+  exported.consent.assessmentFeedback = true
+  exported.result!.json = JSON.stringify(packet)
+  exported.preparedRequest = { consent: exported.consent, artifact: exported.result! }
+  const restored = readWizard({ getItem: () => JSON.stringify(saved) }, 'draft')
+  expect(restored.exportState?.result).toBeUndefined()
+  expect(restored.exportState?.preparedRequest).toBeUndefined()
+  expect(restored.exportState?.consent.assessmentFeedback).toBe(false)
+  expect(restored.text).toBe(saved.text)
+})
 it('isolates storage keys by account and handles corrupt or unavailable storage', () => {
   expect(wizardStorageKey(wizardOwner)).not.toBe(wizardStorageKey('another-user'))
   expect(wizardGoalStorageKey(wizardOwner, 'goal')).not.toBe(

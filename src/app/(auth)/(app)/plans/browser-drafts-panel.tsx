@@ -17,6 +17,11 @@ import { DraftRecovery } from './draft-recovery'
 import { PlanIcon } from './plan-icon'
 import type { PlansOverview } from '@/lib/plans-overview'
 import type { LifecycleActions } from '@/lib/plan-lifecycle'
+import {
+  wizardDraftStorageKey,
+  wizardGoalStorageKey,
+  wizardStorageKey,
+} from '../training/plan/new/wizard-state'
 import styles from './plans.module.scss'
 function subscribe(listener: () => void) {
   window.addEventListener('storage', listener)
@@ -37,12 +42,14 @@ type DraftRow = {
 export function BrowserDraftsPanel({
   ownerId,
   drafts,
+  assessments,
   actions,
   onChanged,
   onDeleted,
 }: {
   ownerId?: string
   drafts: PlansOverview['drafts']
+  assessments: PlansOverview['assessments']
   actions?: LifecycleActions
   onChanged?: () => void
   onDeleted?: (draftId: string) => void
@@ -61,8 +68,39 @@ export function BrowserDraftsPanel({
   )
   const [deleting, setDeleting] = useState<DraftRow>()
   const [pending, setPending] = useState(false)
-  const entries: BrowserDraft[] = snapshot === 'unavailable' ? [] : JSON.parse(snapshot)
-  const rows: DraftRow[] = drafts.map((server) => {
+  const allEntries: BrowserDraft[] = snapshot === 'unavailable' ? [] : JSON.parse(snapshot)
+  const representedKeys = new Set<string>()
+  if (ownerId) {
+    for (const assessment of assessments) {
+      const server = drafts.find((draft) => draft.id === assessment.draftId)
+      const keys = server
+        ? [
+            wizardDraftStorageKey(ownerId, server.id, server.version),
+            wizardStorageKey(ownerId),
+            wizardGoalStorageKey(ownerId, assessment.goalId),
+          ]
+        : [wizardStorageKey(ownerId), wizardGoalStorageKey(ownerId, assessment.goalId)]
+      const selected = keys
+        .map((key) => allEntries.find((entry) => entry.key === key))
+        .find(
+          (entry) =>
+            entry?.goalId === assessment.goalId &&
+            (server
+              ? entry.draftId === server.id && entry.version === server.version
+              : !entry.draftId),
+        )
+      if (selected)
+        for (const entry of allEntries)
+          if (entry.goalId === assessment.goalId && entry.raw === selected.raw)
+            representedKeys.add(entry.key)
+    }
+  }
+  const entries = allEntries.filter((entry) => !representedKeys.has(entry.key))
+  const representedIds = new Set(
+    assessments.flatMap((item) => (item.draftId ? [item.draftId] : [])),
+  )
+  const visibleDrafts = drafts.filter((draft) => !representedIds.has(draft.id))
+  const rows: DraftRow[] = visibleDrafts.map((server) => {
     const copies = entries.filter((entry) => entry.draftId === server.id)
     return {
       key: server.id,
@@ -79,7 +117,7 @@ export function BrowserDraftsPanel({
   })
   for (const entry of entries) {
     if (
-      drafts.some((draft) => draft.id === entry.draftId) ||
+      visibleDrafts.some((draft) => draft.id === entry.draftId) ||
       rows.some((row) =>
         row.copies.some((copy) =>
           entry.draftId ? copy.draftId === entry.draftId : copy.key === entry.key,
@@ -94,11 +132,12 @@ export function BrowserDraftsPanel({
       copies: entries.filter((copy) =>
         entry.draftId ? copy.draftId === entry.draftId : copy.key === entry.key,
       ),
-      href: !entry.draftId
-        ? entry.goalId
-          ? `/training/plan/new?goalId=${encodeURIComponent(entry.goalId)}`
-          : '/training/plan/new'
-        : undefined,
+      href:
+        !entry.draftId && !assessments.some((item) => item.goalId === entry.goalId)
+          ? entry.goalId
+            ? `/training/plan/new?goalId=${encodeURIComponent(entry.goalId)}`
+            : '/training/plan/new'
+          : undefined,
     })
   }
   return (
@@ -186,13 +225,18 @@ export function BrowserDraftsPanel({
                 onDeleted?.(server.id)
               }
               try {
-                if (ownerId)
+                if (ownerId) {
+                  const localDraftId = deleting.copies[0]?.draftId
                   removeBrowserDrafts(
                     localStorage,
                     ownerId,
                     deleting.copies,
-                    server?.id ?? deleting.copies[0]?.draftId,
+                    server?.id ??
+                      (drafts.some((draft) => draft.id === localDraftId)
+                        ? undefined
+                        : localDraftId),
                   )
+                }
               } catch (error) {
                 if (!server) throw error
                 setDeleting(undefined)

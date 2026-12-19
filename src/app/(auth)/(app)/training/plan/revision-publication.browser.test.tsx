@@ -7,6 +7,9 @@ import { publicationPreviewFixture as preview } from './revision-publication.fix
 import type { RevisionPublicationPreview } from '@/lib/plan-publication'
 import type { PublicationSummary } from '@/lib/workout-publication'
 
+const notify = vi.hoisted(() => vi.fn())
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => notify }))
+
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 HTMLDialogElement.prototype.showModal = function () {
   this.setAttribute('open', '')
@@ -38,6 +41,7 @@ function receiptFor(
 }
 
 beforeEach(() => {
+  notify.mockReset()
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -71,6 +75,99 @@ async function openReview() {
   await click(button('Review & publish'))
 }
 
+it('prepares the assessment date before a concise review and publishes only after confirmation', async () => {
+  const beforeReview = vi.fn().mockResolvedValue({ success: true })
+  const change = {
+    ...preview.changes[0],
+    operation: 'CREATE' as const,
+    after: {
+      ...preview.changes[0].after,
+      scheduledDate: '2026-12-16',
+      definition: {
+        ...preview.changes[0].after.definition,
+        name: 'Optional easy running assessment',
+      },
+    },
+  }
+  actions.onPreview = vi.fn().mockResolvedValue({
+    success: true,
+    value: { ...preview, changes: [change], workouts: [] },
+  })
+  await act(async () =>
+    root.render(
+      <RevisionPublication
+        {...actions}
+        planId={preview.planId}
+        revisionId={preview.revisionId}
+        assessment
+        beforeReview={beforeReview}
+      />,
+    ),
+  )
+  await click(button('Review & publish'))
+  expect(beforeReview).toHaveBeenCalledOnce()
+  expect(vi.mocked(actions.onPreview).mock.invocationCallOrder[0]).toBeLessThan(
+    beforeReview.mock.invocationCallOrder[0],
+  )
+  expect(beforeReview).toHaveBeenCalledWith({ recoveryOnly: false })
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('Easy running assessment')
+  expect(dialog.textContent).not.toContain('Optional easy')
+  expect(dialog.textContent).not.toContain('Compared with saved publication records')
+  expect(button('Publish assessment')).toBeDefined()
+  expect(actions.onSend).not.toHaveBeenCalled()
+})
+
+it('keeps the assessment review closed if saving its date fails', async () => {
+  const beforeReview = vi
+    .fn()
+    .mockResolvedValue({ success: false, error: 'Refresh and try again.' })
+  await act(async () =>
+    root.render(
+      <RevisionPublication
+        {...actions}
+        planId={preview.planId}
+        revisionId={preview.revisionId}
+        assessment
+        beforeReview={beforeReview}
+      />,
+    ),
+  )
+  await click(button('Review & publish'))
+  expect(host.textContent).toContain('Refresh and try again.')
+  expect(actions.onPreview).toHaveBeenCalledOnce()
+  expect(actions.onSend).not.toHaveBeenCalled()
+  expect(host.querySelector('dialog[open]')).toBeNull()
+})
+
+it('offers an actionable date change when an assessment cannot be published in the past', async () => {
+  const onChooseDate = vi.fn()
+  actions.onPreview = vi.fn().mockResolvedValue({
+    success: true,
+    value: {
+      ...preview,
+      changes: [],
+      workouts: [{ ...preview.workouts[0], unavailableReason: 'PAST' }],
+    },
+  })
+  await act(async () =>
+    root.render(
+      <RevisionPublication
+        {...actions}
+        planId={preview.planId}
+        revisionId={preview.revisionId}
+        assessment
+        onChooseDate={onChooseDate}
+      />,
+    ),
+  )
+  await click(button('Review & publish'))
+  expect(host.textContent).toContain('Choose today or a later date')
+  expect(host.textContent).not.toContain('Unavailable workouts')
+  await click(button('Change date'))
+  expect(onChooseDate).toHaveBeenCalledOnce()
+})
+
 it('loads one counted batch review and sends every reviewed change after one confirmation', async () => {
   actions.onPreview = vi
     .fn()
@@ -99,9 +196,14 @@ it('loads one counted batch review and sends every reviewed change after one con
     preview.changes.map((change) => change.reviewToken),
   )
   expect(vi.mocked(actions.onSend).mock.calls.every(([input]) => input.confirm)).toBe(true)
-  expect(host.textContent).toContain('Recent Intervals.icu results (3)')
-  expect(host.textContent).toContain('No pending publication changes for eligible workouts.')
-  expect(host.textContent).toContain('watch delivery unverified')
+  expect(host.querySelector('dialog[open]')).toBeNull()
+  expect(host.textContent).not.toContain('Recent Intervals.icu results')
+  expect(notify).toHaveBeenCalledWith(
+    'success',
+    'Changes saved to Intervals.icu.',
+    'workout-publication',
+  )
+  expect(host.textContent).not.toContain('watch delivery unverified')
 })
 
 it('reviews six new workouts in one confirmation without workout step renderers', async () => {

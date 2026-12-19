@@ -1,5 +1,9 @@
 import 'server-only'
 import { reconcileOwnerPlanCompletionsInTransaction } from '@/server/plans/automatic-completion'
+import {
+  readAssessmentSetup,
+  readMissedAssessmentSessions,
+} from '@/server/plans/assessment/preplan-history'
 
 import { randomUUID } from 'node:crypto'
 import { Prisma, type IntegrationProvider } from '@prisma/client'
@@ -447,31 +451,31 @@ export async function deleteAllImportedGarminData(owner: OwnerContext): Promise<
     })
     const garminActivityIds = garminActivities.map((activity) => activity.id)
     if (garminActivityIds.length) {
-      await tx.goalAssessment.updateMany({
-        where: { userId, activityId: { in: garminActivityIds }, status: 'PLAN_CREATED' },
-        data: {
-          activityId: null,
-          result: Prisma.DbNull,
-          effort: null,
-          discomfort: null,
-          stoppedEarly: null,
-        },
+      await tx.$queryRaw`SELECT id FROM goal_assessments WHERE user_id = ${userId}::uuid AND activity_id IS NOT NULL ORDER BY id FOR UPDATE`
+      const assessments = await tx.goalAssessment.findMany({
+        where: { userId, activityId: { in: garminActivityIds } },
+        select: { id: true, status: true, result: true },
       })
-      await tx.goalAssessment.updateMany({
-        where: {
-          userId,
-          activityId: { in: garminActivityIds },
-          status: { not: 'PLAN_CREATED' },
-        },
-        data: {
-          activityId: null,
-          result: Prisma.DbNull,
-          status: 'NO_DATA',
-          effort: null,
-          discomfort: null,
-          stoppedEarly: null,
-        },
-      })
+      for (const assessment of assessments) {
+        const missedSessions = readMissedAssessmentSessions(assessment.result)
+        const assessmentSetup = readAssessmentSetup(assessment.result)
+        await tx.goalAssessment.update({
+          where: { userId_id: { userId, id: assessment.id } },
+          data: {
+            activityId: null,
+            result:
+              missedSessions.length || assessmentSetup
+                ? { missedSessions, ...(assessmentSetup ? { assessmentSetup } : {}) }
+                : Prisma.DbNull,
+            ...(['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'].includes(assessment.status)
+              ? { status: 'NO_DATA' }
+              : {}),
+            effort: null,
+            discomfort: null,
+            stoppedEarly: null,
+          },
+        })
+      }
     }
     await tx.activity.deleteMany({ where: { userId, sourceProvider: 'GARMIN' } })
     await tx.dailyHealthMetric.deleteMany({ where: { userId, sourceProvider: 'GARMIN' } })

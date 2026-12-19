@@ -11,4 +11,4 @@ export const intervalsPaceConsentSchema = z.strictObject({
 export type IntervalsPaceConsent = z.infer<typeof intervalsPaceConsentSchema>
 
 export const intervalsPaceConsentDescription =
-  'Publishing this workout needs missing Intervals.icu Run settings. Allow adding a delivery reference threshold of 5:00 /km and/or default pace zones only where missing. These are delivery references, not fitness measurements, and can affect pace zones and load estimates in Intervals.icu. Existing values will be preserved. Garmin forwarding and watch receipt remain unverified.'
+  'Publishing this workout needs missing Intervals.icu Run settings. Allow adding a delivery reference threshold of 5:00 /km and/or default pace zones only where missing. These are delivery references, not fitness measurements, and can affect pace zones and load estimates in Intervals.icu. Existing values will be preserved.'

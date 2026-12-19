@@ -7,6 +7,7 @@ vi.mock('server-only', () => ({}))
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   approve: vi.fn(),
+  recover: vi.fn(),
   open: vi.fn(),
   revalidate: vi.fn(),
   send: vi.fn(),
@@ -14,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   assessmentPreview: vi.fn(),
   assessmentSend: vi.fn(),
   resume: vi.fn(),
+  skipAssessment: vi.fn(),
+  cancelAssessment: vi.fn(),
 }))
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }))
 vi.mock('@/server/auth/current-user', () => ({
@@ -21,7 +24,10 @@ vi.mock('@/server/auth/current-user', () => ({
   isVerifiedCurrentUser: () => true,
   AccountUnavailableError: class extends Error {},
 }))
-vi.mock('@/server/plans/exchange/approve', () => ({ approvePlanImport: mocks.approve }))
+vi.mock('@/server/plans/exchange/approve', () => ({
+  approvePlanImport: mocks.approve,
+  recoverPlanApproval: mocks.recover,
+}))
 vi.mock('@/server/plans/exchange/export', () => ({ openPlanExport: mocks.open }))
 vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.resume }))
 vi.mock('@/server/plans/publication', () => ({
@@ -29,15 +35,22 @@ vi.mock('@/server/plans/publication', () => ({
   sendRevisionPublication: mocks.send,
   previewPrePlanAssessmentPublication: mocks.assessmentPreview,
   sendPrePlanAssessmentPublication: mocks.assessmentSend,
+  cancelPrePlanAssessmentPublication: mocks.cancelAssessment,
+}))
+vi.mock('@/server/plans/assessment/preplan', () => ({
+  skipPrePlanAssessmentForGoal: mocks.skipAssessment,
+  PrePlanAssessmentConflictError: class extends Error {},
 }))
 import {
   approveWizardPlanAction,
+  recoverWizardApprovalAction,
   openWizardDraftAction,
   openRefreshDraftAction,
   previewRevisionPublicationAction,
   sendRevisionPublicationAction,
   previewAssessmentPublicationAction,
   sendAssessmentPublicationAction,
+  skipAssessmentAndOpenDraftAction,
 } from './actions'
 
 beforeEach(() => {
@@ -52,17 +65,59 @@ it('requires a verified session for opening and approving', async () => {
   mocks.user.mockResolvedValue(null)
   expect((await openWizardDraftAction({})).success).toBe(false)
   expect((await approveWizardPlanAction({}, '{}')).success).toBe(false)
+  expect((await recoverWizardApprovalAction({}, '{}')).success).toBe(false)
   expect((await openRefreshDraftAction({})).success).toBe(false)
   expect((await previewRevisionPublicationAction({})).success).toBe(false)
   expect((await sendRevisionPublicationAction({})).success).toBe(false)
   expect((await previewAssessmentPublicationAction({})).success).toBe(false)
   expect((await sendAssessmentPublicationAction({})).success).toBe(false)
+  expect((await skipAssessmentAndOpenDraftAction({})).success).toBe(false)
   expect(mocks.open).not.toHaveBeenCalled()
   expect(mocks.approve).not.toHaveBeenCalled()
+  expect(mocks.recover).not.toHaveBeenCalled()
   expect(mocks.send).not.toHaveBeenCalled()
   expect(mocks.preview).not.toHaveBeenCalled()
   expect(mocks.assessmentSend).not.toHaveBeenCalled()
   expect(mocks.assessmentPreview).not.toHaveBeenCalled()
+  expect(mocks.skipAssessment).not.toHaveBeenCalled()
+})
+it('skips the owned assessment and opens its schedule in one action', async () => {
+  const goalId = '00000000-0000-4000-8000-000000000102'
+  const assessmentId = '00000000-0000-4000-8000-000000000103'
+  const owner = expect.objectContaining({ userId: '00000000-0000-4000-8000-000000000001' })
+  mocks.skipAssessment.mockResolvedValueOnce({ id: assessmentId })
+  mocks.cancelAssessment.mockResolvedValueOnce(undefined)
+  mocks.open.mockResolvedValueOnce({ draftId: 'draft' })
+  expect(await skipAssessmentAndOpenDraftAction({ goalId, browserTimezone: 'Asia/Tokyo' })).toEqual(
+    { success: true, value: { draftId: 'draft' } },
+  )
+  expect(mocks.skipAssessment).toHaveBeenCalledWith(owner, goalId, 'Asia/Tokyo')
+  expect(mocks.cancelAssessment).toHaveBeenCalledWith(owner, assessmentId)
+  expect(mocks.open).toHaveBeenCalledWith(
+    owner,
+    { goalId, browserTimezone: 'Asia/Tokyo' },
+    { initialOnly: true, preventDuplicate: true },
+  )
+  expect(mocks.approve).not.toHaveBeenCalled()
+  expect(mocks.assessmentSend).not.toHaveBeenCalled()
+})
+it('does not open a draft when assessment cancellation or ownership checks fail', async () => {
+  const goalId = '00000000-0000-4000-8000-000000000102'
+  mocks.skipAssessment.mockResolvedValueOnce({ id: 'assessment' })
+  mocks.cancelAssessment.mockRejectedValueOnce(new Error('unresolved'))
+  expect(await skipAssessmentAndOpenDraftAction({ goalId })).toMatchObject({
+    success: false,
+    error: expect.stringContaining('Return to the assessment'),
+  })
+  expect(mocks.open).not.toHaveBeenCalled()
+  mocks.skipAssessment.mockRejectedValueOnce(
+    new (await import('@/server/authorization/ownership')).OwnedResourceNotFoundError(),
+  )
+  expect(await skipAssessmentAndOpenDraftAction({ goalId })).toMatchObject({
+    success: false,
+    error: 'Goal or draft not found.',
+  })
+  expect(mocks.open).not.toHaveBeenCalled()
 })
 it('explains how to recover an unresolved assessment cancellation', async () => {
   mocks.open.mockRejectedValueOnce(new AssessmentCancellationPendingError())
@@ -203,9 +258,14 @@ it('revalidates calendar and Training only after successful local approval', asy
   })
   await approveWizardPlanAction({}, '{}')
   expect(mocks.revalidate).not.toHaveBeenCalled()
-  mocks.approve.mockResolvedValue({ approved: true, revisionNumber: 1 })
+  mocks.approve.mockResolvedValue({ approved: true, planId: 'plan', revisionNumber: 1 })
   await approveWizardPlanAction({ approve: true }, '{}')
-  expect(mocks.revalidate.mock.calls).toEqual([['/calendar'], ['/training'], ['/plans']])
+  expect(mocks.revalidate.mock.calls).toEqual([
+    ['/calendar'],
+    ['/training'],
+    ['/plans'],
+    ['/training/plan/plan'],
+  ])
 })
 it('rejects non-text uploads and does not leak infrastructure errors', async () => {
   expect((await approveWizardPlanAction({}, {})).success).toBe(false)

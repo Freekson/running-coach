@@ -24,6 +24,7 @@ import { contentFixture, constraintsFixture } from '@/server/plans/fixtures'
 import { projectCommitment } from '@/server/plans/exchange/refresh-context'
 import { workoutCompletionAt } from '@/server/plans/completion'
 import { recordPrePlanAssessmentActivity } from '@/server/plans/assessment/preplan'
+import { seedRecordedAssessment } from '@/server/plans/assessment/preplan.integration.fixtures'
 import { disconnectProvider, deleteAllImportedGarminData } from '@/server/provider/vault'
 import { canonicalActivitySchema } from './normalization'
 import { importCanonicalActivity } from './import'
@@ -83,6 +84,7 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     await prisma.$disconnect()
   })
   async function approve(content = contentFixture(), timezone = 'Asia/Tokyo') {
+    await seedRecordedAssessment(prisma, owner, goalId)
     const draft = await createPlanDraft(owner, {
       goalId,
       constraints: { ...constraintsFixture, timezone },
@@ -143,6 +145,17 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
   }
   async function activity(input = payload()) {
     return importCanonicalActivity(owner, input, { garminAccountId: testGarminAccountId(owner) })
+  }
+  async function assessmentGoal() {
+    return prisma.goal.create({
+      data: {
+        userId: owner.userId,
+        name: 'Synthetic assessment goal',
+        type: 'COMPLETION',
+        distanceMeters: 5000,
+        surface: 'ANY',
+      },
+    })
   }
   function command(
     activityId: string,
@@ -466,7 +479,7 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     await prisma.goalAssessment.create({
       data: {
         userId: owner.userId,
-        goalId,
+        goalId: (await assessmentGoal()).id,
         policyVersion: 'initial-assessment-v2',
         status: 'READY_TO_PLAN',
         scheduledDate: new Date('2090-01-04'),
@@ -491,7 +504,7 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     const assessment = await prisma.goalAssessment.create({
       data: {
         userId: owner.userId,
-        goalId,
+        goalId: (await assessmentGoal()).id,
         policyVersion: 'initial-assessment-v2',
         status: 'PENDING',
         scheduledDate: new Date('2090-01-04'),
@@ -522,7 +535,7 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     const assessment = await prisma.goalAssessment.create({
       data: {
         userId: owner.userId,
-        goalId,
+        goalId: (await assessmentGoal()).id,
         policyVersion: 'initial-assessment-v2',
         status: 'PENDING',
         scheduledDate: new Date('2090-01-04'),

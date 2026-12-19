@@ -27,6 +27,10 @@ import {
   sendRevisionPublication,
 } from './publication'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
+import {
+  publicationPayloadHash,
+  publicationPayloadSchema,
+} from '@/server/intervals/publication-contract'
 
 const owner = getOwnerContext({ id: fixtureId(900), role: 'USER', email: null })
 const other = getOwnerContext({ id: fixtureId(901), role: 'ADMIN', email: null })
@@ -146,6 +150,63 @@ it('requires a current owner-scoped review and passes a payload guard for assess
     owner,
     expect.objectContaining({ expectedPayloadHash: expect.stringMatching(/^[a-f0-9]{64}$/) }),
   )
+})
+
+it('offers reconciliation for an older superseded assessment without confirmed readback', async () => {
+  const response = initialResponseFixture()
+  if (response.mode !== 'initial') throw new Error('Wrong fixture')
+  const assessment = {
+    id: fixtureId(700),
+    scheduledDate: new Date('2020-01-01'),
+    timezone: 'UTC',
+    definition: response.workouts[0].definition,
+  }
+  const payload = publicationPayloadSchema.parse({
+    localWorkoutId: assessment.id,
+    revisionId: assessment.id,
+    approved: true,
+    cancelled: false,
+    locked: false,
+    workout: assessment.definition,
+    schedule: { localDate: '2020-01-01', timeZone: 'UTC' },
+  })
+  const receipt = {
+    id: fixtureId(800),
+    localWorkoutId: assessment.id,
+    publishRevision: 1,
+    status: 'SUPERSEDED',
+    operation: 'CREATE',
+    leaseExpiresAt: null,
+    leaseToken: null,
+    pendingWrite: null,
+    lastConfirmedPayload: null,
+    payload,
+    payloadHash: publicationPayloadHash(payload),
+  }
+  mocks.client.mockResolvedValue({
+    goalAssessment: {
+      findFirst: vi.fn(({ where }) => (where.userId === owner.userId ? assessment : null)),
+    },
+    workoutPublication: { findUnique: vi.fn().mockResolvedValue(receipt) },
+  })
+  const preview = await previewPrePlanAssessmentPublication(owner, { assessmentId: assessment.id })
+  expect(preview.changes[0]).toMatchObject({
+    recovery: { publicationId: receipt.id, publishRevision: 1 },
+    recoveryOnly: true,
+  })
+  await sendPrePlanAssessmentPublication(owner, {
+    planId: assessment.id,
+    expectedRevisionId: assessment.id,
+    workoutId: assessment.id,
+    reviewToken: preview.changes[0].reviewToken,
+    confirm: true,
+  })
+  expect(mocks.dispatch).toHaveBeenCalledWith(owner, {
+    publicationId: receipt.id,
+    publishRevision: 1,
+    reconcileOnly: true,
+  })
+  expect(mocks.queue).not.toHaveBeenCalled()
 })
 
 it('returns only owner-scoped current publication outcomes for saved revisions', async () => {
@@ -631,6 +692,89 @@ it('reconciles an uncertain earlier intent before queuing changes from a newer r
   expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, {
     ...change.recovery,
     reconcileOnly: true,
+  })
+})
+it('offers readback before retrying a matching but unverified superseded plan workout', async () => {
+  const workout = (await tx.planRevisionWorkout.findMany())[0]
+  const payload = publicationPayloadSchema.parse({
+    localWorkoutId: workout.workoutId,
+    revisionId: input.expectedRevisionId,
+    approved: true,
+    cancelled: false,
+    locked: false,
+    workout: workout.definition,
+    schedule: {
+      localDate: workout.scheduledDate.toISOString().slice(0, 10),
+      timeZone: workout.timezone,
+    },
+  })
+  const receipt = {
+    ...uncertainReceipt(workout),
+    approvedRevisionId: input.expectedRevisionId,
+    status: 'SUPERSEDED',
+    pendingWrite: null,
+    leaseExpiresAt: null,
+    lastConfirmedPayload: null,
+    payload,
+    payloadHash: publicationPayloadHash(payload),
+  }
+  tx.workoutPublication.findMany.mockResolvedValue([receipt])
+  const preview = await previewRevisionPublication(owner, input)
+  const change = preview.changes.find((entry) => entry.workoutId === workout.workoutId)!
+  expect(change.recovery).toEqual({ publicationId: receipt.id, publishRevision: 1 })
+  await sendRevisionPublication(owner, {
+    ...input,
+    workoutId: change.workoutId,
+    reviewToken: change.reviewToken,
+    confirm: true,
+  })
+  expect(mocks.dispatch).toHaveBeenCalledWith(owner, { ...change.recovery, reconcileOnly: true })
+  expect(mocks.queue).not.toHaveBeenCalled()
+})
+it('offers a fresh publish when the matching superseded plan workout was confirmed absent', async () => {
+  const workout = (await tx.planRevisionWorkout.findMany())[0]
+  const payload = publicationPayloadSchema.parse({
+    localWorkoutId: workout.workoutId,
+    revisionId: input.expectedRevisionId,
+    approved: true,
+    cancelled: false,
+    locked: false,
+    workout: workout.definition,
+    schedule: {
+      localDate: workout.scheduledDate.toISOString().slice(0, 10),
+      timeZone: workout.timezone,
+    },
+  })
+  tx.workoutPublication.findMany.mockResolvedValue([
+    {
+      ...uncertainReceipt(workout),
+      approvedRevisionId: input.expectedRevisionId,
+      status: 'SUPERSEDED',
+      pendingWrite: null,
+      leaseExpiresAt: null,
+      lastConfirmedPayload: { ...payload, cancelled: true },
+      payload,
+      payloadHash: publicationPayloadHash(payload),
+    },
+  ])
+  const preview = await previewRevisionPublication(owner, input)
+  const change = preview.changes.find((entry) => entry.workoutId === workout.workoutId)!
+  expect(change).toMatchObject({ operation: 'CREATE', remoteStateUncertain: false })
+  expect(change.recovery).toBeUndefined()
+  mocks.queue.mockResolvedValueOnce({ id: fixtureId(800), publishRevision: 2, status: 'QUEUED' })
+  await sendRevisionPublication(owner, {
+    ...input,
+    workoutId: change.workoutId,
+    reviewToken: change.reviewToken,
+    confirm: true,
+  })
+  expect(mocks.queue).toHaveBeenCalledWith(
+    owner,
+    expect.objectContaining({ expectedStatus: 'SUPERSEDED', expectedPublishRevision: 1 }),
+  )
+  expect(mocks.dispatch).toHaveBeenCalledWith(owner, {
+    publicationId: fixtureId(800),
+    publishRevision: 2,
   })
 })
 it.each(['locked', 'completed', 'past'] as const)(

@@ -257,6 +257,10 @@
   display: grid;
   gap: var(--card-gap);
   min-width: 0;
+
+  p {
+    margin: 0;
+  }
 }
 .publicationList {
   display: grid;

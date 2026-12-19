@@ -87,7 +87,7 @@ async function load(
       constraints: snapshot.constraints,
       workouts,
       today: calendarToday(snapshot.constraints.timezone),
-      hasAssessment: !!snapshot.initialAssessment,
+      hasAssessment: !!snapshot.initialAssessment || !!plan.goalAssessment,
       downloadJson: JSON.stringify(
         {
           revisionId: revision.id,
@@ -142,7 +142,7 @@ export default async function PlanHistoryPage({
           expectedRevisionId: data.revision.id,
         }).catch(() => null)
       : undefined
-  const assessmentResult = data?.revision.hasAssessment
+  const assessmentResult = data
     ? await getPlanAssessment(owner, data.planId, new Date(), data.revision.id).then(
         (view) => ({ view, failed: false }),
         () => ({ view: null, failed: true }),
@@ -158,56 +158,57 @@ export default async function PlanHistoryPage({
   ) : assessmentResult?.view ? (
     <PlanAssessmentRoute data={assessmentResult.view} />
   ) : undefined
-  const prePlanAssessment = data?.prePlanAssessment ? (
-    <Card className={styles.card}>
-      <h2>Pre-plan assessment</h2>
-      <p>
-        Recorded {data.prePlanAssessment.scheduledDate}; retained with this plan as low-confidence
-        starting evidence.
-      </p>
-      {data.prePlanAssessment.result && (
-        <dl>
-          {typeof data.prePlanAssessment.result.durationSeconds === 'number' && (
-            <>
-              <dt>Recorded timer duration</dt>
-              <dd>{Math.round(data.prePlanAssessment.result.durationSeconds / 60)} min</dd>
-            </>
-          )}
-          {typeof data.prePlanAssessment.result.distanceMeters === 'number' && (
-            <>
-              <dt>Recorded distance</dt>
-              <dd>{Math.round(data.prePlanAssessment.result.distanceMeters)} m</dd>
-            </>
-          )}
-          {typeof data.prePlanAssessment.result.averageHrBpm === 'number' && (
-            <>
-              <dt>Recorded average heart rate</dt>
-              <dd>{data.prePlanAssessment.result.averageHrBpm} bpm</dd>
-            </>
-          )}
-        </dl>
-      )}
-      {(data.prePlanAssessment.effort ||
-        data.prePlanAssessment.discomfort !== null ||
-        data.prePlanAssessment.stoppedEarly !== null) && (
+  const prePlanAssessment =
+    data?.prePlanAssessment && !assessmentResult?.view ? (
+      <Card className={styles.card}>
+        <h2>Pre-plan assessment</h2>
         <p>
-          Athlete feedback: effort {data.prePlanAssessment.effort ?? 'not provided'}, discomfort{' '}
-          {data.prePlanAssessment.discomfort === null
-            ? 'not provided'
-            : data.prePlanAssessment.discomfort
-              ? 'reported'
-              : 'not reported'}
-          , stopped early{' '}
-          {data.prePlanAssessment.stoppedEarly === null
-            ? 'not provided'
-            : data.prePlanAssessment.stoppedEarly
-              ? 'yes'
-              : 'no'}
-          .
+          Recorded {data.prePlanAssessment.scheduledDate}; retained with this plan as low-confidence
+          starting evidence.
         </p>
-      )}
-    </Card>
-  ) : null
+        {data.prePlanAssessment.result && (
+          <dl>
+            {typeof data.prePlanAssessment.result.durationSeconds === 'number' && (
+              <>
+                <dt>Recorded timer duration</dt>
+                <dd>{Math.round(data.prePlanAssessment.result.durationSeconds / 60)} min</dd>
+              </>
+            )}
+            {typeof data.prePlanAssessment.result.distanceMeters === 'number' && (
+              <>
+                <dt>Recorded distance</dt>
+                <dd>{Math.round(data.prePlanAssessment.result.distanceMeters)} m</dd>
+              </>
+            )}
+            {typeof data.prePlanAssessment.result.averageHrBpm === 'number' && (
+              <>
+                <dt>Recorded average heart rate</dt>
+                <dd>{data.prePlanAssessment.result.averageHrBpm} bpm</dd>
+              </>
+            )}
+          </dl>
+        )}
+        {(data.prePlanAssessment.effort ||
+          data.prePlanAssessment.discomfort !== null ||
+          data.prePlanAssessment.stoppedEarly !== null) && (
+          <p>
+            Athlete feedback: effort {data.prePlanAssessment.effort ?? 'not provided'}, discomfort{' '}
+            {data.prePlanAssessment.discomfort === null
+              ? 'not provided'
+              : data.prePlanAssessment.discomfort
+                ? 'reported'
+                : 'not reported'}
+            , stopped early{' '}
+            {data.prePlanAssessment.stoppedEarly === null
+              ? 'not provided'
+              : data.prePlanAssessment.stoppedEarly
+                ? 'yes'
+                : 'no'}
+            .
+          </p>
+        )}
+      </Card>
+    ) : null
   return (
     <AppShell
       user={user}

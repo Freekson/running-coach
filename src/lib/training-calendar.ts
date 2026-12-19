@@ -82,6 +82,8 @@ export type CalendarWorkout = {
   planId: string | null
   revisionId: string | null
   goalId?: string
+  goalArchived?: boolean
+  assessmentPlanningActive?: boolean
   name: string
   sport: string
   definition: WorkoutDefinition
@@ -122,6 +124,7 @@ export type TrainingCalendarData = {
   today: string
   preferredTimezone?: string | null
   hasPlan: boolean
+  assessmentStatus?: 'in_progress' | 'recorded'
   days: CalendarDay[]
 }
 

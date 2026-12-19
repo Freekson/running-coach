@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ComponentProps } from 'react'
+import { expect, userEvent, within } from 'storybook/test'
 import { ToastProvider } from '@/components/ui/Toast'
 import { defaultExportConsent } from '@/lib/plan-export'
 import { PlanExportScreen } from './plan-export'
@@ -40,12 +41,24 @@ const meta = {
     },
     onOpen: async () => ({ success: false, error: 'Story: request unavailable.' }),
     onPreview: unavailablePreview,
+    onValidate: async () => ({ success: true, value: null }),
     onSchedule: async () => ({ success: false, error: 'Story: schedule unavailable.' }),
   },
 } satisfies Meta<typeof PlanExportScreen>
 export default meta
 type Story = StoryObj<typeof meta>
 export const PrivacyChoices: Story = {}
+export const PrivacyGuidance: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    canvas.getByRole('button', { name: 'About optional health data' }).focus()
+    await expect(canvas.getByRole('tooltip')).toHaveTextContent(
+      'Excluded unless you opt in. Only available saved information is shared.',
+    )
+    await userEvent.keyboard('{Escape}')
+    await expect(canvas.queryByRole('tooltip')).not.toBeInTheDocument()
+  },
+}
 export const SameDayStart: Story = {
   args: {
     initialSetup: {

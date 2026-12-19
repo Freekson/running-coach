@@ -4,6 +4,7 @@ import { expect, userEvent, within } from 'storybook/test'
 import { RevisionPublication } from './revision-publication'
 import { publicationPreviewFixture as preview } from './revision-publication.fixtures'
 import { RefreshChanges } from './new/plan-review'
+import { ToastProvider } from '@/components/ui/Toast'
 
 const args: ComponentProps<typeof RevisionPublication> = {
   planId: preview.planId,
@@ -31,9 +32,40 @@ const meta = {
   title: 'Training/Plan publication',
   component: RevisionPublication,
   args,
+  decorators: [
+    (Story) => (
+      <ToastProvider>
+        <Story />
+      </ToastProvider>
+    ),
+  ],
 } satisfies Meta<typeof RevisionPublication>
 export default meta
 type Story = StoryObj<typeof meta>
+export const PrimaryAction: Story = {
+  args: { primaryAction: true, initialPreview: preview },
+}
+export const AssessmentReview: Story = {
+  args: {
+    assessment: true,
+    primaryAction: true,
+    beforeReview: async () => ({ success: true }),
+    initialPreview: {
+      ...preview,
+      workouts: [preview.workouts[0]],
+      changes: [preview.changes[0]],
+    },
+    onPreview: async () => ({
+      success: true,
+      value: { ...preview, workouts: [preview.workouts[0]], changes: [preview.changes[0]] },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: /Publish workouts|Review changes/ }))
+    await expect(canvas.getByRole('dialog', { name: 'Publish assessment' })).toBeInTheDocument()
+  },
+}
 export const ReviewAndConfirm: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)

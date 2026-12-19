@@ -29,6 +29,7 @@ vi.mock('./actions', () => ({
   archiveGoalAction: actions.archive,
   deleteGoalAction: actions.remove,
 }))
+vi.mock('./[id]/assessment/actions', () => ({ startAssessmentFromPlanningAction: vi.fn() }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: actions.refresh, push: actions.push }),
 }))

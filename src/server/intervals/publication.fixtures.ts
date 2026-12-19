@@ -76,9 +76,11 @@ export async function publicationProviderFixture() {
   let sequence = 0
   const control = {
     loseWriteResponse: false,
+    omitWriteResponseTags: false,
     failReads: false,
     hangReads: false,
     invalidExport: false,
+    unavailableExport: false,
     fitExport: undefined as Uint8Array | undefined,
     paceExport: false,
     runSettings: {
@@ -147,6 +149,11 @@ export async function publicationProviderFixture() {
           return
         }
         if (path.endsWith('/download.fit')) {
+          if (control.unavailableExport) {
+            res.writeHead(500)
+            res.end('{}')
+            return
+          }
           res.setHeader('Content-Type', 'application/octet-stream')
           res.end(
             control.invalidExport
@@ -193,7 +200,13 @@ export async function publicationProviderFixture() {
           res.destroy()
           return
         }
-        res.end(JSON.stringify(written))
+        res.end(
+          JSON.stringify(
+            control.omitWriteResponseTags
+              ? written.map((event) => ({ ...event, tags: null }))
+              : written,
+          ),
+        )
         return
       }
       if (req.method === 'PUT' && path === '/events/bulk-delete') {

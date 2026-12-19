@@ -237,11 +237,7 @@ function IntervalsConnectionPanel({
       setError('')
       setKeyOpen(false)
       setApiKey('')
-      toast(
-        'success',
-        'Intervals.icu calendar access verified. Garmin watch delivery is not verified.',
-        'intervals-connection',
-      )
+      toast('success', 'Intervals.icu connected.', 'intervals-connection')
       router.refresh()
     } catch {
       // A transport/parse failure can follow a committed save. Never claim rollback.

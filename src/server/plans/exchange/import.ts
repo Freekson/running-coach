@@ -3,7 +3,6 @@ import { skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
-import { goalInputSchema, legacyGoalInputSchema } from '@/lib/goals'
 import { healthLocalDay } from '@/lib/health-history'
 import { planImportCommandSchema, type ImportError, type PlanImportResult } from '@/lib/plan-import'
 import { exchangeRequestSchema } from '@/schemas/plan-exchange.v1'
@@ -14,9 +13,14 @@ import {
   type OwnerContext,
 } from '@/server/authorization/ownership'
 import { constraintsFromDraft, PlanValidationError } from '../content'
-import { workoutCompletionAt } from '../completion'
 import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from '../transaction'
 import { assertExchangeCurrent } from './package'
+import {
+  currentExchangeGoal,
+  exchangeCompletionsAreCurrent,
+  exchangeGoalIsCurrent,
+  latestInitialAssessment,
+} from './current'
 import { importError, invalidImport, schemaImportErrors } from './repair'
 import { validatePlanResponse } from './validation'
 import { buildImportProposal } from './proposal'
@@ -26,7 +30,6 @@ import {
   GoalFeasibilityError,
 } from '@/server/goals/feasibility'
 import { readApprovedMacroStrategy } from './refresh-context'
-import { planSnapshotSchema } from '@/lib/plan-snapshot'
 import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
 import {
   validateInitialAssessment,
@@ -34,6 +37,16 @@ import {
   AssessmentValidationError,
 } from '../assessment/policy'
 import { calibrationMustStayConservative, planCalibrationForExport } from '../assessment/service'
+import {
+  projectPrePlanObservation,
+  readPrePlanActivity,
+  usablePrePlanObservation,
+} from '../assessment/preplan-observation'
+import {
+  AssessmentPendingError,
+  assertAssessmentResolved,
+  assertRequiredAssessment,
+} from '../assessment/skipped-publication'
 
 /** One serializable read view. Validation never writes drafts, revisions, outboxes or provider state. */
 export async function previewPlanImport(
@@ -70,21 +83,12 @@ export async function previewPlanImport(
         throw new PlanConflictError()
       const draft = await requireDraft(tx, owner, input.draftId)
       if (draft.goalId !== input.goalId || draft.state === 'APPROVED') throw new PlanConflictError()
+      if (!draft.baseRevisionId) await assertAssessmentResolved(tx, owner, draft.goalId)
       const goal = await tx.goal.findFirst({
         where: ownedWhere(owner, { id: input.goalId, archived: false }),
       })
       if (!goal) throw new OwnedResourceNotFoundError()
-      const currentGoal = goalInputSchema.parse({
-        name: goal.name,
-        type: goal.type,
-        distanceMeters: goal.distanceMeters?.toNumber() ?? null,
-        targetTimeSeconds: goal.targetTimeSeconds,
-        targetCount: goal.targetCount,
-        measurementWindow: goal.measurementWindow,
-        surface: goal.surface,
-        elevationGainM: goal.elevationGainM,
-        durationWeeks: goal.durationWeeks,
-      })
+      const currentGoal = currentExchangeGoal(goal)
       const feasibility = await assertGoalFeasible(owner, currentGoal, tx, {
         constraints: {
           ...constraintsFromDraft(draft),
@@ -95,6 +99,45 @@ export async function previewPlanImport(
         draftId: draft.id,
         fallbackBackground: request.trainingContext.athleteReport?.experience,
       })
+      if (!draft.baseRevisionId)
+        await assertRequiredAssessment(
+          tx,
+          owner,
+          goal.id,
+          feasibility.assessment.assessmentRecommendation,
+        )
+      if (request.mode === 'initial') {
+        const issuedAssessment = request.trainingContext.prePlanAssessment
+        const latestAssessment = await latestInitialAssessment(tx, owner, goal.id)
+        const currentAssessment = latestAssessment?.status === 'SKIPPED' ? null : latestAssessment
+        const currentActivity = currentAssessment
+          ? await readPrePlanActivity(tx, owner, currentAssessment.activityId)
+          : null
+        const currentFeedback =
+          request.consent.assessmentFeedback && currentAssessment && currentActivity
+            ? {
+                effort: currentAssessment.effort,
+                discomfort: currentAssessment.discomfort,
+                stoppedEarly: currentAssessment.stoppedEarly,
+              }
+            : undefined
+        const currentObservation = projectPrePlanObservation(
+          usablePrePlanObservation(currentActivity),
+          request.consent,
+        )
+        if (
+          !!issuedAssessment !== !!currentAssessment ||
+          JSON.stringify(issuedAssessment?.observation) !== JSON.stringify(currentObservation) ||
+          (issuedAssessment?.observation &&
+            issuedAssessment.observation.activityId !== currentAssessment?.activityId) ||
+          JSON.stringify(issuedAssessment?.feedback) !== JSON.stringify(currentFeedback) ||
+          (issuedAssessment?.continuousRunning ?? undefined) !==
+            (request.consent.athleteReport
+              ? (currentAssessment?.continuousRunning ?? undefined)
+              : undefined)
+        )
+          throw new PlanConflictError()
+      }
       const plan = draft.planId
         ? await tx.trainingPlan.findFirst({
             where: ownedWhere(owner, { id: draft.planId, goalId: input.goalId }),
@@ -117,17 +160,8 @@ export async function previewPlanImport(
           z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan,
           null,
         )
-      const { durationWeeks: currentDuration, ...legacyCurrent } = currentGoal
-      void currentDuration
-      const comparableGoal =
-        request.schemaVersion === 1
-          ? legacyGoalInputSchema.parse({
-              ...legacyCurrent,
-              targetDate: 'targetDate' in request.goal ? request.goal.targetDate : null,
-            })
-          : currentGoal
       if (
-        JSON.stringify(comparableGoal) !== JSON.stringify(request.goal) ||
+        !exchangeGoalIsCurrent(request, goal) ||
         JSON.stringify(constraintsFromDraft(draft)) !== JSON.stringify(request.draft.constraints)
       )
         throw new PlanConflictError()
@@ -171,18 +205,7 @@ export async function previewPlanImport(
       // Completion affects retained sessions as well as explicit operations.
       // Reject stale evidence before building workload warnings or accepting
       // acknowledgements, even when the response omits the completed workout.
-      if (
-        request.mode === 'refresh' &&
-        request.currentApprovedRevision.workouts.some((snapshot) => {
-          const current = prior.get(snapshot.workoutId)
-          return (
-            !current ||
-            (workoutCompletionAt(current.workout)?.getTime() ?? null) !==
-              (snapshot.completedAt ? Date.parse(snapshot.completedAt) : null)
-          )
-        })
-      )
-        throw new PlanConflictError()
+      if (!exchangeCompletionsAreCurrent(request, rows)) throw new PlanConflictError()
       const result = validatePlanResponse(request, text, input, today)
       if (!result.valid) return result
       const response = result.preview.response
@@ -253,16 +276,30 @@ export async function previewPlanImport(
         base ? z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan : undefined,
         null,
       )
-      if (base && planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment) {
-        if (request.trainingContext.planCalibration) {
-          const current = await planCalibrationForExport(
-            tx,
-            owner,
-            base.planId,
-            request.consent,
-            now,
+      if (base) {
+        const current = await planCalibrationForExport(tx, owner, base.planId, request.consent, now)
+        const issuedCalibration = request.trainingContext.planCalibration
+        if (current?.evidenceKey !== issuedCalibration?.evidenceKey) {
+          // Older issued requests used an activity-only key. Preserve them only
+          // when their complete consent-filtered evidence is still identical.
+          const comparable = (value: NonNullable<typeof current>) => ({
+            ...value,
+            evidenceKey: '',
+            ...(value.feedback
+              ? {
+                  feedback: [...value.feedback].sort(
+                    (a, b) =>
+                      a.activityId.localeCompare(b.activityId) ||
+                      a.workoutId.localeCompare(b.workoutId),
+                  ),
+                }
+              : {}),
+          })
+          if (
+            !current ||
+            !issuedCalibration ||
+            JSON.stringify(comparable(current)) !== JSON.stringify(comparable(issuedCalibration))
           )
-          if (current?.evidenceKey !== request.trainingContext.planCalibration.evidenceKey)
             throw new PlanConflictError()
         }
         assertConservativeCalibration(
@@ -285,6 +322,8 @@ export async function previewPlanImport(
     }
     return await (transaction ? inspect(transaction) : planTransaction(inspect))
   } catch (error) {
+    if (error instanceof AssessmentPendingError)
+      return invalidImport([importError('assessment_pending', [], error.message)], false)
     if (error instanceof AssessmentValidationError)
       return invalidImport(
         [importError('assessment_progression', ['workouts'], error.message)],

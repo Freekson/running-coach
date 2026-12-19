@@ -23,6 +23,7 @@ import { createIntervalsPublicationService } from '@/server/intervals/publicatio
 import { publicationUnavailableReason } from '@/server/intervals/publication-policy'
 import {
   confirmedPublicationPayload,
+  hasSettledSupersededIntent,
   publicationOperation,
 } from '@/server/intervals/publication-baseline'
 import {
@@ -34,6 +35,7 @@ import {
 } from '@/server/intervals/publication-contract'
 import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
 import { hasNoAssessmentPublicationEffect } from './assessment/skipped-publication'
+import { assessmentDraftLimitConflict } from './assessment/draft-limits'
 
 /** Lock the current-revision pointer for the outbox's supplied transaction. */
 async function readPlanWorkout(
@@ -102,6 +104,7 @@ async function readPrePlanAssessmentWorkout(
     },
   })
   if (!assessment) return null
+  if (await assessmentDraftLimitConflict(tx, assessment)) return null
   const localDate = assessment.scheduledDate.toISOString().slice(0, 10)
   const unavailableReason = publicationUnavailableReason({
     localDate,
@@ -191,8 +194,33 @@ async function inspect(
   const changes: RevisionPublicationPreview['changes'] = []
   for (const row of rows) {
     const receipt = prior.get(row.workoutId)
+    const matchingSupersededIntent =
+      receipt?.status === 'SUPERSEDED' &&
+      receipt.approvedRevisionId === input.expectedRevisionId &&
+      !hasSettledSupersededIntent(receipt) &&
+      receipt.payloadHash ===
+        publicationPayloadHash(
+          publicationPayloadSchema.parse({
+            localWorkoutId: row.workoutId,
+            revisionId: input.expectedRevisionId,
+            approved: true,
+            cancelled: row.cancelled,
+            locked: false,
+            workout: row.definition,
+            schedule: {
+              localDate: row.scheduledDate.toISOString().slice(0, 10),
+              timeZone: row.timezone,
+            },
+          }),
+        )
     const needsRecovery =
-      !!receipt && !!(receipt.status === 'UNCERTAIN' || receipt.pendingWrite || receipt.leaseToken)
+      !!receipt &&
+      !!(
+        receipt.status === 'UNCERTAIN' ||
+        receipt.pendingWrite ||
+        receipt.leaseToken ||
+        matchingSupersededIntent
+      )
     const unavailableReason = publicationUnavailableReason({
       localDate: row.scheduledDate.toISOString().slice(0, 10),
       timeZone: row.timezone,
@@ -420,7 +448,13 @@ export async function previewPrePlanAssessmentPublication(
   const baseline = prior ? confirmedPublicationPayload(prior) : null
   const before = baseline ? asWorkout(baseline) : null
   const needsRecovery =
-    !!prior && !!(prior.status === 'UNCERTAIN' || prior.pendingWrite || prior.leaseToken)
+    !!prior &&
+    !!(
+      prior.status === 'UNCERTAIN' ||
+      prior.pendingWrite ||
+      prior.leaseToken ||
+      (prior.status === 'SUPERSEDED' && !hasSettledSupersededIntent(prior))
+    )
   const same = JSON.stringify(before) === JSON.stringify(after)
   const status = prior ? publicationStatusAt(prior) : null
   const baselineStatus = baseline

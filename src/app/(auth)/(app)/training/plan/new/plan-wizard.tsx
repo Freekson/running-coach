@@ -5,12 +5,14 @@ import { PlanReviewSkeleton, PlanSetupSkeleton } from './plan-wizard-skeleton'
 import { BackLink, BackButton } from '@/components/ui/BackLink'
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { useRouter } from 'next/navigation'
 import { planCalibrationContextSchema } from '@/lib/plan-assessment'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { FormField } from '@/components/ui/FormField'
 import { Select } from '@/components/ui/Select'
 import { useToast } from '@/components/ui/Toast'
+import { toastRedirectPath } from '@/components/ui/Toast/toast-redirect'
 import { PlanWizardSkeleton } from './plan-wizard-skeleton'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { ArrowRight, Check, CircleCheck, Flag, Plus } from 'lucide-react'
@@ -43,7 +45,6 @@ import {
 import styles from './plan-wizard.module.scss'
 import { browserDrafts, deletedDraftKey, removeBrowserDrafts } from '../../../plans/browser-drafts'
 import { DraftRecovery } from '../../../plans/draft-recovery'
-import { RevisionPublication, type PublicationActions } from '../revision-publication'
 
 type Result<T> = { success: true; value: T } | { success: false; error: string }
 type ExportProps = ComponentProps<typeof PlanExportScreen>
@@ -58,31 +59,40 @@ type ReviewedResponse = Pick<ImportCommand, 'goalId' | 'draftId' | 'requestId'> 
   text: string
   generation: number
 }
+type Approval = { approved: true; planId: string; revisionId: string; revisionNumber: number }
 export type PlanWizardProps = {
   feasibilityContext?: FeasibilityContext
   assessmentAlreadyRecorded?: boolean
   assessmentWasSkipped?: boolean
+  assessmentPending?: boolean
+  assessmentStates?: { goalId: string; recorded: boolean; pending: boolean; skipped?: boolean }[]
+  returningFromAssessment?: boolean
+  onStartAssessment?: (input: {
+    goalId: string
+    draftId?: string
+    createNewPlan?: boolean
+    restartSkipped?: boolean
+  }) => Promise<Result<null | { skipped: true }>>
   ownerId: string
   goals: GoalRecord[]
   initialGoalId?: string
   resume?: PlanDraftResume
   approvedPlans?: ApprovedPlanChoice[]
   refresh?: ApprovedPlanChoice
-  publication?: PublicationActions
   onOpen: ExportProps['onOpen']
   onExport: ExportProps['onPreview']
+  onValidateExport?: ExportProps['onValidate']
   onSchedule: ExportProps['onSchedule']
   onCreateGoal: (fields: GoalFields) => Promise<GoalRecord>
   onPreview: (command: ImportCommand, text: string) => Promise<Result<PlanImportResult>>
   onApprove: (
     command: ImportCommand & { approve: true },
     text: string,
-  ) => Promise<
-    Result<
-      | { approved: false; validation: PlanImportResult }
-      | { approved: true; planId: string; revisionId: string; revisionNumber: number }
-    >
-  >
+  ) => Promise<Result<{ approved: false; validation: PlanImportResult } | Approval>>
+  onRecover: (
+    command: Pick<ImportCommand, 'goalId' | 'draftId' | 'requestId'>,
+    text: string,
+  ) => Promise<Result<Approval | null>>
 }
 
 export function PlanWizard(props: PlanWizardProps) {
@@ -119,7 +129,11 @@ function RestoreWizard(props: PlanWizardProps) {
           ? selected
           : { ...emptyWizard, goalId: props.initialGoalId }
     }
-    if (!props.refresh && props.approvedPlans?.some((plan) => plan.goalId === saved.goalId))
+    if (
+      !props.refresh &&
+      saved.step !== 3 &&
+      props.approvedPlans?.some((plan) => plan.goalId === saved.goalId)
+    )
       saved = { ...saved, step: 1 }
     return props.refresh
       ? { ...saved, goalId: props.refresh.goalId }
@@ -233,24 +247,34 @@ function Wizard({
   goals: initialGoals,
   onOpen,
   onExport,
+  onValidateExport,
   onSchedule,
   onPreview,
   onApprove,
+  onRecover,
   onCreateGoal,
+  onStartAssessment,
   refresh,
-  publication,
+  initialGoalId,
   initialState,
   feasibilityContext,
   assessmentAlreadyRecorded = false,
   assessmentWasSkipped = false,
+  assessmentPending = false,
+  assessmentStates,
+  returningFromAssessment = false,
   approvedPlans = [],
   resume,
 }: PlanWizardProps & { initialState: WizardState }) {
   const locale = useBrowserLocale()
+  const router = useRouter()
   const notify = useToast()
-  function reportError(message: string) {
-    notify('error', message, 'plan-creation-error')
-  }
+  const reportError = useCallback(
+    (message: string) => {
+      notify('error', message, 'plan-creation-error')
+    },
+    [notify],
+  )
   const [state, setState] = useState(initialState)
   const key =
     resume && state.setup
@@ -272,15 +296,13 @@ function Wizard({
   const [storageFailed, setStorageFailed] = useState(false)
   const [validation, setValidation] = useState<PlanImportResult>()
   const [reviewedResponse, setReviewedResponse] = useState<ReviewedResponse>()
-  const [approved, setApproved] = useState<{
-    planId: string
-    revisionId: string
-    revisionNumber: number
-  }>()
+  const savedApproval = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const goal = goals.find((g) => g.id === state.goalId)
   const existingPlan = !refresh && approvedPlans.find((plan) => plan.goalId === goal?.id)
   const [newPlanGoal, setNewPlanGoal] = useState<string>()
+  const [assessmentErrorGoal, setAssessmentErrorGoal] = useState<string>()
+  const automaticAssessments = useRef(new Set<string>())
   const needsPlanChoice = Boolean(
     existingPlan &&
     newPlanGoal !== goal?.id &&
@@ -294,6 +316,22 @@ function Wizard({
           constraints: state.exportState?.constraints ?? state.setup?.constraints,
         })
       : undefined
+  const assessmentKnownForGoal = goal?.id === initialGoalId
+  const assessmentState = assessmentStates?.find((item) => item.goalId === goal?.id)
+  const assessmentRecordedForGoal =
+    assessmentState?.recorded ?? (assessmentKnownForGoal && assessmentAlreadyRecorded)
+  const assessmentPendingForGoal =
+    assessmentState?.pending ?? (assessmentKnownForGoal && assessmentPending)
+  const assessmentSkippedForGoal =
+    assessmentState?.skipped ?? (assessmentKnownForGoal && assessmentWasSkipped)
+  const offerAssessment = Boolean(
+    goal &&
+    !refresh &&
+    (!existingPlan || newPlanGoal === goal.id) &&
+    !assessmentRecordedForGoal &&
+    !assessmentSkippedForGoal &&
+    (assessmentPendingForGoal || assessment?.assessmentRecommendation === 'optional_easy_session'),
+  )
   const goalDistance = goal?.distanceMeters
     ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(
         goal.distanceMeters / (state.setup?.measurementSystem === 'IMPERIAL' ? 1609.344 : 1000),
@@ -318,7 +356,7 @@ function Wizard({
     reviewedResponse.requestId === artifact?.requestId
 
   useEffect(() => {
-    if (approved) return
+    if (savedApproval.current) return
     try {
       if (state.setup && window.localStorage.getItem(deletedDraftKey(ownerId, state.setup.draftId)))
         throw new Error('Draft deleted')
@@ -343,7 +381,7 @@ function Wizard({
         setSavedDraft(undefined)
       })
     }
-  }, [state, key, approved, ownerId, refresh, resume])
+  }, [state, key, ownerId, refresh, resume])
   useEffect(() => {
     if (storageFailed) {
       notify(
@@ -414,6 +452,81 @@ function Wizard({
       setPending(false)
     }
   }
+  const beginAssessment = useCallback(
+    async (automatic = false) => {
+      if (!goal || busy.current) return
+      const draftId = state.goalId === goal.id ? state.setup?.draftId : undefined
+      const destination = `/goals/${goal.id}/assessment${draftId ? `?draftId=${encodeURIComponent(draftId)}` : ''}`
+      if (assessmentPendingForGoal && !draftId) {
+        if (automatic) router.replace(destination)
+        else router.push(destination)
+        return
+      }
+      if (!onStartAssessment) return
+      busy.current = true
+      setPending(true)
+      try {
+        const result = await onStartAssessment({
+          goalId: goal.id,
+          ...(draftId ? { draftId } : {}),
+          ...(newPlanGoal === goal.id ? { createNewPlan: true } : {}),
+          ...(!automatic ? { restartSkipped: true } : {}),
+        })
+        if (result.success) {
+          if (result.value?.skipped) {
+            router.refresh()
+            return
+          }
+          if (automatic) router.replace(destination)
+          else router.push(destination)
+        } else {
+          setAssessmentErrorGoal(goal.id)
+          reportError(result.error)
+        }
+      } catch {
+        setAssessmentErrorGoal(goal.id)
+        reportError('The assessment could not be started. Please try again.')
+      } finally {
+        busy.current = false
+        setPending(false)
+      }
+    },
+    [
+      goal,
+      state.goalId,
+      state.setup?.draftId,
+      newPlanGoal,
+      assessmentPendingForGoal,
+      onStartAssessment,
+      router,
+      reportError,
+      setAssessmentErrorGoal,
+    ],
+  )
+
+  useEffect(() => {
+    if (
+      !goal ||
+      !offerAssessment ||
+      needsPlanChoice ||
+      !onStartAssessment ||
+      pending ||
+      (returningFromAssessment && goal.id === initialGoalId) ||
+      automaticAssessments.current.has(goal.id)
+    )
+      return
+    automaticAssessments.current.add(goal.id)
+    void beginAssessment(true)
+  }, [
+    goal,
+    offerAssessment,
+    needsPlanChoice,
+    onStartAssessment,
+    pending,
+    returningFromAssessment,
+    initialGoalId,
+    beginAssessment,
+  ])
   function switchGoal(next: WizardState) {
     setNewPlanGoal(undefined)
     invalidate()
@@ -490,6 +603,24 @@ function Wizard({
       setReviewedResponse(undefined)
     }
     try {
+      if (!approve && state.step === 3) {
+        const recovered = await onRecover(
+          { goalId: input.goalId, draftId: input.draftId, requestId: input.requestId },
+          text,
+        )
+        if (!recovered.success) {
+          reportError(recovered.error)
+          return
+        }
+        if (recovered.value && (!refresh || recovered.value.planId === refresh.id)) {
+          finishApproval(recovered.value)
+          return
+        }
+        if (needsPlanChoice) {
+          setState((previous) => ({ ...previous, step: 1 }))
+          return
+        }
+      }
       if (approve) {
         const result = await onApprove({ ...input, approve: true }, text)
         if (!result.success) {
@@ -499,22 +630,11 @@ function Wizard({
         if (!result.value.approved) {
           setValidation(result.value.validation)
           reportError(
-            'Approval was not saved. Review the current errors or warnings below and try again.',
+            'Save could not be confirmed. Check Plans if an earlier attempt was interrupted, or review the errors or warnings below and try again.',
           )
           return
         }
-        setApproved(result.value)
-        try {
-          removeBrowserDrafts(
-            window.localStorage,
-            ownerId,
-            browserDrafts(window.localStorage, ownerId).filter(
-              (draft) => draft.draftId === state.setup?.draftId,
-            ),
-          )
-        } catch {
-          /* Approval is already saved on the server. */
-        }
+        finishApproval(result.value)
       } else {
         const result = await onPreview(input, text)
         if (generation !== reviewGeneration.current) return
@@ -537,11 +657,35 @@ function Wizard({
         if (result.value.valid) setState((previous) => ({ ...previous, step: 3 }))
       }
     } catch {
-      reportError('The response could not be processed. Your draft is preserved. Please try again.')
+      reportError(
+        'The request could not be confirmed. Your draft is preserved. If saving was interrupted, check Plans before trying again.',
+      )
     } finally {
-      busy.current = false
-      setPending(false)
+      if (!savedApproval.current) {
+        busy.current = false
+        setPending(false)
+      }
     }
+  }
+  function finishApproval(approval: Approval) {
+    savedApproval.current = true
+    try {
+      removeBrowserDrafts(
+        window.localStorage,
+        ownerId,
+        browserDrafts(window.localStorage, ownerId).filter(
+          (draft) => draft.draftId === state.setup?.draftId && draft.raw === JSON.stringify(state),
+        ),
+      )
+    } catch {
+      /* Approval is already saved on the server. */
+    }
+    router.replace(
+      toastRedirectPath(
+        `/training/plan/${encodeURIComponent(approval.planId)}`,
+        refresh ? 'training-plan-updated' : 'training-plan-saved',
+      ),
+    )
   }
   async function readFile(file: File | undefined) {
     if (!file || busy.current || exportPending) return
@@ -569,29 +713,6 @@ function Wizard({
       setReadingFile(false)
     }
   }
-
-  if (approved)
-    return (
-      <main className={styles.screen}>
-        <Card className={styles.stack}>
-          <h1>Training plan saved</h1>
-          <p>Your {refresh ? 'updated ' : ''}plan is ready in Running Coach.</p>
-          <p>Publish to Intervals.icu separately when you want to send workouts.</p>
-          <ButtonLink href={`/training/plan/${approved.planId}`}>View training plan</ButtonLink>
-          <ButtonLink href="/calendar" variant="secondary">
-            View training calendar
-          </ButtonLink>
-          <BackLink href="/plans">Back to Plans</BackLink>
-        </Card>
-        {refresh && publication && (
-          <RevisionPublication
-            {...publication}
-            planId={approved.planId}
-            revisionId={approved.revisionId}
-          />
-        )}
-      </main>
-    )
 
   return (
     <main className={styles.screen}>
@@ -748,11 +869,37 @@ function Wizard({
                   </div>
                 </div>
               )}
+              {state.setup && !needsPlanChoice && offerAssessment && (
+                <div className={styles.actions}>
+                  <Button
+                    onClick={() => void beginAssessment()}
+                    variant="secondary"
+                    loading={pending}
+                  >
+                    {assessmentPendingForGoal ? 'Continue assessment' : 'Start with assessment'}
+                  </Button>
+                </div>
+              )}
+              {assessmentErrorGoal === goal.id && (
+                <ButtonLink
+                  href={`/goals/${goal.id}/assessment${state.goalId === goal.id && state.setup?.draftId ? `?draftId=${encodeURIComponent(state.setup.draftId)}` : ''}`}
+                  variant="secondary"
+                >
+                  Open assessment
+                </ButtonLink>
+              )}
               {!state.setup && !needsPlanChoice && (
                 <div className={styles.actions}>
-                  <Button onClick={() => void start()} loading={pending}>
-                    {refresh ? 'Choose next weeks' : 'Set training schedule'}
-                  </Button>
+                  {offerAssessment && (
+                    <Button onClick={() => void beginAssessment()} loading={pending}>
+                      {assessmentPendingForGoal ? 'Continue assessment' : 'Start with assessment'}
+                    </Button>
+                  )}
+                  {!offerAssessment && (
+                    <Button onClick={() => void start()} loading={pending}>
+                      {refresh ? 'Choose next weeks' : 'Set training schedule'}
+                    </Button>
+                  )}
                 </div>
               )}
             </>
@@ -784,6 +931,17 @@ function Wizard({
           }}
         />
       )}
+      {offerAssessment && !needsPlanChoice && state.step !== 1 && (
+        <Card className={styles.stack}>
+          <h3>Complete your assessment first</h3>
+          <p>Your saved draft and response will be here when you return.</p>
+          <div className={styles.actions}>
+            <Button onClick={() => void beginAssessment()} loading={pending}>
+              {assessmentPendingForGoal ? 'Continue assessment' : 'Start assessment'}
+            </Button>
+          </div>
+        </Card>
+      )}
       {creatingGoal && (
         <GoalForm
           feasibilityContext={
@@ -803,7 +961,7 @@ function Wizard({
           }}
         />
       )}
-      {state.setup && goal && !needsPlanChoice && (
+      {state.setup && goal && !needsPlanChoice && !offerAssessment && (
         <div className={styles.exchangeLayout} hidden={state.step === 3}>
           {state.step === 2 && (
             <Card className={styles.stack}>
@@ -819,12 +977,6 @@ function Wizard({
             allowEventDate={goal.type === 'COMPLETION' || goal.type === 'PERFORMANCE'}
             legacyTargetDate={goal.legacyTargetDate}
             blocked={assessment?.status === 'blocked'}
-            assessmentRecommended={
-              !refresh &&
-              !assessmentAlreadyRecorded &&
-              !assessmentWasSkipped &&
-              assessment?.assessmentRecommendation === 'optional_easy_session'
-            }
             key={`${state.setup.draftId}:${state.setup.version}:${openCount}`}
             goalId={goal.id}
             goalName={goal.name}
@@ -835,6 +987,7 @@ function Wizard({
             preserveConstraints={!!refresh}
             onOpen={open}
             onPreview={onExport}
+            onValidate={onValidateExport}
             onSchedule={onSchedule}
             onStateChange={saveExportState}
             onPendingChange={setExportPending}
@@ -843,7 +996,7 @@ function Wizard({
           />
         </div>
       )}
-      {operationPending && !state.setup && <PlanSetupSkeleton />}
+      {operationPending && !state.setup && !offerAssessment && <PlanSetupSkeleton />}
       {assessment && (state.step !== 3 || assessment.status === 'blocked') && (
         <>
           <GoalFeasibilityFeedback assessment={assessment} />
@@ -865,7 +1018,7 @@ function Wizard({
           )}
         </>
       )}
-      {state.step === 2 && (
+      {state.step === 2 && !offerAssessment && (
         <Card className={styles.stack}>
           <h3>Import the ChatGPT response</h3>
           <p>
@@ -900,15 +1053,24 @@ function Wizard({
           </details>
         </Card>
       )}
-      {(operationPending || readingFile) && state.step === 2 && !validation?.valid && (
-        <PlanReviewSkeleton />
-      )}
-      {validation && !validation.valid && (
+      {(operationPending || readingFile) &&
+        !offerAssessment &&
+        state.step === 2 &&
+        !validation?.valid && <PlanReviewSkeleton />}
+      {validation && !validation.valid && !offerAssessment && (
         <Card className={styles.stack}>
           <h3>Response needs changes</h3>
           {validation.errors.some((issue) => issue.code === 'goal_feasibility') && (
             <ButtonLink href={`/goals/${state.goalId}/edit`} variant="secondary">
               Revise goal
+            </ButtonLink>
+          )}
+          {validation.errors.some((issue) => issue.code === 'assessment_pending') && (
+            <ButtonLink
+              href={`/goals/${state.goalId}/assessment${state.setup?.draftId ? `?draftId=${encodeURIComponent(state.setup.draftId)}` : ''}`}
+              variant="secondary"
+            >
+              Return to assessment
             </ButtonLink>
           )}
           <ul>
@@ -950,14 +1112,16 @@ function Wizard({
             </>
           ) : (
             <p>
-              {validation.errors.some((issue) => issue.code === 'goal_feasibility')
-                ? 'Revise the target or choose a staged starter goal, then export a fresh request. Your approved history remains preserved.'
-                : 'Return to step 1 and reopen the draft, then export a fresh request. Your current response and approved plans remain preserved.'}
+              {validation.errors.some((issue) => issue.code === 'assessment_pending')
+                ? 'Record the assessment result, then retry. Your response remains saved in this browser.'
+                : validation.errors.some((issue) => issue.code === 'goal_feasibility')
+                  ? 'Revise the target or choose a staged starter goal, then export a fresh request. Your approved history remains preserved.'
+                  : 'Return to step 1 and reopen the draft, then export a fresh request. Your current response and approved plans remain preserved.'}
             </p>
           )}
         </Card>
       )}
-      {state.step === 3 && (
+      {state.step === 3 && !offerAssessment && (
         <>
           {calibration && (
             <Card className={styles.stack}>
@@ -978,11 +1142,6 @@ function Wizard({
               goalName={goal?.name}
               sessionsPerWeek={state.setup?.constraints.sessionsPerWeek}
               measurementSystem={state.setup?.measurementSystem}
-              assessmentRecommendation={
-                assessmentAlreadyRecorded || assessmentWasSkipped
-                  ? 'not_indicated'
-                  : assessment?.assessmentRecommendation
-              }
               goalAssessment={assessment}
               eventDate={state.setup?.constraints.eventDate}
             />
@@ -1007,7 +1166,7 @@ function Wizard({
           )}
         </>
       )}
-      {state.step < 3 && state.setup && goal && !needsPlanChoice && (
+      {state.step < 3 && state.setup && goal && !needsPlanChoice && !offerAssessment && (
         <footer className={styles.setupFooter}>
           <span>Step {state.step} of 3</span>
           <div className={styles.actions}>
@@ -1045,7 +1204,7 @@ function Wizard({
           </div>
         </footer>
       )}
-      {state.step === 3 && (
+      {state.step === 3 && !offerAssessment && (
         <footer className={styles.setupFooter}>
           <span>Step 3 of 3</span>
           <div className={styles.actions}>
@@ -1061,9 +1220,11 @@ function Wizard({
             <BackButton
               className={styles.backAction}
               disabled={pending}
-              onClick={() => setState((previous) => ({ ...previous, step: 2 }))}
+              onClick={() =>
+                setState((previous) => ({ ...previous, step: needsPlanChoice ? 1 : 2 }))
+              }
             >
-              Back to ChatGPT
+              {needsPlanChoice ? 'Back to Goal & Schedule' : 'Back to ChatGPT'}
             </BackButton>
             {validation?.valid && (
               <Button

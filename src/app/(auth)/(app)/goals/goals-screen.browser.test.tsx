@@ -49,6 +49,24 @@ function button(text: string) {
   return result
 }
 
+it('starts assessment directly from a goal without an intermediate page', async () => {
+  const onStartAssessment = vi.fn().mockResolvedValue(undefined)
+  const attainableGoal = { ...goal, distanceKm: '5', elevationGainM: '' }
+  await act(async () =>
+    root.render(
+      <GoalsScreen
+        goals={[attainableGoal]}
+        onSave={vi.fn()}
+        onArchive={vi.fn()}
+        onStartAssessment={onStartAssessment}
+        feasibilityContext={unknownFeasibilityContext}
+      />,
+    ),
+  )
+  await act(async () => button('Start with assessment').click())
+  expect(onStartAssessment).toHaveBeenCalledWith(attainableGoal.id)
+})
+
 it('keeps plan creation out of goal cards and retains goal management actions', async () => {
   await act(async () =>
     root.render(<GoalsScreen goals={[goal]} onSave={vi.fn()} onArchive={vi.fn()} />),

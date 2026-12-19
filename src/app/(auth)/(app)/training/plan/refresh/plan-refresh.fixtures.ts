@@ -47,7 +47,10 @@ export const refreshSaved = {
     ...wizardSaved.exportState!,
     result: {
       requestId: request.requestId,
-      json: JSON.stringify({ request }),
+      sourceRevision: 'a'.repeat(64),
+      json: JSON.stringify({
+        request: { ...request, consent: { ...request.consent, assessmentFeedback: false } },
+      }),
       prompt: 'Synthetic manual refresh request',
       bytes: JSON.stringify(request).length,
     },

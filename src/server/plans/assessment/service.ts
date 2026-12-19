@@ -1,6 +1,7 @@
 import 'server-only'
+import { preferredWorkoutFeedback } from './feedback-selection'
 import { createHash } from 'node:crypto'
-import type { Activity, ActivityLap, Prisma } from '@prisma/client'
+import type { Prisma, Activity, ActivityLap } from '@prisma/client'
 import { planUuidSchema } from '@/schemas/plan-content.v1'
 import { planSnapshotSchema } from '@/lib/plan-snapshot'
 import {
@@ -30,6 +31,7 @@ import {
 import { workoutCompletionAt } from '../completion'
 import { calibrationGuidance } from './policy'
 import { getPrismaClient } from '@/server/db/client'
+import { resolvePrePlanAssessmentId } from './preplan-link'
 
 const seconds = (value: bigint | null) =>
   value !== null && value > BigInt(0) && value <= BigInt(Number.MAX_SAFE_INTEGER)
@@ -60,6 +62,7 @@ export function observedAssessment(
   workoutId: string,
   definition: unknown,
   activity: RecordedActivity,
+  allowPartial = false,
 ): ObservedAssessment {
   const timer = seconds(activity.totalMs),
     elapsed = seconds(activity.elapsedMs)
@@ -114,7 +117,7 @@ export function observedAssessment(
         : 'unavailable',
     averageHrBpm: hr(activity.avgHrBpm),
     maxHrBpm: hr(activity.maxHrBpm),
-    reliable: paired && !short,
+    reliable: paired && (allowPartial || !short),
     quality,
     splits: activity.laps.slice(0, 20).map((lap) => ({
       index: lap.lapIndex,
@@ -132,12 +135,14 @@ async function readState(
   planId: string,
   now: Date,
   revisionId?: string,
+  includeUnassessed = false,
 ) {
   const userId = ownerId(owner)
   const plan = await tx.trainingPlan.findFirst({
     where: ownedIdWhere(owner, planUuidSchema.parse(planId)),
     include: {
       goal: { select: { archived: true } },
+      goalAssessment: true,
       currentRevision: {
         include: {
           workouts: {
@@ -163,24 +168,50 @@ async function readState(
       : plan.currentRevision
   if (revisionId && !revision) throw new OwnedResourceNotFoundError()
   const snapshot = planSnapshotSchema.safeParse(revision?.snapshot)
-  if (!snapshot.success || !snapshot.data.initialAssessment || !revision) return null
-  const assessment = snapshot.data.initialAssessment
+  if (!snapshot.success || !revision) return null
+  const assessmentId = await resolvePrePlanAssessmentId(tx, owner, {
+    planId,
+    goalId: plan.goalId,
+    snapshot: revision.snapshot,
+    linkedId: plan.goalAssessmentId,
+  })
+  const prePlan = assessmentId
+    ? plan.goalAssessment?.id === assessmentId
+      ? plan.goalAssessment
+      : await tx.goalAssessment.findFirst({
+          where: ownedWhere(owner, { id: assessmentId, goalId: plan.goalId }),
+        })
+    : null
+  const assessment =
+    snapshot.data.initialAssessment ??
+    (prePlan ? { selection: 'included' as const, workoutId: prePlan.id } : null)
+  const assessmentForCalibration =
+    assessment ??
+    (includeUnassessed ? { selection: 'skipped' as const, workoutId: undefined } : null)
+  if (!assessmentForCalibration) return null
+  const syntheticAssessment = !assessment
+  const selectedAssessment = assessmentForCalibration
   const rows = revision.workouts
   const skipped = new Set(snapshot.data.skippedWorkoutIds ?? [])
-  const assessmentRow = rows.find((row) => row.workoutId === assessment.workoutId)
+  const assessmentRow = rows.find((row) => row.workoutId === selectedAssessment.workoutId)
   const assessmentSkipped =
-    assessment.selection === 'skipped' ||
-    !assessmentRow ||
-    assessmentRow.cancelled ||
-    skipped.has(assessmentRow.workoutId)
-  const activityIds = rows.flatMap((row) =>
-    !row.cancelled &&
-    !skipped.has(row.workoutId) &&
-    workoutCompletionAt(row.workout) &&
-    row.workout.completedActivityId
-      ? [row.workout.completedActivityId]
-      : [],
-  )
+    selectedAssessment.selection === 'skipped' ||
+    (!assessmentRow && !prePlan) ||
+    !!assessmentRow?.cancelled ||
+    (!!assessmentRow && skipped.has(assessmentRow.workoutId))
+  const workoutByActivity = new Map<string, string>()
+  for (const row of rows) {
+    const activityId = row.workout.completedActivityId
+    if (
+      !row.cancelled &&
+      !skipped.has(row.workoutId) &&
+      workoutCompletionAt(row.workout) &&
+      activityId
+    )
+      workoutByActivity.set(activityId, row.workoutId)
+  }
+  const activityIds = [...workoutByActivity.keys()]
+  if (prePlan?.activityId) activityIds.push(prePlan.activityId)
   const scope = await activityReadScope(owner, tx)
   const activities = await tx.activity.findMany({
     where: {
@@ -200,9 +231,43 @@ async function readState(
       duplicateCandidatesAsSecond: { select: { firstActivityId: true } },
     },
   })
-  const feedbackRows = await tx.workoutFeedback.findMany({
-    where: ownedWhere(owner, { planId, activityId: { in: activityIds } }),
+  const savedFeedback = await tx.workoutFeedback.findMany({
+    where: ownedWhere(owner, { activityId: { in: activityIds } }),
   })
+  // Feedback describes the recorded activity. After a match is corrected, retain
+  // its saved feedback but associate it only with the current workout. If the
+  // current pairing has feedback of its own, prefer that explicit choice.
+  const feedbackByActivity = new Map<string, (typeof savedFeedback)[number]>()
+  for (const row of savedFeedback) {
+    const currentWorkoutId = workoutByActivity.get(row.activityId)
+    if (!currentWorkoutId) continue
+    const previous = feedbackByActivity.get(row.activityId)
+    const preferred = preferredWorkoutFeedback(
+      previous ? [previous, row] : [row],
+      currentWorkoutId,
+      planId,
+    )
+    if (preferred) feedbackByActivity.set(row.activityId, preferred)
+  }
+  const feedbackRows = [
+    ...[...feedbackByActivity.values()]
+      .filter((row) => row.effort !== null || row.discomfort !== null || row.stoppedEarly !== null)
+      .map((row) => ({
+        ...row,
+        workoutId: workoutByActivity.get(row.activityId)!,
+      })),
+    ...(prePlan?.activityId
+      ? [
+          {
+            workoutId: prePlan.id,
+            activityId: prePlan.activityId,
+            effort: prePlan.effort,
+            discomfort: prePlan.discomfort,
+            stoppedEarly: prePlan.stoppedEarly,
+          },
+        ]
+      : []),
+  ]
   const acknowledgements = await tx.planRefinementState.findUnique({
     where: { userId_planId: { userId, planId } },
   })
@@ -236,6 +301,11 @@ async function readState(
     ]
     for (const peer of peers) groups.set(group(peer), group(activity.id))
   }
+  const initialActivity = prePlan?.activityId ? byActivity.get(prePlan.activityId) : undefined
+  if (prePlan && initialActivity) {
+    seen.add(group(initialActivity.id))
+    observations.push(observedAssessment(prePlan.id, prePlan.definition, initialActivity, true))
+  }
   // Keep the assessment plus the most recent bounded set of logical sessions.
   const ordered = [...rows]
     .filter(
@@ -243,8 +313,8 @@ async function readState(
     )
     .sort(
       (a, b) =>
-        Number(b.workoutId === assessment.workoutId) -
-          Number(a.workoutId === assessment.workoutId) ||
+        Number(b.workoutId === selectedAssessment.workoutId) -
+          Number(a.workoutId === selectedAssessment.workoutId) ||
         b.scheduledDate.getTime() - a.scheduledDate.getTime() ||
         a.workoutId.localeCompare(b.workoutId),
     )
@@ -264,16 +334,20 @@ async function readState(
     if (peers.length) result.quality.push('flagged_duplicate_group_counted_once')
     observations.push(result)
   }
-  const result = observations.find((item) => item.workoutId === assessment.workoutId) ?? null
+  const result =
+    observations.find((item) => item.workoutId === selectedAssessment.workoutId) ?? null
   const reliable = observations.filter((item) => item.reliable)
   const baseline = new Set([
     ...(snapshot.data.calibration?.activityIds ?? []),
     ...(acknowledgements?.acknowledgedActivityIds ?? []),
+    ...(prePlan?.activityId ? [prePlan.activityId] : []),
   ])
   const lastReviewedRun = Math.max(
     -Infinity,
     ...observations
-      .filter((item) => baseline.has(item.activityId) || item.workoutId === assessment.workoutId)
+      .filter(
+        (item) => baseline.has(item.activityId) || item.workoutId === selectedAssessment.workoutId,
+      )
       .map((item) => Date.parse(item.startedAt)),
   )
   const newRuns = reliable.filter(
@@ -284,7 +358,7 @@ async function readState(
   ).length
   const first = !assessmentSkipped && result?.reliable && !baseline.has(result.activityId)
   const stage = first ? ('assessment' as const) : ('follow_up' as const)
-  const ids = reliable.map((item) => item.activityId).sort()
+  const ids = [...new Set(reliable.map((item) => item.activityId))].sort().slice(0, 200)
   const active =
     plan.status === 'ACTIVE' && !plan.goal.archived && revision.id === plan.currentRevisionId
   const available =
@@ -306,21 +380,24 @@ async function readState(
     planId,
     revisionId: revision.id,
     active,
-    selection: assessment.selection,
-    workoutId: assessment.workoutId ?? null,
+    selection: selectedAssessment.selection,
+    workoutId: selectedAssessment.workoutId ?? null,
     status: assessmentSkipped
       ? 'skipped'
       : result
-        ? result.reliable && feedback(result.workoutId, result.activityId)?.stoppedEarly !== true
+        ? result.reliable &&
+          (prePlan || feedback(result.workoutId, result.activityId)?.stoppedEarly !== true)
           ? 'completed'
           : 'incomplete'
-        : assessmentRow?.workout.completedActivityId || assessmentRow?.workout.completedAt
+        : prePlan ||
+            assessmentRow?.workout.completedActivityId ||
+            assessmentRow?.workout.completedAt
           ? 'awaiting_match'
           : 'planned',
     result,
     feedback: result ? feedback(result.workoutId, result.activityId) : null,
     followUps: observations
-      .filter((item) => item.workoutId !== assessment.workoutId)
+      .filter((item) => item.workoutId !== selectedAssessment.workoutId)
       .slice(0, 3)
       .map((item) => ({ result: item, feedback: feedback(item.workoutId, item.activityId) })),
     refinement: {
@@ -333,7 +410,14 @@ async function readState(
       caution,
     },
   }
-  return { view, observations, feedbackRows, baseline: [...baseline] }
+  return {
+    view,
+    observations,
+    feedbackRows,
+    syntheticAssessment,
+    visibleActivityIds: [...byActivity.keys()],
+    baseline: [...baseline],
+  }
 }
 
 export async function getPlanAssessment(
@@ -370,18 +454,23 @@ export async function listAvailablePlanRefinements(owner: OwnerContext) {
     where: ownedWhere(owner, {
       status: 'ACTIVE' as const,
       goal: { archived: false },
-      currentRevision: {
-        is: {
-          snapshot: {
-            path: ['initialAssessment', 'policyVersion'],
-            equals: 'initial-assessment-v1',
+      OR: [
+        { goalAssessmentId: { not: null } },
+        { goal: { assessments: { some: { status: 'PLAN_CREATED' } } } },
+        {
+          currentRevision: {
+            is: {
+              snapshot: {
+                path: ['initialAssessment', 'policyVersion'],
+                equals: 'initial-assessment-v1',
+              },
+            },
           },
         },
-      },
+      ],
     }),
     select: { id: true, goal: { select: { name: true } } },
     orderBy: { updatedAt: 'desc' },
-    take: 3,
   })
   const views = await Promise.all(
     plans.map(async (plan) => ({
@@ -389,9 +478,11 @@ export async function listAvailablePlanRefinements(owner: OwnerContext) {
       view: await getPlanAssessment(owner, plan.id),
     })),
   )
-  return views.flatMap((item) =>
-    item.view?.refinement.available ? [{ name: item.name, view: item.view }] : [],
-  )
+  return views
+    .flatMap((item) =>
+      item.view?.refinement.available ? [{ name: item.name, view: item.view }] : [],
+    )
+    .slice(0, 3)
 }
 
 export async function planCalibrationForExport(
@@ -406,17 +497,12 @@ export async function planCalibrationForExport(
   },
   now: Date,
 ): Promise<PlanCalibrationContext | undefined> {
-  if (!consent.recordedActivityMetrics) return undefined
-  const state = await readState(tx, owner, planId, now)
-  if (!state || !state.view.active || !state.view.refinement.activityIds.length) return undefined
+  const state = await readState(tx, owner, planId, now, undefined, true)
+  if (!state || !state.view.active) return undefined
   const ref = state.view.refinement
-  return {
-    policyVersion: 'plan-calibration-v1',
-    stage: ref.stage,
-    confidence: ref.confidence,
-    evidenceKey: ref.evidenceKey,
-    activityIds: ref.activityIds,
-    observations: state.observations.slice(0, 20).map((item) => ({
+  const observations = (consent.recordedActivityMetrics ? state.observations : [])
+    .slice(0, 20)
+    .map((item) => ({
       ...item,
       quality: consent.activityHeartRate
         ? item.quality
@@ -429,26 +515,46 @@ export async function planCalibrationForExport(
             averageHrBpm: consent.activityHeartRate ? lap.averageHrBpm : null,
           }))
         : [],
-    })),
-    ...(consent.assessmentFeedback
-      ? {
-          feedback: state.feedbackRows
-            .filter((row) =>
-              state.observations.some(
-                (item) => item.workoutId === row.workoutId && item.activityId === row.activityId,
-              ),
-            )
-            .map((row) => ({
-              workoutId: row.workoutId,
-              activityId: row.activityId,
-              ...workoutFeedbackSchema.parse({
-                effort: row.effort,
-                discomfort: row.discomfort,
-                stoppedEarly: row.stoppedEarly,
-              }),
-            })),
-        }
-      : {}),
+    }))
+  const feedback = consent.assessmentFeedback
+    ? state.feedbackRows
+        .filter((row) => state.visibleActivityIds.includes(row.activityId))
+        .map((row) => ({
+          workoutId: row.workoutId,
+          activityId: row.activityId,
+          ...workoutFeedbackSchema.parse({
+            effort: row.effort,
+            discomfort: row.discomfort,
+            stoppedEarly: row.stoppedEarly,
+          }),
+        }))
+        .sort(
+          (a, b) =>
+            a.activityId.localeCompare(b.activityId) || a.workoutId.localeCompare(b.workoutId),
+        )
+    : undefined
+  if ((!observations.length || state.syntheticAssessment) && !feedback?.length) return undefined
+  const stage = consent.recordedActivityMetrics ? ref.stage : 'follow_up'
+  const activityIds = consent.recordedActivityMetrics ? ref.activityIds : []
+  const evidenceKey = createHash('sha256')
+    .update(
+      JSON.stringify({
+        version: 'plan-calibration-export-v1',
+        stage,
+        activityIds,
+        observations,
+        feedback,
+      }),
+    )
+    .digest('hex')
+  return {
+    policyVersion: 'plan-calibration-v1',
+    stage,
+    confidence: consent.recordedActivityMetrics ? ref.confidence : 'low',
+    evidenceKey,
+    activityIds,
+    observations,
+    ...(feedback ? { feedback } : {}),
     guidance: calibrationGuidance,
   }
 }
@@ -489,17 +595,41 @@ export async function saveWorkoutFeedback(owner: OwnerContext, input: unknown) {
   const userId = ownerId(owner),
     command = saveWorkoutFeedbackSchema.parse(input)
   return planTransaction(async (tx) => {
-    await lockActivePlan(tx, owner, command.planId, command.expectedRevisionId)
-    const member = await tx.planRevisionWorkout.findFirst({
-      where: ownedWhere(owner, {
-        planId: command.planId,
-        revisionId: command.expectedRevisionId,
-        workoutId: command.workoutId,
-        cancelled: false,
-      }),
-      include: { workout: true },
+    const plan = await lockActivePlan(tx, owner, command.planId, command.expectedRevisionId)
+    const revision = await tx.planRevision.findFirst({
+      where: ownedWhere(owner, { id: command.expectedRevisionId, planId: command.planId }),
+      select: { snapshot: true },
     })
-    if (!member || member.workout.completedActivityId !== command.activityId)
+    const prePlanId = await resolvePrePlanAssessmentId(tx, owner, {
+      planId: command.planId,
+      goalId: plan.goalId,
+      snapshot: revision?.snapshot,
+      linkedId: plan.goalAssessmentId,
+    })
+    const prePlan =
+      prePlanId === command.workoutId
+        ? await tx.goalAssessment.findFirst({
+            where: {
+              userId,
+              id: command.workoutId,
+              goalId: plan.goalId,
+              activityId: command.activityId,
+              status: 'PLAN_CREATED',
+            },
+          })
+        : null
+    const member = prePlan
+      ? null
+      : await tx.planRevisionWorkout.findFirst({
+          where: ownedWhere(owner, {
+            planId: command.planId,
+            revisionId: command.expectedRevisionId,
+            workoutId: command.workoutId,
+            cancelled: false,
+          }),
+          include: { workout: true },
+        })
+    if (!prePlan && (!member || member.workout.completedActivityId !== command.activityId))
       throw new OwnedResourceNotFoundError()
     const activity = await tx.activity.findFirst({
       where: {
@@ -510,6 +640,13 @@ export async function saveWorkoutFeedback(owner: OwnerContext, input: unknown) {
       },
     })
     if (!activity) throw new OwnedResourceNotFoundError()
+    if (prePlan) {
+      await tx.goalAssessment.update({
+        where: { userId_id: { userId, id: prePlan.id } },
+        data: command.feedback ?? { effort: null, discomfort: null, stoppedEarly: null },
+      })
+      return
+    }
     const where = {
       userId_workoutId_activityId: {
         userId,
@@ -517,11 +654,24 @@ export async function saveWorkoutFeedback(owner: OwnerContext, input: unknown) {
         activityId: command.activityId,
       },
     }
-    if (!command.feedback)
+    if (!command.feedback) {
+      // An empty current-pair record prevents feedback from an older plan or
+      // pairing from reappearing, while preserving that plan's saved history.
       await tx.workoutFeedback.deleteMany({
-        where: ownedWhere(owner, { workoutId: command.workoutId, activityId: command.activityId }),
+        where: ownedWhere(owner, { planId: command.planId, activityId: command.activityId }),
       })
-    else
+      await tx.workoutFeedback.create({
+        data: {
+          userId,
+          planId: command.planId,
+          workoutId: command.workoutId,
+          activityId: command.activityId,
+          effort: null,
+          discomfort: null,
+          stoppedEarly: null,
+        },
+      })
+    } else
       await tx.workoutFeedback.upsert({
         where,
         create: {

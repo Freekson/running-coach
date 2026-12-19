@@ -10,6 +10,7 @@ import { Checkbox } from '@/components/ui/Checkbox'
 import { DateField } from '@/components/ui/DateField'
 import { Dialog } from '@/components/ui/Dialog'
 import { FormField } from '@/components/ui/FormField'
+import { InfoTooltip } from '@/components/ui/InfoTooltip'
 import { Select } from '@/components/ui/Select'
 import { useToast } from '@/components/ui/Toast'
 import { SectionHeading } from '@/components/ui/SectionHeading'
@@ -32,12 +33,12 @@ import { WeekdayPicker } from './weekday-picker'
 import { usePlanToday } from './use-plan-today'
 import type { RunningBackground } from '@/lib/goal-feasibility'
 
-type Result<T> = { success: true; value: T } | { success: false; error: string }
+type Result<T> =
+  { success: true; value: T } | { success: false; error: string; recovery?: 'schedule' }
 type Props = {
   allowEventDate?: boolean
   legacyTargetDate?: string | null
   blocked?: boolean
-  assessmentRecommended?: boolean
   goalId: string
   goalName: string
   initialSetup?: ExportSetup
@@ -55,6 +56,10 @@ type Props = {
     createNewPlan?: boolean
   }) => Promise<Result<ExportSetup>>
   onPreview: (input: ExportSelection) => Promise<Result<ExportArtifact>>
+  onValidate?: (input: {
+    requestId: string
+    sourceRevision: string
+  }) => Promise<Result<ExportArtifact | null>>
   onSchedule: (input: {
     draftId: string
     expectedVersion: number
@@ -78,6 +83,7 @@ export function PlanExportScreen({
   initialSetup,
   onOpen,
   onPreview,
+  onValidate,
   onSchedule,
   stage = 'all',
   formId,
@@ -88,7 +94,6 @@ export function PlanExportScreen({
   onContinue,
   onInvalidate,
   blocked = false,
-  assessmentRecommended = false,
 }: Props) {
   const locale = useBrowserLocale()
   const notify = useToast()
@@ -99,9 +104,6 @@ export function PlanExportScreen({
     initialState ? normalizeExportFormState(initialState) : undefined,
   )
   const [setup, setSetup] = useState(initialSetup)
-  const [includeAssessment, setIncludeAssessment] = useState(
-    initialState?.initialAssessment ?? (assessmentRecommended ? true : undefined),
-  )
   const keepConstraints = preserveConstraints || setup?.mode === 'refresh'
   const [constraints, setConstraints] = useState(
     preserveConstraints || initialSetup?.mode === 'refresh'
@@ -115,6 +117,9 @@ export function PlanExportScreen({
   const today = usePlanToday(timezone, setup?.today ?? '')
   const [consent, setConsent] = useState<ExportConsent>(
     restored?.consent ?? { ...defaultExportConsent },
+  )
+  const [feedbackConsentExplicit, setFeedbackConsentExplicit] = useState(
+    restored?.feedbackConsentExplicit ?? false,
   )
   const [background, setBackground] = useState<ExportBackground>(
     restored?.background ?? {
@@ -147,7 +152,7 @@ export function PlanExportScreen({
     onStateChange?.({
       constraints,
       consent,
-      ...(includeAssessment !== undefined ? { initialAssessment: includeAssessment } : {}),
+      feedbackConsentExplicit,
       background,
       start,
       length,
@@ -159,7 +164,7 @@ export function PlanExportScreen({
   }, [
     constraints,
     consent,
-    includeAssessment,
+    feedbackConsentExplicit,
     background,
     start,
     length,
@@ -270,16 +275,20 @@ export function PlanExportScreen({
       setup.runningBackground !== undefined && background.experience !== setup.runningBackground
     setPending(true)
     if (stage !== 'constraints' || constraintsChanged || backgroundChanged) invalidate()
+    setServerError(false)
+    let savingSchedule = false
     try {
       let version = setup.version
       let currentSetup = setup
       if (constraintsChanged || backgroundChanged) {
+        savingSchedule = true
         const saved = await onSchedule({
           draftId: setup.draftId,
           expectedVersion: version,
           constraints,
           ...(backgroundChanged ? { runningBackground: background.experience } : {}),
         })
+        savingSchedule = false
         if (!saved.success) {
           reportError(saved.error)
           setServerError(true)
@@ -309,9 +318,6 @@ export function PlanExportScreen({
           endDate: addHealthDays(start, Number(length) - 1),
         },
         consent,
-        ...(!keepConstraints && assessmentRecommended
-          ? { initialAssessment: includeAssessment ?? true }
-          : {}),
         runningBackground: background.experience,
         ...(consent.athleteReport
           ? {
@@ -327,7 +333,7 @@ export function PlanExportScreen({
       })
       if (!response.success) {
         reportError(response.error)
-        setServerError(true)
+        setServerError(response.recovery === 'schedule')
         return
       }
       setPreparedRequest({ consent, artifact: response.value })
@@ -335,7 +341,7 @@ export function PlanExportScreen({
       return response.value
     } catch {
       reportError('The preview could not be prepared. Check the date window and try again.')
-      setServerError(true)
+      setServerError(savingSchedule)
     } finally {
       setPending(false)
     }
@@ -344,7 +350,25 @@ export function PlanExportScreen({
     if (blocked || shareBusy.current || formPending) return
     shareBusy.current = true
     setSharing(action)
-    const prepared = result ? Promise.resolve(result) : preview()
+    const prepared = (async () => {
+      if (!result?.sourceRevision || !onValidate) return preview()
+      try {
+        const checked = await onValidate({
+          requestId: result.requestId,
+          sourceRevision: result.sourceRevision,
+        })
+        if (!checked.success) {
+          reportError(checked.error)
+          return undefined
+        }
+        if (!checked.value) return preview()
+        setResult(checked.value)
+        return checked.value
+      } catch {
+        reportError('The request could not be checked. Please try again.')
+        return undefined
+      }
+    })()
     try {
       if (action === 'copy') {
         // Start clipboard access in the click event. Promise-backed ClipboardItem
@@ -588,17 +612,6 @@ export function PlanExportScreen({
                   <p className={styles.hint}>
                     Generate the next few weeks now; refresh your workouts as you progress.
                   </p>
-                  {!keepConstraints && assessmentRecommended && (
-                    <Checkbox
-                      label="Start with an optional Initial Assessment"
-                      hint="A short, controlled easy run-walk that fits your time limit. Keep effort conversational, walk whenever needed and stop if uncomfortable. You can skip it and start conservatively."
-                      checked={includeAssessment ?? true}
-                      onChange={(event) => {
-                        invalidate()
-                        setIncludeAssessment(event.target.checked)
-                      }}
-                    />
-                  )}
                   {!keepConstraints && (
                     <div className={styles.daySection}>
                       <WeekdayPicker
@@ -651,13 +664,28 @@ export function PlanExportScreen({
                   running history.
                 </p>
                 <fieldset disabled={pending} className={styles.optionalHealth}>
-                  <legend>Optional health data</legend>
-                  <p>Excluded unless you opt in. Only available saved information is shared.</p>
+                  <legend>
+                    <span className={styles.optionalHealthLegend}>
+                      Optional health data
+                      <InfoTooltip label="About optional health data">
+                        Excluded unless you opt in. Only available saved information is shared.
+                      </InfoTooltip>
+                    </span>
+                  </legend>
                   <Checkbox
                     label="Include stored sleep, resting heart rate and sufficiently covered HRV"
                     checked={consent.recovery}
                     onChange={(event) => {
                       changeConsent({ ...consent, recovery: event.target.checked })
+                    }}
+                  />
+                  <Checkbox
+                    label="Include saved workout effort, discomfort and stopped-early feedback"
+                    hint="Sensitive optional feedback is excluded from ChatGPT unless you select it here."
+                    checked={consent.assessmentFeedback ?? false}
+                    onChange={(event) => {
+                      setFeedbackConsentExplicit(true)
+                      changeConsent({ ...consent, assessmentFeedback: event.target.checked })
                     }}
                   />
                   <Checkbox
@@ -667,16 +695,6 @@ export function PlanExportScreen({
                       changeConsent({ ...consent, limitationsOrFatigue: event.target.checked })
                     }}
                   />
-                  {keepConstraints && (
-                    <Checkbox
-                      label="Include saved workout effort, discomfort and stopped-early feedback"
-                      hint="Sensitive optional feedback is excluded from ChatGPT unless you select it here."
-                      checked={consent.assessmentFeedback ?? false}
-                      onChange={(event) =>
-                        changeConsent({ ...consent, assessmentFeedback: event.target.checked })
-                      }
-                    />
-                  )}
                 </fieldset>
                 <div className={styles.actions}>
                   <Button

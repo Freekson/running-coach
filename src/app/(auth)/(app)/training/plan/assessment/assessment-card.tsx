@@ -177,8 +177,7 @@ function FeedbackForm({
     <fieldset className={styles.feedback} disabled={pending || !data.active}>
       <legend>Optional post-workout feedback</legend>
       <p>
-        Share only what you choose. This is stored privately and excluded from ChatGPT unless you
-        explicitly include it when exporting.
+        Your saved feedback is included automatically when you create or update a plan with ChatGPT.
       </p>
       <Select
         id={`effort-${result.workoutId}`}

@@ -34,6 +34,8 @@ import { previewPlanImport } from './exchange/import'
 import { approvePlanImport } from './exchange/approve'
 import { getPlanRevision } from './revisions'
 import { previewRevisionPublication, sendRevisionPublication } from './publication'
+import { startPrePlanAssessment, recordPrePlanAssessmentActivity } from './assessment/preplan'
+import { getPlansOverview } from './overview'
 
 const requested = process.env.npm_lifecycle_event === 'test:db'
 if (requested) config()
@@ -91,6 +93,10 @@ describe.skipIf(!enabled)(
       vi.stubEnv('CREDENTIAL_ENCRYPTION_KEY_V1', randomBytes(32).toString('base64'))
       prisma = await getPrismaClient()
       provider = await publicationProviderFixture()
+      provider.control.fitExport = publicationFitFixture(false, {
+        stepCount: 6,
+        durationSeconds: 300,
+      })
       vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
         const url = new URL(String(input))
         if (url.hostname === 'intervals.icu') return provider.fetcher(input, init)
@@ -164,6 +170,28 @@ describe.skipIf(!enabled)(
           surface: 'ANY',
           elevationGainM: null,
         })
+        const assessment = await startPrePlanAssessment(owner, {
+          goalId: goal.id,
+          browserTimezone: 'Asia/Tokyo',
+        })
+        expect((await getPlansOverview(owner)).assessments).toContainEqual(
+          expect.objectContaining({ goalId: goal.id, stage: 'scheduled', draftId: null }),
+        )
+        expect((await getPlansOverview(foreign)).assessments).not.toContainEqual(
+          expect.objectContaining({ goalId: goal.id }),
+        )
+        const assessmentActivity = await prisma.activity.create({
+          data: {
+            userId: owner.userId,
+            sourceProvider: 'GARMIN',
+            garminAccountId: accountId,
+            sportType: 'RUNNING',
+            startedAt: new Date(),
+            listStartedAt: new Date(),
+            totalMs: BigInt(120000),
+          },
+        })
+        await recordPrePlanAssessmentActivity(owner, assessment.id, assessmentActivity.id)
         const draft = await createPlanDraft(owner, {
           goalId: goal.id,
           constraints: {
@@ -174,6 +202,9 @@ describe.skipIf(!enabled)(
             timezone: 'Asia/Tokyo',
           },
         })
+        expect((await getPlansOverview(owner)).assessments).toContainEqual(
+          expect.objectContaining({ goalId: goal.id, stage: 'ready', draftId: draft.id }),
+        )
         const exportInput = {
           draftId: draft.id,
           expectedVersion: 0,
@@ -242,6 +273,11 @@ describe.skipIf(!enabled)(
           text,
         )
         if (!approved.approved) throw new Error('Plan approval failed')
+        const overview = await getPlansOverview(owner)
+        expect(overview.assessments).not.toContainEqual(
+          expect.objectContaining({ goalId: goal.id }),
+        )
+        expect(overview.plans).toContainEqual(expect.objectContaining({ id: approved.planId }))
         expect(provider.calls).toHaveLength(beforeCalls)
         expect(await prisma.workoutPublication.count({ where: { userId: owner.userId } })).toBe(0)
         const input = { planId: approved.planId, expectedRevisionId: approved.revisionId }
@@ -269,18 +305,15 @@ describe.skipIf(!enabled)(
           (call) => call.method === 'POST' && call.athlete === key,
         ).length
         expect(await publish()).toMatchObject({
-          status: 'UNCERTAIN',
-          errorCode: 'EXPORT_UNVERIFIED',
-        })
-        provider.control.fitExport = publicationFitFixture(false, {
-          stepCount: 6,
-          durationSeconds: 300,
-        })
-        expect(await publish()).toMatchObject({
           status: 'PUBLISHED',
           watch: 'UNVERIFIED',
           garminConnect: 'UNVERIFIED',
         })
+        expect(
+          provider.calls.some(
+            (call) => call.athlete === key && call.path.endsWith('/download.fit'),
+          ),
+        ).toBe(true)
         expect(
           provider.calls.filter((call) => call.method === 'POST' && call.athlete === key),
         ).toHaveLength(writes)
@@ -347,7 +380,7 @@ describe.skipIf(!enabled)(
           expect.anything(),
         )
         expect(new Set(imported).size).toBe(1)
-        expect(await prisma.activity.count({ where: { userId: owner.userId } })).toBe(1)
+        expect(await prisma.activity.count({ where: { userId: owner.userId } })).toBe(2)
         await expect(getActivityMatching(foreign, { activityId: imported[0] })).rejects.toThrow()
         const matchCommand = {
           activityId: imported[0],
@@ -376,7 +409,6 @@ describe.skipIf(!enabled)(
             where: { userId: owner.userId, sourceProvider: 'INTERVALS' },
           }),
         ).toBe(0)
-        provider.control.fitExport = undefined
       }
       expect(provider.events.size).toBe(2)
     }, 120000)

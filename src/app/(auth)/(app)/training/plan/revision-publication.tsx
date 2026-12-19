@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Dialog, ConfirmDialog } from '@/components/ui/Dialog'
+import { useToast } from '@/components/ui/Toast'
 import {
   intervalsPaceConsentDescription,
   type IntervalsPaceConsent,
@@ -17,6 +18,7 @@ import { publicationStatusLabels, type PublicationSummary } from '@/lib/workout-
 import styles from './new/plan-wizard.module.scss'
 
 function publicationErrorCopy(code: string) {
+  if (code === 'STALE_BASELINE_VERIFIED') return 'Previous publication checked'
   return (
     Object.entries(intervalsPaceMessages).find(([known]) => known === code)?.[1] ??
     code.replaceAll('_', ' ')
@@ -153,14 +155,25 @@ export function RevisionPublication({
   initialPreview,
   disconnected = false,
   workoutDetailHref,
+  primaryAction = false,
+  assessment = false,
+  beforeReview,
+  onChooseDate,
 }: PublicationActions & {
   planId: string
   revisionId: string
   initialPreview?: RevisionPublicationPreview
   disconnected?: boolean
   workoutDetailHref?: string
+  primaryAction?: boolean
+  assessment?: boolean
+  beforeReview?: (input: {
+    recoveryOnly: boolean
+  }) => Promise<{ success: true } | { success: false; error: string }>
+  onChooseDate?: () => void
 }) {
   const locale = useBrowserLocale()
+  const toast = useToast()
   const [preview, setPreview] = useState<RevisionPublicationPreview | undefined>(initialPreview)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [receipts, setReceipts] = useState<Receipt[]>([])
@@ -199,7 +212,17 @@ export function RevisionPublication({
     setRecoveryAttempted(false)
     try {
       const next = await loadPreview()
-      if (next) setReviewOpen(true)
+      if (!next) return
+      if (beforeReview) {
+        const prepared = await beforeReview({
+          recoveryOnly: next.changes.some((change) => !!change.recovery),
+        })
+        if (!prepared.success) {
+          setError(prepared.error)
+          return
+        }
+      }
+      setReviewOpen(true)
     } catch {
       setPreview(undefined)
       setReviewOpen(false)
@@ -256,8 +279,17 @@ export function RevisionPublication({
     setNotice('')
     setReceipts([])
     let completed = 0
+    let superseded = false
     const recoveryErrors: string[] = []
     try {
+      if (beforeReview && batch.some((change) => !change.recovery)) {
+        const prepared = await beforeReview({ recoveryOnly: false })
+        if (!prepared.success) {
+          setReviewOpen(false)
+          setError(prepared.error)
+          return
+        }
+      }
       for (const [index, change] of batch.entries()) {
         setProgress({
           name: change.after.definition.name,
@@ -323,6 +355,7 @@ export function RevisionPublication({
           return
         }
         recordReceipt(change, result.value)
+        if (result.value.status === 'SUPERSEDED') superseded = true
         if (!['PUBLISHED', 'CANCELLED', 'SUPERSEDED'].includes(result.value.status)) {
           if (change.recovery) {
             recoveryErrors.push(
@@ -352,9 +385,13 @@ export function RevisionPublication({
         )
       } else if (refreshed.changes.length) {
         setNotice('Some changes remain pending. Review the refreshed batch before continuing.')
-      } else {
-        setNotice(
-          'Batch results were saved. Intervals.icu publication does not verify Garmin watch delivery.',
+      } else if (!superseded) {
+        setReviewOpen(false)
+        setReceipts([])
+        toast(
+          'success',
+          assessment ? 'Assessment published to Intervals.icu.' : 'Changes saved to Intervals.icu.',
+          'workout-publication',
         )
       }
     } catch {
@@ -383,6 +420,15 @@ export function RevisionPublication({
     setPending(true)
     setError('')
     try {
+      if (beforeReview) {
+        const prepared = await beforeReview({ recoveryOnly: false })
+        if (!prepared.success) {
+          setPaceConfirmation(undefined)
+          setReviewOpen(false)
+          setError(prepared.error)
+          return
+        }
+      }
       const result = await onSend({
         planId,
         expectedRevisionId: revisionId,
@@ -406,6 +452,16 @@ export function RevisionPublication({
         ) {
           setNotice(
             'Pace settings were approved for this workout. Review and confirm any remaining changes separately.',
+          )
+        } else if (refreshed && ['PUBLISHED', 'CANCELLED'].includes(result.value.status)) {
+          setReviewOpen(false)
+          setReceipts([])
+          toast(
+            'success',
+            assessment
+              ? 'Assessment published to Intervals.icu.'
+              : 'Changes saved to Intervals.icu.',
+            'workout-publication',
           )
         }
         return
@@ -476,7 +532,7 @@ export function RevisionPublication({
         </ButtonLink>
       ) : (
         <Button
-          variant="secondary"
+          variant={primaryAction ? 'primary' : 'secondary'}
           loading={pending && !reviewOpen && !paceConfirmation}
           disabled={pending}
           aria-haspopup="dialog"
@@ -499,8 +555,8 @@ export function RevisionPublication({
           {error}
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
-      {!!receipts.length && (
+      {notice && !reviewOpen && <p role="status">{notice}</p>}
+      {!!receipts.length && !assessment && (
         <details className={styles.publicationResults}>
           <summary>
             Recent Intervals.icu results ({receipts.length}) ·{' '}
@@ -525,7 +581,10 @@ export function RevisionPublication({
                 {receipt.recoveryOnly && receipt.status === 'SUPERSEDED'
                   ? 'Previous publication reconciled; the protected workout was not sent again.'
                   : publicationStatusLabels[receipt.status]}
-                {receipt.errorCode ? ` · ${publicationErrorCopy(receipt.errorCode)}` : ''}
+                {receipt.errorCode &&
+                !(receipt.status === 'PUBLISHED' && receipt.errorCode === 'EXPORT_UNVERIFIED')
+                  ? ` · ${publicationErrorCopy(receipt.errorCode)}`
+                  : ''}
               </li>
             ))}
           </ul>
@@ -534,13 +593,15 @@ export function RevisionPublication({
 
       <Dialog
         open={reviewOpen}
-        title="Review publication"
+        title={assessment ? 'Publish assessment' : 'Review publication'}
         description={
-          changes.length
-            ? `${changes.length} pending ${changes.length === 1 ? 'change' : 'changes'} · ${summarizedChanges(changes)}.`
-            : 'Check which approved workouts are eligible for publication.'
+          assessment
+            ? undefined
+            : changes.length
+              ? `${changes.length} pending ${changes.length === 1 ? 'change' : 'changes'} · ${summarizedChanges(changes)}.`
+              : 'Check which approved workouts are eligible for publication.'
         }
-        size="wide"
+        size={assessment ? 'default' : 'wide'}
         scroll="body"
         onClose={() => {
           if (!pending) setReviewOpen(false)
@@ -548,14 +609,31 @@ export function RevisionPublication({
         pending={pending}
         actions={
           <>
-            <Button variant="secondary" disabled={pending} onClick={() => setReviewOpen(false)}>
-              Close
-            </Button>
+            {assessment &&
+            !batch.length &&
+            unavailable.some((item) => item.unavailableReason === 'PAST') &&
+            onChooseDate ? (
+              <Button
+                disabled={pending}
+                onClick={() => {
+                  setReviewOpen(false)
+                  onChooseDate()
+                }}
+              >
+                Change date
+              </Button>
+            ) : (
+              <Button variant="secondary" disabled={pending} onClick={() => setReviewOpen(false)}>
+                {assessment ? (batch.length ? 'Cancel' : 'Done') : 'Close'}
+              </Button>
+            )}
             {!!batch.length && (
               <Button loading={pending} onClick={() => void publishBatch()}>
                 {recoveriesFirst
                   ? 'Check publication status'
-                  : `Confirm and publish ${batch.length} ${batch.length === 1 ? 'change' : 'changes'}`}
+                  : assessment
+                    ? 'Publish assessment'
+                    : `Confirm and publish ${batch.length} ${batch.length === 1 ? 'change' : 'changes'}`}
               </Button>
             )}
             {recoveryAttempted && recoveriesFirst && changes.some((change) => !change.recovery) && (
@@ -575,7 +653,7 @@ export function RevisionPublication({
               </p>
             )}
             {notice && <p role="status">{notice}</p>}
-            {!!receipts.length && (
+            {!!receipts.length && !assessment && (
               <p role="status">
                 {
                   receipts.filter(
@@ -601,21 +679,35 @@ export function RevisionPublication({
             {recoveriesFirst && (
               <p>Publication status needs checking before changes can be published.</p>
             )}
-            {!changes.length && <p>No pending publication changes for eligible workouts.</p>}
+            {!changes.length && (!assessment || !notice) && (
+              <p>
+                {assessment
+                  ? unavailable.some((item) => item.unavailableReason === 'PAST')
+                    ? 'This assessment is scheduled for a past date. Choose today or a later date to publish it.'
+                    : preview.workouts.some((workout) => workout.status === 'PUBLISHED')
+                      ? 'This assessment is already published to Intervals.icu.'
+                      : 'This assessment cannot be published right now. Check its status and try again.'
+                  : 'No pending publication changes for eligible workouts.'}
+              </p>
+            )}
             {!!changes.length && (
               <ul className={styles.publicationList} aria-label="Proposed publication changes">
                 {changes.map((change) => (
                   <li className={styles.day} key={change.workoutId}>
                     <strong>
                       {formatLocalDate(change.after.scheduledDate, locale)} ·{' '}
-                      {change.after.definition.name}
+                      {assessment
+                        ? change.after.definition.name.replace(/^Optional easy\b/i, 'Easy')
+                        : change.after.definition.name}
                     </strong>
-                    <p>{changeSummary(change, locale)}</p>
+                    {(!assessment || change.operation !== 'CREATE') && (
+                      <p>{changeSummary(change, locale)}</p>
+                    )}
                   </li>
                 ))}
               </ul>
             )}
-            {!!changes.length && (
+            {!!changes.length && !assessment && (
               <a
                 href={workoutDetailHref ?? `/training/plan/${planId}#saved-plan-schedule`}
                 onClick={() => setReviewOpen(false)}
@@ -623,8 +715,7 @@ export function RevisionPublication({
                 View workouts in saved schedule
               </a>
             )}
-            <p>Compared with saved publication records; Garmin watch delivery is not verified.</p>
-            {!!unavailable.length && (
+            {!!unavailable.length && !assessment && (
               <details>
                 <summary>Unavailable workouts ({unavailable.length})</summary>
                 <ul>

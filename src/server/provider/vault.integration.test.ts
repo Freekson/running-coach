@@ -522,7 +522,30 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
         surface: 'ANY',
       },
     })
-    const assessmentResult = { activityId: garmin.id, durationSeconds: 360, source: 'GARMIN' }
+    const missed = {
+      id: randomUUID(),
+      date: '2026-11-06',
+      timezone: 'UTC',
+      definition: {
+        schemaVersion: 1 as const,
+        name: 'Easy assessment',
+        sport: 'RUNNING' as const,
+        steps: [
+          {
+            type: 'step' as const,
+            termination: { type: 'time' as const, durationSeconds: 600 },
+            target: { type: 'free' as const },
+          },
+        ],
+      },
+    }
+    const assessmentResult = {
+      activityId: garmin.id,
+      durationSeconds: 360,
+      source: 'GARMIN',
+      missedSessions: [missed],
+      assessmentSetup: { draftId: randomUUID(), maxSessionMinutes: 10 },
+    }
     const linkedAssessment = await prisma.goalAssessment.create({
       data: {
         userId: a.id,
@@ -597,7 +620,7 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
       prisma.goalAssessment.findUniqueOrThrow({ where: { id: linkedAssessment.id } }),
     ).resolves.toMatchObject({
       activityId: null,
-      result: null,
+      result: { missedSessions: [missed], assessmentSetup: assessmentResult.assessmentSetup },
       status: 'NO_DATA',
       effort: null,
       discomfort: null,

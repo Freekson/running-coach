@@ -91,20 +91,20 @@ publishRevision })` claims that single receipt. Retry calls the same method.
    a stale numeric ID's absence alone never establishes cancellation. Reject
    mismatched numeric/external identities, duplicate matches and failed lookups.
    Nullable provider fields on unrelated calendar entries are accepted, while
-   the app's own prescription must still match the intended fields and FIT.
+   the app's own calendar event must still match the intended fields and FIT.
    Create/update/reschedule use calendar bulk upsert with a unique per-write
    `running-coach-write:<UUID>` tag persisted before the request. Cancellation
    targets the verified **numeric** event ID, so a delayed delete cannot remove
    a later recreated event. A lost response remains uncertain, retains the
    intent, and is recovered by readback on explicit retry. No blind second POST
    is issued when readback already matches.
-7. Pace workouts reuse RUN-40's owner-bound preflight. Successful calendar write
-   is read back and the exported FIT prescription is checked with RUN-40's
-   verifier. Export/readback failure retains remote identity and an uncertain
-   receipt; retry reconciles and verifies again. A newer approval supersedes old
+7. Pace workouts reuse RUN-40's owner-bound preflight. A successful calendar
+   write returns the created or updated event; the exported FIT prescription is
+   checked before publication is confirmed. If the response is lost, the stable
+   identity and write marker allow a read-only recovery check. A newer approval supersedes old
    intent only after any pending write is resolved, without resending its
    prescription. The owner then explicitly queues the new revision.
-   Successful verification advances the confirmed payload. When a superseded
+   A matching event and verified FIT advance the confirmed payload. When a superseded
    effect is proven by matching remote readback, its observed payload becomes
    the baseline for the separately confirmed successor.
 
@@ -125,7 +125,8 @@ receipt remains a separate state in the planning UI.
 ## Truthful downstream status
 
 Queued, failed, uncertain, superseded, cancelled and published are distinct.
-`PUBLISHED` means the Intervals calendar and FIT prescription were verified;
+`PUBLISHED` means the matching Intervals calendar event was accepted or recovered
+and its FIT prescription was verified.
 `garminConnect` and `watch` remain `UNVERIFIED` in every response.
 The UI uses the supplied status labels and downstream guidance:
 connect Garmin Connect in Intervals Settings, enable **Upload planned workouts**,

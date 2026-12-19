@@ -8,6 +8,8 @@ import { getPrismaClient } from '@/server/db/client'
 import { getOwnerContext, type OwnerContext } from '@/server/authorization/ownership'
 import { addHealthDays, healthLocalDay } from '@/lib/health-history'
 import { defaultExportConsent } from '@/lib/plan-export'
+import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
+import { startPrePlanAssessment, recordPrePlanAssessmentActivity } from '../assessment/preplan'
 import { exchangeRequestSchema } from '@/schemas/plan-exchange.v1'
 import { openPlanExport, issuePlanExport, getIssuedPlanExport } from './export'
 
@@ -119,6 +121,15 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
     const run = await prisma.activity.findFirstOrThrow({
       where: { userId: a.id, garminAccountId: 'synthetic-export-current-account' },
     })
+    const assessment = await startPrePlanAssessment(owner, {
+      goalId,
+      browserTimezone: 'Asia/Tokyo',
+    })
+    await prisma.goalAssessment.update({
+      where: { id: assessment.id },
+      data: { scheduledDate: new Date(`${yesterday}T00:00:00Z`) },
+    })
+    await recordPrePlanAssessmentActivity(owner, assessment.id, run.id)
     await prisma.activityLap.create({
       data: {
         userId: a.id,
@@ -210,7 +221,7 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
     }
     await expect(getIssuedPlanExport(other, artifact.requestId)).rejects.toThrow('not found')
   })
-  it('exports bounded old recorded history without classifying an activity title as a race or current fitness', async () => {
+  it('requires an assessment when the only recorded run is too old to represent current fitness', async () => {
     const user = await prisma.user.create({ data: { authSubject: `${prefix}-old-only` } })
     const athlete = getOwnerContext({ id: user.id, role: 'USER', email: null })
     await prisma.integrationConnection.create({
@@ -245,33 +256,20 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
         surface: 'ANY',
       },
     })
-    const setup = await openPlanExport(
-      athlete,
-      { goalId: goal.id, browserTimezone: 'Asia/Tokyo' },
-      { initialOnly: true },
-    )
-    const artifact = await issuePlanExport(athlete, {
-      draftId: setup.draftId,
-      expectedVersion: setup.version,
-      allowedDetailWindow: {
-        startDate: addHealthDays(today, 1),
-        endDate: addHealthDays(today, 28),
-      },
-      consent: defaultExportConsent,
-      background: { experience: 'unknown', firstWorkoutEver: null },
+    const context = await readGoalFeasibilityContext(athlete, undefined, {
+      goalId: goal.id,
+      browserTimezone: 'Asia/Tokyo',
     })
-    const context = (await getIssuedPlanExport(athlete, artifact.requestId)).trainingContext
-    expect(context.lastRecordedRunAt).toBe(old.startedAt.toISOString())
-    expect(context.daysSinceLastRecordedRun.value).toBeGreaterThanOrEqual(400)
-    expect(context.recentRunSamples).toEqual([])
-    expect(
-      context.recentTrainingSummary.rollingTotals.every((total) => total.distance.value === null),
-    ).toBe(true)
-    expect(context.athleteReport).toMatchObject({ experience: 'unknown', firstWorkoutEver: null })
-    expect(context.athleteReport?.raceOrTestResults).toBeUndefined()
-    expect(artifact.prompt).not.toContain('PRIVATE old 5 km race')
-    expect(artifact.prompt).not.toContain('synthetic-old-account')
-    await expect(getIssuedPlanExport(other, artifact.requestId)).rejects.toThrow('not found')
+    expect(context.evidence.recentRuns).toBe(0)
+    expect(context.evidence.daysSinceLastRecordedRun).toBeGreaterThanOrEqual(400)
+    expect(old.activityTitle).toBe('PRIVATE old 5 km race')
+    await expect(
+      openPlanExport(
+        athlete,
+        { goalId: goal.id, browserTimezone: 'Asia/Tokyo' },
+        { initialOnly: true },
+      ),
+    ).rejects.toThrow(/complete your easy assessment/i)
   })
   it('opens a reusable owner draft and saves consent-filtered dated evidence without credentials', async () => {
     const setup = await openPlanExport(owner, { goalId })
@@ -443,7 +441,7 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
   })
 
   it.each(['new_runner', 'returning_runner', 'currently_training', 'unknown'] as const)(
-    'round-trips consented %s background with empty Garmin history and unknown first-ever status',
+    'requires assessment for %s background with empty Garmin history without inferring beginner status',
     async (experience) => {
       const user = await prisma.user.create({
         data: { authSubject: `${prefix}-${experience}` },
@@ -459,44 +457,21 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
           targetDate: new Date(addHealthDays(today, 90)),
         },
       })
-      const setup = await openPlanExport(
-        athlete,
-        { goalId: goal.id, browserTimezone: 'Asia/Tokyo' },
-        { initialOnly: true },
-      )
-      const command = {
-        draftId: setup.draftId,
-        expectedVersion: setup.version,
-        allowedDetailWindow: {
-          startDate: addHealthDays(today, 1),
-          endDate: addHealthDays(today, 28),
-        },
-        background: { experience, firstWorkoutEver: null },
-      }
-      const artifact = await issuePlanExport(athlete, {
-        ...command,
-        consent: { ...defaultExportConsent, athleteReport: true },
+      const context = await readGoalFeasibilityContext(athlete, undefined, {
+        goalId: goal.id,
+        background: experience,
+        browserTimezone: 'Asia/Tokyo',
       })
-      const request = await getIssuedPlanExport(athlete, artifact.requestId)
-      expect(request.trainingContext.athleteReport).toMatchObject({
-        experience,
-        firstWorkoutEver: null,
-        provenance: {
-          source: 'ATHLETE',
-          quality: 'reported',
-          observedAt: request.generatedAt,
-        },
-      })
-      expect(request.trainingContext.lastRecordedRunAt).toBeNull()
+      expect(context.background).toBe(experience)
+      expect(context.evidence.recentRuns).toBe(0)
+      await expect(
+        openPlanExport(
+          athlete,
+          { goalId: goal.id, browserTimezone: 'Asia/Tokyo' },
+          { initialOnly: true },
+        ),
+      ).rejects.toThrow(/complete your easy assessment/i)
       expect(await prisma.activity.count({ where: { userId: athlete.userId } })).toBe(0)
-      await expect(getIssuedPlanExport(owner, artifact.requestId)).rejects.toThrow('not found')
-      const excluded = await issuePlanExport(athlete, {
-        ...command,
-        consent: { ...defaultExportConsent, athleteReport: false },
-      })
-      expect(
-        (await getIssuedPlanExport(athlete, excluded.requestId)).trainingContext.athleteReport,
-      ).toBeUndefined()
     },
   )
 })

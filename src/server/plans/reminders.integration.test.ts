@@ -19,6 +19,7 @@ import {
 import { constraintsFixture, contentFixture } from './fixtures'
 import { PlanConflictError } from './transaction'
 import { getPlanReminders, respondToPlanReminder } from './reminders'
+import { seedRecordedAssessment } from './assessment/preplan.integration.fixtures'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -66,6 +67,7 @@ describe.skipIf(!enabled)('RUN-47 persistent owner-scoped plan reminders in Post
   })
 
   async function approve(content = contentFixture(), base?: { planId: string; id: string }) {
+    if (!base) await seedRecordedAssessment(prisma, owner, goalId)
     const draft = base
       ? await createPlanRefreshDraft(owner, { planId: base.planId, baseRevisionId: base.id })
       : await createPlanDraft(owner, { goalId, constraints: constraintsFixture })

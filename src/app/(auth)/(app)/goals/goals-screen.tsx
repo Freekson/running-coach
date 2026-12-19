@@ -26,6 +26,7 @@ type GoalsScreenProps = {
   onDelete?: (id: string) => Promise<void>
   onCreate?: () => void
   onEdit?: (id: string) => void
+  onStartAssessment?: (id: string) => Promise<void>
 }
 
 const tabs = ['Active', 'Achieved', 'Archived'] as const
@@ -41,6 +42,7 @@ export function GoalsScreen({
   onCreate,
   onEdit,
   feasibilityContext,
+  onStartAssessment,
 }: GoalsScreenProps) {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Active')
   const [filter, setFilter] = useState<'ALL' | GoalType>('ALL')
@@ -65,6 +67,23 @@ export function GoalsScreen({
     } catch {
       setError(
         `Your goal could not be ${goal.archived ? 'restored' : 'archived'}. Please try again.`,
+      )
+    } finally {
+      setPendingId(null)
+    }
+  }
+
+  async function startAssessment(goal: GoalView) {
+    if (pendingId || !onStartAssessment) return
+    setPendingId(goal.id)
+    setError('')
+    try {
+      await onStartAssessment(goal.id)
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'The assessment could not be started. Please try again.',
       )
     } finally {
       setPendingId(null)
@@ -205,16 +224,28 @@ export function GoalsScreen({
                     )}
                   </div>
                   <footer className={styles.cardActions}>
-                    {offersAssessment && (
-                      <ButtonLink
-                        href={`/goals/${goal.id}/assessment`}
-                        variant="secondary"
-                        size="compact"
-                        className={`${styles.cardAction} ${styles.editAction}`}
-                      >
-                        Start with assessment
-                      </ButtonLink>
-                    )}
+                    {offersAssessment &&
+                      (onStartAssessment ? (
+                        <Button
+                          onClick={() => void startAssessment(goal)}
+                          variant="secondary"
+                          size="compact"
+                          className={`${styles.cardAction} ${styles.editAction}`}
+                          loading={pendingId === goal.id}
+                          disabled={!!pendingId}
+                        >
+                          Start with assessment
+                        </Button>
+                      ) : (
+                        <ButtonLink
+                          href={`/goals/${goal.id}/assessment`}
+                          variant="secondary"
+                          size="compact"
+                          className={`${styles.cardAction} ${styles.editAction}`}
+                        >
+                          Start with assessment
+                        </ButtonLink>
+                      ))}
                     {!goal.archived && !goal.progress?.achieved && (
                       <Button
                         variant="secondary"

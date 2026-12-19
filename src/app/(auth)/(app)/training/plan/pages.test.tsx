@@ -1,6 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 vi.mock('server-only', () => ({}))
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => vi.fn() }))
+vi.mock('./new/draft-approval-recovery', () => ({
+  DraftApprovalRecovery: () => <button>Check whether plan was saved</button>,
+}))
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   plans: vi.fn(),
@@ -12,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   resume: vi.fn(),
   feasibility: vi.fn(),
   browserTimezone: vi.fn(),
+  assessments: vi.fn(),
 }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: mocks.user,
@@ -33,6 +38,21 @@ vi.mock('next/navigation', () => ({
   },
 }))
 vi.mock('@/server/plans/refresh', () => ({ listApprovedPlans: mocks.plans }))
+vi.mock('@/server/plans/assessment/preplan', async (original) => ({
+  ...(await original<typeof import('@/server/plans/assessment/preplan')>()),
+  listPrePlanAssessmentStates: mocks.assessments,
+}))
+vi.mock('@/server/plans/publication', async (original) => ({
+  ...(await original<typeof import('@/server/plans/publication')>()),
+  previewRevisionPublication: async () => {
+    throw new Error('Publication unavailable')
+  },
+  readRevisionPublicationHistory: async () => [],
+}))
+vi.mock('@/server/provider/vault', async (original) => ({
+  ...(await original<typeof import('@/server/provider/vault')>()),
+  getProviderConnectionStatus: async () => ({ provider: 'INTERVALS', status: 'DISCONNECTED' }),
+}))
 vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.resume }))
 vi.mock('@/server/plans/revisions', () => ({
   getTrainingPlan: mocks.plan,
@@ -61,6 +81,7 @@ beforeEach(() => {
   mocks.goals.mockResolvedValue([wizardGoal])
   mocks.measurement.mockResolvedValue('METRIC')
   mocks.browserTimezone.mockResolvedValue('America/New_York')
+  mocks.assessments.mockResolvedValue([])
   mocks.feasibility.mockResolvedValue(undefined)
   mocks.plan.mockResolvedValue({
     status: 'ACTIVE',
@@ -108,6 +129,15 @@ beforeEach(() => {
   }
   mocks.revisions.mockResolvedValue([revision])
   mocks.revision.mockResolvedValue(revision)
+})
+
+it('fails closed when assessment status cannot be loaded', async () => {
+  mocks.assessments.mockRejectedValueOnce(new Error('private database error'))
+  const page = await NewPage({ searchParams: Promise.resolve({ goalId: wizardGoal.id }) })
+  const html = renderToStaticMarkup(page.props.children)
+  expect(html).toContain('Assessment status unavailable')
+  expect(html).not.toContain('private database error')
+  expect(page.props.children.type).not.toBe(PlanWizardRoute)
 })
 const history = () =>
   HistoryPage({

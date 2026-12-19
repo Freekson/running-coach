@@ -9,6 +9,14 @@ Prisma target assertions, marker and role SQL, and their executable guard live
 in `prisma/scripts/`. The RUN-70 recovery preflight is
 `scripts/migrations/prepare-run70-migrations.mjs` and runs through
 `pnpm db:prepare:run70` in the guarded CI migration sequence.
+
+The plan approval receipt migration adds a nullable hash to `plan_drafts`; it
+does not rewrite existing drafts or revisions. Deploy the migration before the
+application code; adding the column requires a brief table lock. Existing approvals have no receipt and retain their previous
+retry behavior. Rolling application code back leaves the nullable column in
+place; do not remove it while the new code is deployed. If database recovery is
+needed, follow the normal backup and restore procedure rather than modifying
+approved plan history.
 The CLI rejects a direct URL whose host, port, database, or effective PostgreSQL
 schema does not match the runtime URL after removing Neon's `-pooler` suffix.
 This foundation uses only the `public` schema; a different `schema` URL
@@ -203,3 +211,11 @@ include `VERCEL_ENV`.
 **Unverified here:** direct inspection of Vercel settings/deployments and
 production Neon is unavailable without account access. The reported deployed
 checks prove read connectivity and marker separation, not deployed writes.
+
+## Assessment history migration
+
+`20261217000000_assessment_history` replaces the one-assessment-per-goal index with an owner-scoped partial unique index for unresolved assessments and an index for retrieving the latest assessment. Existing rows and plan links are retained; no athlete data is backfilled or removed.
+
+Take and verify a recoverable backup or point-in-time restore before deployment. Pause planning writes and drain old application instances, apply the migration with the guarded direct connection, deploy the matching application version, then resume writes. Older application versions assume one assessment per goal and must not serve traffic after multiple assessments can be created. PostgreSQL takes table/index locks while changing indexes; schedule for low traffic.
+
+A rollback to older application code is unsafe after a goal has multiple assessments. Stop writes and restore the matching database and application version from the verified backup, or roll forward with a compatible fix; do not delete historical assessments merely to recreate the former unique index.

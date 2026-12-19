@@ -22,6 +22,42 @@ vi.mock('./stored-context', async (original) => ({
   readStoredActivityCoverage: mocks.coverage,
   readStoredRecovery: mocks.recovery,
 }))
+vi.mock('../assessment/preplan-observation', async (original) => ({
+  ...(await original<typeof import('../assessment/preplan-observation')>()),
+  readPrePlanActivity: vi.fn().mockImplementation((_tx, _owner, id) =>
+    ['00000000-0000-4000-8000-000000000700', '00000000-0000-4000-8000-000000000701'].includes(id)
+      ? {
+          id,
+          startedAt: new Date('2026-01-01T00:00:00.000Z'),
+          totalMs: BigInt(60000),
+          elapsedMs: BigInt(60000),
+          movingMs: BigInt(60000),
+          distanceMeters: { toNumber: () => 100 },
+          avgHrBpm: null,
+          maxHrBpm: null,
+          laps: [],
+        }
+      : null,
+  ),
+  readPrePlanObservation: vi.fn().mockImplementation((_tx, _owner, id) =>
+    id === '00000000-0000-4000-8000-000000000701'
+      ? {
+          activityId: id,
+          startedAt: '2026-11-14T00:00:00.000Z',
+          durationSeconds: 60,
+          durationBasis: 'timer',
+          elapsedDurationSeconds: 60,
+          movingDurationSeconds: 60,
+          distanceMeters: 100,
+          paceSecondsPerKm: 600,
+          averageHrBpm: null,
+          maxHrBpm: null,
+          reliability: 'paired_observation',
+          splits: [],
+        }
+      : null,
+  ),
+}))
 import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorization/ownership'
 import { defaultExportConsent } from '@/lib/plan-export'
 import {
@@ -61,12 +97,15 @@ const draft = {
   planId: null as string | null,
 }
 const tx = {
+  $queryRaw: vi.fn(),
   planDraft: { findFirst: vi.fn() },
   goal: { findFirst: vi.fn() },
   athleteProfile: { findUnique: vi.fn(), upsert: vi.fn() },
   planRevision: { count: vi.fn(), findFirst: vi.fn() },
   trainingPlan: { findFirst: vi.fn() },
+  integrationConnection: { findUnique: vi.fn().mockResolvedValue(null) },
   goalAssessment: { findFirst: vi.fn() },
+  workoutPublication: { findUnique: vi.fn() },
   planRevisionWorkout: { findMany: vi.fn() },
   planExchangeRequest: { create: vi.fn(), findFirst: vi.fn() },
 }
@@ -86,6 +125,7 @@ const command = {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers()
+  vi.stubEnv('BETTER_AUTH_SECRET', 'synthetic-export-test-secret-at-least-32-characters')
   vi.setSystemTime(fixtureNow)
   mocks.transaction.mockImplementation((fn) => fn(tx))
   tx.planDraft.findFirst.mockImplementation(({ where }) =>
@@ -102,7 +142,11 @@ beforeEach(() => {
   })
   tx.athleteProfile.findUnique.mockResolvedValue({ measurementSystem: 'IMPERIAL' })
   tx.planRevision.count.mockResolvedValue(0)
-  tx.goalAssessment.findFirst.mockResolvedValue(null)
+  tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
+    where.status?.in?.includes('PLAN_CREATED') && where.status.in.length === 3
+      ? { activityId: fixtureId(701), timezone: 'Asia/Tokyo' }
+      : null,
+  )
   tx.planExchangeRequest.create.mockImplementation(async ({ data }) => data)
   mocks.coverage.mockResolvedValue(coverageFixture())
   mocks.evidence.mockImplementation(async (context, options) =>
@@ -128,6 +172,45 @@ beforeEach(() => {
       options,
     ),
   )
+})
+
+it('rejects new requests that try to embed a provisional assessment', async () => {
+  await expect(issuePlanExport(owner, { ...command, initialAssessment: true })).rejects.toThrow(
+    'assessment separately',
+  )
+  expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
+})
+
+it('requires a recorded assessment before issuing an initial plan with limited evidence', async () => {
+  tx.goalAssessment.findFirst.mockResolvedValue(null)
+  await expect(issuePlanExport(owner, command)).rejects.toThrow(/complete your easy assessment/i)
+  expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
+})
+
+it('issues a conservative initial request after an explicit settled skip', async () => {
+  const skipped = {
+    id: fixtureId(702),
+    status: 'SKIPPED',
+    activityId: null,
+    timezone: 'Asia/Tokyo',
+  }
+  tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
+    where.status?.in && !where.status.in.includes('SKIPPED') ? null : skipped,
+  )
+  tx.workoutPublication.findUnique.mockResolvedValue(null)
+  const exported = request(await issuePlanExport(owner, command))
+  expect(exported.mode).toBe('initial')
+  if (exported.mode === 'initial') expect(exported.assessmentChoice).toBe('skipped')
+  expect(exported.trainingContext.prePlanAssessment).toBeUndefined()
+})
+
+it('rejects stale background from another tab without overwriting the newer profile', async () => {
+  tx.athleteProfile.findUnique.mockResolvedValue({ runningBackground: 'currently_training' })
+  await expect(
+    issuePlanExport(owner, { ...command, runningBackground: 'new_runner' }),
+  ).rejects.toMatchObject({ code: 'background_changed' })
+  expect(tx.athleteProfile.upsert).not.toHaveBeenCalled()
+  expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
 })
 
 function request(artifact: { json: string }) {
@@ -178,7 +261,42 @@ function mockRefresh() {
   tx.planRevisionWorkout.findMany.mockResolvedValue(rows)
   return { base, rows }
 }
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
+
+it.each([false, true])('honors assessment feedback consent %s for refresh', async (selected) => {
+  const { base } = mockRefresh()
+  tx.goalAssessment.findFirst.mockResolvedValue({
+    status: 'READY_TO_PLAN',
+    activityId: fixtureId(700),
+    effort: 'hard',
+    discomfort: true,
+    stoppedEarly: true,
+    continuousRunning: null,
+  })
+  const exported = request(
+    await issuePlanExport(owner, {
+      ...command,
+      allowedDetailWindow: { startDate: '2026-11-17', endDate: '2026-12-14' },
+      consent: { ...defaultExportConsent, assessmentFeedback: selected },
+    }),
+  )
+  expect(exported.consent.assessmentFeedback).toBe(selected)
+  expect(exported.trainingContext.prePlanAssessment?.feedback).toEqual(
+    selected ? { effort: 'hard', discomfort: true, stoppedEarly: true } : undefined,
+  )
+  expect(tx.goalAssessment.findFirst).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({
+        userId: owner.userId,
+        goalId: draft.goalId,
+        plan: { id: base.planId },
+      }),
+    }),
+  )
+})
 
 describe('RUN-35 issued owner-bound request snapshots', () => {
   it.each(['INTERMEDIATE', 'ADVANCED'])(

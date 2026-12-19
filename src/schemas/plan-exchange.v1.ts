@@ -122,7 +122,10 @@ export const exchangeRequestSchema = z
       issue(['athleteLocalDate'], 'Local date must match generation instant and timezone')
     const context = request.trainingContext
     if (context.planCalibration) {
-      if (!request.consent.recordedActivityMetrics)
+      if (
+        !request.consent.recordedActivityMetrics &&
+        (context.planCalibration.observations.length || context.planCalibration.activityIds.length)
+      )
         issue(['trainingContext', 'planCalibration'], 'Calibration observations were not selected')
       if (!request.consent.assessmentFeedback && context.planCalibration.feedback?.length)
         issue(

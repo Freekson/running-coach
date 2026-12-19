@@ -41,7 +41,6 @@ export function PlanReview({
   goalName = 'Training goal',
   sessionsPerWeek,
   measurementSystem = 'METRIC',
-  assessmentRecommendation,
   goalAssessment,
   eventDate,
 }: {
@@ -50,7 +49,6 @@ export function PlanReview({
   goalName?: string
   sessionsPerWeek?: number
   measurementSystem?: MeasurementSystem
-  assessmentRecommendation?: GoalFeasibility['assessmentRecommendation']
   goalAssessment?: GoalFeasibility
   eventDate?: string | null
 }) {
@@ -70,7 +68,6 @@ export function PlanReview({
       ? response.workouts
       : preview.refresh!.schedule.filter((w) => !w.cancelled)
   const ordered = [...schedule].sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))
-  const first = ordered[0]
   const date = (value: string) => formatLocalDate(value, locale)
   const sessions = (count: number) => `${count} ${count === 1 ? 'session' : 'sessions'}`
   const distance = (meters: number) =>
@@ -265,22 +262,6 @@ export function PlanReview({
           {date(response.detailWindow.startDate)} – {date(response.detailWindow.endDate)} ·{' '}
           {sessions(schedule.length)}. Select a workout to see its steps.
         </p>
-        {response.mode === 'initial' &&
-          first &&
-          assessmentRecommendation === 'optional_easy_session' && (
-            <aside className={reviewStyles.assessment}>
-              <strong>Start with an easy assessment</strong>
-              <p>
-                First session: {first.definition.name}, {date(first.scheduledDate)}. A short,
-                controlled easy run–walk can help gather current evidence. Check that this first
-                workout suits that purpose, or ask ChatGPT for a gentler starting session.
-              </p>
-              <p>
-                After you choose Garmin Sync now, upcoming workouts can be reviewed with the new
-                evidence. One session does not establish precise training zones.
-              </p>
-            </aside>
-          )}
         <ReadOnlyTrainingCalendar
           key={preview.requestId}
           workouts={schedule}

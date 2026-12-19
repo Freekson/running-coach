@@ -5,10 +5,22 @@ const redirectNotices = {
     tone: 'error',
     message: 'An invitation link is required to create an account.',
   },
-} as const satisfies Record<string, { tone: ToastTone; message: string }>
+  'training-plan-saved': {
+    tone: 'success',
+    message: 'Training plan saved',
+    key: 'plan-creation-error',
+  },
+  'training-plan-updated': {
+    tone: 'success',
+    message: 'Plan updated',
+    key: 'plan-creation-error',
+  },
+} as const satisfies Record<string, { tone: ToastTone; message: string; key?: string }>
 
 /** Only known codes become messages; URL values are never displayed as text. */
-export function redirectNotice(code: string | null): { tone: ToastTone; message: string } | null {
+export function redirectNotice(
+  code: string | null,
+): { tone: ToastTone; message: string; key?: string } | null {
   if (code && Object.hasOwn(redirectNotices, code)) {
     return redirectNotices[code as keyof typeof redirectNotices]
   }

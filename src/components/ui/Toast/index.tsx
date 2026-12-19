@@ -38,7 +38,7 @@ function RedirectNoticeConsumer({ notify }: { notify: Notify }) {
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
     if (codes.length !== 1) return
     const notice = redirectNotice(codes[0])
-    if (notice) notify(notice.tone, notice.message)
+    if (notice) notify(notice.tone, notice.message, notice.key)
   }, [query, notify])
 
   return null

@@ -106,17 +106,15 @@ it('opens canonical workout steps from the shared read-only calendar', async () 
   expect(host.querySelector('dialog[open]')?.textContent).toContain('Free effort')
   expect(host.querySelector('dialog[open]')?.textContent).toContain('Synthetic easy run')
 })
-it('ties the optional assessment recommendation to the first actual session without rewriting workouts', async () => {
+it('does not reinterpret the first workout as a separate assessment', async () => {
   const preview = structuredClone(wizardPreview.preview)
   const before = structuredClone(preview)
-  await render({ preview, assessmentRecommendation: 'optional_easy_session' })
-  expect(host.textContent).toContain('Start with an easy assessment')
-  expect(host.textContent).toContain('First session: Synthetic easy run')
-  expect(host.textContent).toContain('One session does not establish precise training zones')
+  await render({ preview })
+  expect(host.textContent).not.toContain('Start with an easy assessment')
   expect(preview).toEqual(before)
 })
 it('does not suggest assessment when evidence is adequate', async () => {
-  await render({ assessmentRecommendation: 'not_indicated' })
+  await render()
   expect(host.textContent).not.toContain('Start with an easy assessment')
 })
 it('retains long imported notes behind disclosure and renders untrusted text literally', async () => {

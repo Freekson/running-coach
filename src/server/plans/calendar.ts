@@ -1,5 +1,6 @@
 import 'server-only'
 import { reconcileOwnerPlanCompletionsInTransaction } from './automatic-completion'
+import { readMissedAssessmentSessions } from './assessment/preplan-history'
 
 import { z } from 'zod'
 import type { Prisma } from '@prisma/client'
@@ -130,33 +131,44 @@ export async function getTrainingCalendar(
     const publicationByWorkout = new Map(publications.map((row) => [row.localWorkoutId, row]))
     const assessments = await tx.goalAssessment.findMany({
       where: ownedWhere(owner, {
-        status: { in: ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'] },
-        goal: { archived: false },
-        OR: [
-          {
-            scheduledDate: {
-              gte: new Date(`${range.start}T00:00:00Z`),
-              lte: new Date(`${range.end}T00:00:00Z`),
-            },
-          },
-          {
-            activity: {
-              is: {
-                startedAt: {
-                  gte: new Date(`${addCalendarDays(range.start, -2)}T00:00:00Z`),
-                  lt: new Date(`${addCalendarDays(range.end, 3)}T00:00:00Z`),
-                },
-              },
-            },
-          },
-        ],
+        status: {
+          in: [
+            'PENDING',
+            'NO_DATA',
+            'RECORDED',
+            'READY_TO_PLAN',
+            'PLAN_CREATED',
+            'SKIPPED',
+            'CANCELED',
+          ],
+        },
       }),
       include: {
-        goal: { select: { id: true } },
+        goal: { select: { id: true, archived: true } },
         activity: { select: { id: true, activityTitle: true, sportType: true, startedAt: true } },
       },
       orderBy: [{ scheduledDate: 'asc' }, { id: 'asc' }],
     })
+    // A completed assessment may have been recorded outside the visible range.
+    // Resolve its actual day before deciding whether its scheduled day belongs here.
+    const missingAssessmentActivities = assessments
+      .map((assessment) => assessment.activityId)
+      .filter((id): id is string => !!id && !visibleActivities.has(id))
+    if (missingAssessmentActivities.length) {
+      const linkedActivities = await tx.activity.findMany({
+        where: { AND: [visibleActivityScope, { id: { in: missingAssessmentActivities } }] },
+        select: {
+          id: true,
+          activityTitle: true,
+          sportType: true,
+          sourceTimezone: true,
+          startedAt: true,
+          plannedWorkout: { select: { id: true } },
+          goalAssessment: { select: { id: true } },
+        },
+      })
+      for (const activity of linkedActivities) visibleActivities.set(activity.id, activity)
+    }
     const assessmentPublications = await tx.workoutPublication.findMany({
       where: ownedWhere(owner, {
         provider: 'INTERVALS' as const,
@@ -167,10 +179,51 @@ export async function getTrainingCalendar(
       assessmentPublications.map((receipt) => [receipt.localWorkoutId, receipt]),
     )
     for (const assessment of assessments) {
+      for (const missed of readMissedAssessmentSessions(assessment.result)) {
+        if (missed.date < range.start || missed.date > range.end) continue
+        workouts.push({
+          id: missed.id,
+          planId: null,
+          revisionId: null,
+          goalId: assessment.goal.id,
+          goalArchived: assessment.goal.archived,
+          assessmentPlanningActive: false,
+          source: 'GOAL_ASSESSMENT',
+          name: missed.definition.name.replace(/^Optional easy\b/i, 'Easy'),
+          purpose: 'INITIAL_ASSESSMENT',
+          sport: missed.definition.sport,
+          definition: missed.definition,
+          date: missed.date,
+          timezone: missed.timezone,
+          status: 'missed',
+          locked: false,
+          providerCancellationRequired: false,
+          providerRecoveryRequired: false,
+          editable: false,
+          movedFrom: null,
+          minDate: missed.date,
+          maxDate: missed.date,
+          activity: null,
+        })
+      }
       const scheduledDate = assessment.scheduledDate.toISOString().slice(0, 10)
-      const activity = assessment.activity
-        ? visibleActivities.get(assessment.activity.id)
-        : undefined
+      // A failed or rescheduled assessment can retain an older linked activity.
+      // Keep that activity in the calendar history, separate from the pending session.
+      const activity =
+        !['PENDING', 'NO_DATA'].includes(assessment.status) && assessment.activity
+          ? visibleActivities.get(assessment.activity.id)
+          : undefined
+      if (
+        (assessment.status === 'SKIPPED' && !activity) ||
+        (assessment.status === 'CANCELED' && !assessment.activityId)
+      )
+        continue
+      if (
+        assessment.goal.archived &&
+        assessment.status !== 'PLAN_CREATED' &&
+        (!['READY_TO_PLAN', 'CANCELED', 'SKIPPED'].includes(assessment.status) || !activity)
+      )
+        continue
       const date = activity ? calendarToday(assessment.timezone, activity.startedAt) : scheduledDate
       if (date < range.start || date > range.end) continue
       const definition = workoutDefinitionSchema.parse(assessment.definition)
@@ -180,14 +233,24 @@ export async function getTrainingCalendar(
         planId: null,
         revisionId: null,
         goalId: assessment.goal.id,
+        goalArchived: assessment.goal.archived,
+        assessmentPlanningActive:
+          !assessment.goal.archived &&
+          !['PLAN_CREATED', 'CANCELED', 'SKIPPED'].includes(assessment.status),
         source: 'GOAL_ASSESSMENT',
-        name: definition.name,
+        name: definition.name.replace(/^Optional easy\b/i, 'Easy'),
         purpose: 'INITIAL_ASSESSMENT',
         sport: definition.sport,
         definition,
         date,
         timezone: assessment.timezone,
-        status: activity ? 'completed' : 'planned',
+        status:
+          activity || assessment.status === 'PLAN_CREATED'
+            ? 'completed'
+            : ['PENDING', 'NO_DATA'].includes(assessment.status) &&
+                scheduledDate < calendarToday(assessment.timezone, now)
+              ? 'missed'
+              : 'planned',
         locked: false,
         providerCancellationRequired: provider.cancellationRequired,
         providerRecoveryRequired: provider.recoveryRequired,
@@ -316,6 +379,24 @@ export async function getTrainingCalendar(
       preferredTimezone,
       today,
       hasPlan: plans.some((plan) => plan.status === 'ACTIVE'),
+      ...(assessments.some(
+        (assessment) =>
+          !assessment.goal.archived &&
+          ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'].includes(assessment.status),
+      )
+        ? {
+            assessmentStatus: assessments.some(
+              (assessment) =>
+                !assessment.goal.archived &&
+                ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'].includes(assessment.status) &&
+                (assessment.status !== 'READY_TO_PLAN' ||
+                  !assessment.activityId ||
+                  !visibleActivities.has(assessment.activityId)),
+            )
+              ? ('in_progress' as const)
+              : ('recorded' as const),
+          }
+        : {}),
       days: range.dates.map((date) => {
         const scheduled = workouts.filter((w) => w.date === date)
         const saved = dailyActivities.filter((a) => a.date === date)

@@ -116,9 +116,13 @@ export function Select<Value extends string>({
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
       }}
     >
-      <span id={`${id}-label`} className={styles.label}>
-        {label}
-      </span>
+      <div className="field-label-row">
+        <span className="field-label-content">
+          <span id={`${id}-label`} className={`field-label ${styles.label}`}>
+            {label}
+          </span>
+        </span>
+      </div>
       <button
         ref={trigger}
         type="button"

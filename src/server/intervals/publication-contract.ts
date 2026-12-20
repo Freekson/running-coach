@@ -5,6 +5,7 @@ import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
 import type { OwnerContext } from '@/server/authorization/ownership'
+import { publicationStatusSchema } from '@/lib/workout-publication'
 import { mapWorkoutToIntervals } from './workout-mapping'
 
 export class PublicationError extends Error {
@@ -31,6 +32,11 @@ export const publicationCommandSchema = z.strictObject({
   localWorkoutId: z.uuid(),
   expectedRevisionId: z.uuid(),
   expectedPublishRevision: z.number().int().nonnegative(),
+  expectedStatus: publicationStatusSchema.nullable().optional(),
+  expectedPayloadHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
 })
 
 export const approvedWorkoutSchema = z.strictObject({

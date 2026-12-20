@@ -7,6 +7,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     public.users,
     public.athlete_profiles,
     public.goals,
+    public.goal_assessments,
     public.plan_drafts,
     public.training_plans,
     public.plan_reminder_states,

@@ -46,7 +46,12 @@ export default async function RefreshPlanPage({
       measurementSystem={measurement.status === 'fulfilled' ? measurement.value : 'METRIC'}
     >
       {resume.status === 'rejected' ? (
-        <DraftUnavailable />
+        <DraftUnavailable
+          ownerId={user.id}
+          draftId={typeof query.draftId === 'string' ? query.draftId : undefined}
+          goalId={selected?.goalId}
+          planId={typeof planId === 'string' ? planId : undefined}
+        />
       ) : selected && selectedGoal ? (
         <PlanWizardRoute
           ownerId={user.id}

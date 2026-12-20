@@ -7,9 +7,11 @@ import type { PlanDraftResume } from '@/lib/plan-export'
 import { GoalFeasibilityFeedbackError, type FeasibilityContext } from '@/lib/goal-feasibility'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import { saveGoalAction } from '../../../goals/actions'
+import { startAssessmentFromPlanningAction } from '../../../goals/[id]/assessment/actions'
 import { goalInput } from '../../../goals/goal-view'
 import {
   previewPlanExportAction,
+  validatePlanExportAction,
   saveExportScheduleAction,
 } from '../../../goals/[id]/export/actions'
 import { previewPlanImportAction } from '../../../goals/[id]/import/actions'
@@ -17,8 +19,7 @@ import {
   openWizardDraftAction,
   openRefreshDraftAction,
   approveWizardPlanAction,
-  previewRevisionPublicationAction,
-  sendRevisionPublicationAction,
+  recoverWizardApprovalAction,
 } from './actions'
 
 export function PlanWizardRoute(props: {
@@ -29,11 +30,17 @@ export function PlanWizardRoute(props: {
   approvedPlans?: ApprovedPlanChoice[]
   refresh?: ApprovedPlanChoice
   feasibilityContext?: FeasibilityContext
+  assessmentAlreadyRecorded?: boolean
+  assessmentWasSkipped?: boolean
+  assessmentPending?: boolean
+  assessmentStates?: { goalId: string; recorded: boolean; pending: boolean; skipped?: boolean }[]
+  returningFromAssessment?: boolean
 }) {
   const locale = useBrowserLocale()
   return (
     <PlanWizard
       {...props}
+      onStartAssessment={startAssessmentFromPlanningAction}
       onOpen={
         props.refresh
           ? ({ goalId }) =>
@@ -54,13 +61,11 @@ export function PlanWizardRoute(props: {
               })
       }
       onExport={previewPlanExportAction}
+      onValidateExport={validatePlanExportAction}
       onSchedule={saveExportScheduleAction}
       onPreview={previewPlanImportAction}
       onApprove={approveWizardPlanAction}
-      publication={{
-        onPreview: previewRevisionPublicationAction,
-        onSend: sendRevisionPublicationAction,
-      }}
+      onRecover={recoverWizardApprovalAction}
       onCreateGoal={async (fields) => {
         const result = await saveGoalAction(
           goalInput(fields),

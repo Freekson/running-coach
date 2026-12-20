@@ -31,6 +31,20 @@ export type PlanHistoryData = {
   currentRevisionId: string | null
   canUpdate: boolean
   outcome?: 'Completed' | 'Canceled'
+  prePlanAssessment?: {
+    scheduledDate: string
+    result: {
+      durationSeconds?: number | null
+      elapsedDurationSeconds?: number | null
+      movingDurationSeconds?: number | null
+      distanceMeters?: number | null
+      paceSecondsPerKm?: number | null
+      averageHrBpm?: number | null
+    } | null
+    effort: string | null
+    discomfort: boolean | null
+    stoppedEarly: boolean | null
+  }
   versions: { id: string; number: number }[]
   revision: {
     id: string
@@ -53,12 +67,14 @@ export function PlanHistoryScreen({
   pending = false,
   publication,
   assessment,
+  publicationHistory,
 }: {
   data: PlanHistoryData
   onSelectVersion: (revisionId: string) => void
   pending?: boolean
   publication?: ReactNode
   assessment?: ReactNode
+  publicationHistory?: ReactNode
 }) {
   const timezone = useAthleteTimezone()
   const locale = useBrowserLocale()
@@ -118,9 +134,12 @@ export function PlanHistoryScreen({
         </div>
         <div className={styles.actions}>
           {current && data.canUpdate && !data.outcome && (
-            <ButtonLink href={`/training/plan/refresh?planId=${data.planId}`} disabled={pending}>
-              Update plan
-            </ButtonLink>
+            <>
+              <ButtonLink href={`/training/plan/refresh?planId=${data.planId}`} disabled={pending}>
+                Update plan
+              </ButtonLink>
+              {publication}
+            </>
           )}
           {!current && data.currentRevisionId && (
             <ButtonLink
@@ -149,6 +168,7 @@ export function PlanHistoryScreen({
             </p>
           )
         )}
+        {publicationHistory}
       </Card>
       <Card as="section" className={styles.card} aria-labelledby="saved-plan-summary">
         <SectionHeading
@@ -237,7 +257,6 @@ export function PlanHistoryScreen({
           today={revision.today}
         />
       </Card>
-      {current && data.canUpdate && !data.outcome && publication}
     </main>
   )
 }

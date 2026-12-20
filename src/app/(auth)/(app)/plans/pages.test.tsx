@@ -30,6 +30,10 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/server/athlete/profile', () => ({ getMeasurementSystem: async () => 'METRIC' }))
 vi.mock('@/server/plans/overview', () => ({ getPlansOverview: mocks.overview }))
+vi.mock('@/server/plans/assessment/preplan', async (original) => ({
+  ...(await original<typeof import('@/server/plans/assessment/preplan')>()),
+  listPrePlanAssessmentStates: async () => [],
+}))
 vi.mock('@/server/plans/refresh', () => ({ listApprovedPlans: mocks.approved }))
 vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.resume }))
 vi.mock('@/server/goals/goals', async (original) => ({
@@ -53,7 +57,7 @@ import { refreshChoice } from '../training/plan/refresh/plan-refresh.fixtures'
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.user.mockResolvedValue({ id: 'owner', role: 'USER', email: null })
-  mocks.overview.mockResolvedValue({ plans: [], drafts: [] })
+  mocks.overview.mockResolvedValue({ assessments: [], plans: [], drafts: [] })
   mocks.goals.mockResolvedValue([wizardGoal])
   mocks.goal.mockResolvedValue(wizardGoal)
   mocks.approved.mockResolvedValue([])
@@ -64,6 +68,7 @@ it('shows current versions, linked goals, lifecycle actions and recoverable stal
   const html = renderToStaticMarkup(
     <PlansScreen
       data={{
+        assessments: [],
         plans: [
           {
             id: 'saved-plan',

@@ -19,13 +19,26 @@ export function InfoTooltip({ label, children }: { label: string; children: Reac
     tooltip.showPopover()
     const position = () => {
       const anchor = button.getBoundingClientRect()
-      tooltip.style.width = `${Math.min(360, window.innerWidth - 32)}px`
-      tooltip.style.left = `${Math.max(16, Math.min(anchor.left, window.innerWidth - tooltip.getBoundingClientRect().width - 16))}px`
-      const below = window.innerHeight - anchor.bottom - 16
-      const above = anchor.top - 16
-      const useBelow = below >= tooltip.getBoundingClientRect().height || below >= above
-      tooltip.style.maxHeight = `${Math.max(1, useBelow ? below : above)}px`
-      tooltip.style.top = `${useBelow ? anchor.bottom + 8 : Math.max(16, anchor.top - tooltip.getBoundingClientRect().height - 8)}px`
+      const dialog = button.closest('dialog')?.getBoundingClientRect()
+      const minLeft = Math.max(16, (dialog?.left ?? 0) + 16)
+      const maxRight = Math.min(window.innerWidth - 16, (dialog?.right ?? window.innerWidth) - 16)
+      const maxWidth = Math.max(1, maxRight - minLeft)
+      const width = Math.min(420, maxWidth)
+      tooltip.style.width = `${width}px`
+      tooltip.style.left = `${Math.max(minLeft, Math.min(anchor.left + anchor.width / 2 - width / 2, maxRight - width))}px`
+
+      const minTop = Math.max(16, (dialog?.top ?? 0) + 16)
+      const maxBottom = Math.min(
+        window.innerHeight - 16,
+        (dialog?.bottom ?? window.innerHeight) - 16,
+      )
+      const below = Math.max(1, maxBottom - anchor.bottom - 8)
+      const above = Math.max(1, anchor.top - minTop - 8)
+      const panelHeight = tooltip.getBoundingClientRect().height
+      const useBelow = below >= panelHeight || below >= above
+      const availableHeight = useBelow ? below : above
+      tooltip.style.maxHeight = `${availableHeight}px`
+      tooltip.style.top = `${useBelow ? anchor.bottom + 8 : Math.max(minTop, anchor.top - Math.min(panelHeight, availableHeight) - 8)}px`
     }
     position()
     window.addEventListener('resize', position)

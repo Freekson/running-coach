@@ -79,8 +79,11 @@ export const skipWorkoutSchema = rescheduleWorkoutSchema.pick({
 
 export type CalendarWorkout = {
   id: string
-  planId: string
-  revisionId: string
+  planId: string | null
+  revisionId: string | null
+  goalId?: string
+  goalArchived?: boolean
+  assessmentPlanningActive?: boolean
   name: string
   sport: string
   definition: WorkoutDefinition
@@ -89,6 +92,7 @@ export type CalendarWorkout = {
   status: 'planned' | 'completed' | 'missed' | 'cancelled' | 'skipped'
   planOutcome?: 'Completed' | 'Canceled'
   purpose?: 'INITIAL_ASSESSMENT'
+  source?: 'GOAL_ASSESSMENT'
   providerCancellationRequired?: boolean
   providerRecoveryRequired?: boolean
   locked: boolean
@@ -120,6 +124,7 @@ export type TrainingCalendarData = {
   today: string
   preferredTimezone?: string | null
   hasPlan: boolean
+  assessmentStatus?: 'in_progress' | 'recorded'
   days: CalendarDay[]
 }
 

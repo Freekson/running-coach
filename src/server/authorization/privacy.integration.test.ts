@@ -247,6 +247,18 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
         targetDate: new Date(endDate),
       },
     })
+    await prisma.goalAssessment.create({
+      data: {
+        userId: owner.userId,
+        goalId: goal.id,
+        policyVersion: 'initial-assessment-v2',
+        status: 'READY_TO_PLAN',
+        scheduledDate: new Date(observationDate),
+        timezone: 'UTC',
+        definition: contentFixture().workouts[0].definition,
+        activityId: activity.id,
+      },
+    })
     const constraints = { ...constraintsFixture, startDate }
     const draft = await createPlanDraft(owner, { goalId: goal.id, constraints })
     const selection = {

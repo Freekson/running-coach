@@ -1,6 +1,15 @@
 import type { GoalInput } from './goals'
 import type { PlanStatus } from './plan-lifecycle'
 export type PlansOverview = {
+  assessments: {
+    goalId: string
+    goalName: string
+    goalType?: GoalInput['type']
+    scheduledDate: string
+    datePassed: boolean
+    stage: 'scheduled' | 'record' | 'needs_attention' | 'ready'
+    draftId: string | null
+  }[]
   plans: {
     id: string
     goalId: string

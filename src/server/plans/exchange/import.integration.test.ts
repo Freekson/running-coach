@@ -65,6 +65,43 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     const b = await prisma.user.create({ data: { authSubject: prefix + '-b', role: 'ADMIN' } })
     owner = getOwnerContext({ id: a.id, role: 'USER', email: null })
     other = getOwnerContext({ id: b.id, role: 'ADMIN', email: null })
+    const connection = await prisma.integrationConnection.create({
+      data: {
+        userId: a.id,
+        provider: 'GARMIN',
+        authMethod: 'API_KEY',
+        status: 'CONNECTED',
+        externalAccountId: `${prefix}-garmin`,
+      },
+    })
+    await prisma.syncCursor.create({
+      data: {
+        userId: a.id,
+        connectionId: connection.id,
+        dataType: 'GARMIN_IMPORT_ACTIVITIES',
+        lastSyncedAt: new Date(),
+        cursorOrCheckpoint: {
+          version: 2,
+          startDate: addHealthDays(today, -84),
+          endDate: addHealthDays(today, -1),
+          nextDate: null,
+          timezone: 'Asia/Tokyo',
+        },
+      },
+    })
+    await prisma.activity.createMany({
+      data: [2, 5, 9, 12].map((offset) => ({
+        userId: a.id,
+        sourceProvider: 'GARMIN' as const,
+        garminAccountId: `${prefix}-garmin`,
+        sportType: 'RUNNING',
+        startedAt: new Date(`${addHealthDays(today, -offset)}T03:00:00Z`),
+        listStartedAt: new Date(`${addHealthDays(today, -offset)}T03:00:00Z`),
+        totalMs: BigInt(1800000),
+        elapsedMs: BigInt(1900000),
+        distanceMeters: 4000,
+      })),
+    })
   }, 30000)
   afterAll(async () => {
     if (!prisma) return
@@ -474,7 +511,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     expect(result.approved).toBe(false)
     expect(await state(s.draft.id)).toEqual(before)
   })
-  it('RUN-37 atomically approves an immutable revision with no publication and rejects replay', async () => {
+  it('RUN-37 recovers an identical committed approval without another revision or publication', async () => {
     const s = await scenario()
     const command = await approvalCommand(s)
     const publications = await prisma.workoutPublication.count()
@@ -490,9 +527,22 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     expect(revision.workouts).toHaveLength(1)
     expect(revision.sourceDraftId).toBe(s.draft.id)
     expect(await prisma.workoutPublication.count()).toBe(publications)
-    expect((await approvePlanImport(owner, command, JSON.stringify(s.response))).approved).toBe(
+    expect(await approvePlanImport(owner, command, JSON.stringify(s.response))).toEqual(result)
+    expect((await approvePlanImport(other, command, JSON.stringify(s.response))).approved).toBe(
       false,
     )
+    expect(
+      (await approvePlanImport(owner, command, JSON.stringify(s.response) + ' ')).approved,
+    ).toBe(false)
+    expect(
+      (
+        await approvePlanImport(
+          owner,
+          { ...command, requestId: randomUUID() },
+          JSON.stringify(s.response),
+        )
+      ).approved,
+    ).toBe(false)
     expect(await prisma.planRevision.count({ where: { sourceDraftId: s.draft.id } })).toBe(1)
   })
   it('RUN-37 rejects another owner including ADMIN, wrong nested selection and malformed responses', async () => {
@@ -535,10 +585,20 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       where: { id: s.revision.id },
       include: { workouts: true },
     })
-    const setup = await openPlanExport(owner, { goalId: s.goal.id }, { initialOnly: true })
+    const setup = await openPlanExport(
+      owner,
+      { goalId: s.goal.id, browserTimezone: 'Asia/Tokyo' },
+      { initialOnly: true },
+    )
     expect(setup.draftId).not.toBe(s.draft.id)
     expect(
-      (await openPlanExport(owner, { goalId: s.goal.id }, { initialOnly: true })).draftId,
+      (
+        await openPlanExport(
+          owner,
+          { goalId: s.goal.id, browserTimezone: 'Asia/Tokyo' },
+          { initialOnly: true },
+        )
+      ).draftId,
     ).toBe(setup.draftId)
     const request = await issue(setup.draftId, setup.version)
     expect(request.mode).toBe('initial')
@@ -583,9 +643,9 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       approvePlanImport(owner, command, JSON.stringify(s.response)),
       approvePlanImport(owner, command, JSON.stringify(s.response)),
     ])
-    expect(
-      results.filter((result) => result.status === 'fulfilled' && result.value.approved),
-    ).toHaveLength(1)
+    expect(results.some((result) => result.status === 'fulfilled' && result.value.approved)).toBe(
+      true,
+    )
     expect(await prisma.planRevision.count({ where: { sourceDraftId: s.draft.id } })).toBe(1)
     expect((await prisma.planDraft.findUniqueOrThrow({ where: { id: s.draft.id } })).state).toBe(
       'APPROVED',
@@ -715,9 +775,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     expect(await getPlanRevision(owner, next.planId, prior.id)).toEqual(prior)
     expect(await listPlanRevisions(owner, next.planId)).toHaveLength(2)
     expect(await prisma.workoutPublication.count()).toBe(beforePublications)
-    expect((await approvePlanImport(owner, command, JSON.stringify(s.response))).approved).toBe(
-      false,
-    )
+    expect(await approvePlanImport(owner, command, JSON.stringify(s.response))).toEqual(next)
   })
   it('RUN-38 rechecks a late lock and leaves the draft and current revision untouched', async () => {
     const s = await richRefreshScenario()
@@ -1051,7 +1109,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
         const dateB = addHealthDays(today, 4)
         async function approveMove(baseRevisionId: string, date: string) {
           const draft = await createPlanRefreshDraft(owner, {
-            planId: initial.planId,
+            planId: initialInput.planId,
             baseRevisionId,
           })
           const request = await issue(draft.id, 0)
@@ -1116,16 +1174,37 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
             confirm: true,
           }),
         ).rejects.toThrow()
-        expect(
-          (
-            await sendRevisionPublication(owner, {
-              ...input,
-              workoutId: retry.workoutId,
-              reviewToken: retry.reviewToken,
-              confirm: true,
-            })
-          ).status,
-        ).toBe('PUBLISHED')
+        const writesBeforeCheck = provider.calls.filter((call) => call.method !== 'GET').length
+        const checked = await sendRevisionPublication(owner, {
+          ...input,
+          workoutId: retry.workoutId,
+          reviewToken: retry.reviewToken,
+          confirm: true,
+        })
+        expect(provider.calls.filter((call) => call.method !== 'GET')).toHaveLength(
+          writesBeforeCheck,
+        )
+        if (failure === 'lost_response') {
+          expect(checked.status).toBe('PUBLISHED')
+        } else {
+          expect(checked.status).toBe('FAILED')
+          const reviewed = (await previewRevisionPublication(owner, input)).changes[0]
+          expect(reviewed).toMatchObject({
+            before: { scheduledDate: dateA },
+            after: { scheduledDate: dateB },
+          })
+          expect(reviewed.recovery).toBeUndefined()
+          expect(
+            (
+              await sendRevisionPublication(owner, {
+                ...input,
+                workoutId: reviewed.workoutId,
+                reviewToken: reviewed.reviewToken,
+                confirm: true,
+              })
+            ).status,
+          ).toBe('PUBLISHED')
+        }
         expect(
           publicationPayloadSchema.parse(
             (await prisma.workoutPublication.findUniqueOrThrow({ where: { id: failed.id } }))

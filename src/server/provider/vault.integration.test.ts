@@ -513,6 +513,55 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
         listStartedAt: new Date('2026-11-07T07:00:00Z'),
       },
     })
+    const assessmentGoal = await prisma.goal.create({
+      data: {
+        userId: a.id,
+        name: `${prefix}-assessment-goal`,
+        type: 'COMPLETION',
+        distanceMeters: 5000,
+        surface: 'ANY',
+      },
+    })
+    const missed = {
+      id: randomUUID(),
+      date: '2026-11-06',
+      timezone: 'UTC',
+      definition: {
+        schemaVersion: 1 as const,
+        name: 'Easy assessment',
+        sport: 'RUNNING' as const,
+        steps: [
+          {
+            type: 'step' as const,
+            termination: { type: 'time' as const, durationSeconds: 600 },
+            target: { type: 'free' as const },
+          },
+        ],
+      },
+    }
+    const assessmentResult = {
+      activityId: garmin.id,
+      durationSeconds: 360,
+      source: 'GARMIN',
+      missedSessions: [missed],
+      assessmentSetup: { draftId: randomUUID(), maxSessionMinutes: 10 },
+    }
+    const linkedAssessment = await prisma.goalAssessment.create({
+      data: {
+        userId: a.id,
+        goalId: assessmentGoal.id,
+        policyVersion: 'initial-assessment-v2',
+        status: 'READY_TO_PLAN',
+        scheduledDate: new Date('2026-11-07T00:00:00Z'),
+        timezone: 'UTC',
+        definition: { schemaVersion: 1, name: 'Optional easy run', sport: 'RUNNING', steps: [] },
+        activityId: garmin.id,
+        result: assessmentResult,
+        effort: 'easy',
+        discomfort: false,
+        stoppedEarly: false,
+      },
+    })
     await prisma.activityLap.create({
       data: { userId: a.id, activityId: garmin.id, lapIndex: 0, sourceRecordType: 'FIT_LAP' },
     })
@@ -567,6 +616,16 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
     await deleteAllImportedGarminData(ownerB)
     expect((await readProviderApiKeySnapshot(ownerA, 'GARMIN')).accountId).toBe(accountId)
     await deleteAllImportedGarminData(ownerA)
+    await expect(
+      prisma.goalAssessment.findUniqueOrThrow({ where: { id: linkedAssessment.id } }),
+    ).resolves.toMatchObject({
+      activityId: null,
+      result: { missedSessions: [missed], assessmentSetup: assessmentResult.assessmentSetup },
+      status: 'NO_DATA',
+      effort: null,
+      discomfort: null,
+      stoppedEarly: null,
+    })
     expect(await prisma.activity.count({ where: { userId: a.id, sourceProvider: 'GARMIN' } })).toBe(
       0,
     )

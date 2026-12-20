@@ -9,7 +9,7 @@ export default function GlobalError({ retry }: { error: unknown; retry: () => vo
     <html lang="en" className={`${headingFont.variable} ${bodyFont.variable}`}>
       <body>
         <div className="site-shell">
-          <main id="main-content">
+          <main id="main-content" className="error-page">
             <section className="status-panel" aria-labelledby="error-heading">
               <div className="eyebrow">App error</div>
               <h1 id="error-heading">Something went wrong.</h1>

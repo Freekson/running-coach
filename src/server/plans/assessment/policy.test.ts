@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { constraintsFixture, definitionFixture } from '../fixtures'
 import { estimateWorkout } from '@/lib/workout-estimate'
 import { observedAssessmentSchema } from '@/lib/plan-assessment'
+import { prePlanAssessmentContextSchema } from '@/lib/plan-assessment'
 import { mapWorkoutToIntervals } from '@/server/intervals/workout-mapping'
 import {
   assertConservativeCalibration,
@@ -11,6 +12,7 @@ import {
   validateInitialAssessment,
 } from './policy'
 import { observedAssessment } from './service'
+import { PLAN_EXCHANGE_INSTRUCTIONS } from '../exchange/package'
 
 vi.mock('server-only', () => ({}))
 
@@ -36,9 +38,20 @@ describe('RUN-98 controlled assessment policy', () => {
       })
       expect(mapped.requirements.runPaceConfiguration).toBe(false)
       expect(mapped.delivery.watch).toBe('UNVERIFIED')
-      expect(mapped.event.description).toContain('Easy jog')
+      expect(mapped.event.description).toContain('Easy conversational running')
     },
   )
+  it('does not infer run-walk from missing history and uses it for a confirmed novice', () => {
+    const unknown = initialAssessmentPrescription(randomUUID(), '2090-01-01', constraintsFixture)
+    const novice = initialAssessmentPrescription(randomUUID(), '2090-01-01', constraintsFixture, {
+      runningBackground: 'new_runner',
+    })
+    expect(unknown.definition.name).toContain('running assessment')
+    expect(JSON.stringify(unknown.definition)).not.toContain('walk recovery')
+    expect(novice.definition.name).toContain('run walk')
+    expect(JSON.stringify(novice.definition)).toContain('Easy walk recover fully')
+    expect(JSON.stringify(novice.definition)).toContain('slow down walk or stop whenever needed')
+  })
   it('requires the exact issued first workout, and rejects all-out substitutions and earlier sessions', () => {
     const p = initialAssessmentPrescription(randomUUID(), '2090-01-01', constraintsFixture)
     const first = {
@@ -109,6 +122,39 @@ describe('RUN-98 controlled assessment policy', () => {
     expect(() => assertConservativeCalibration([original], [longer], window, false)).not.toThrow()
     expect(() => assertConservativeCalibration([original], [original], window, true)).not.toThrow()
   })
+})
+
+it('uses partial assessment evidence without a second assessment or blanket run-walk prompt', () => {
+  expect(
+    prePlanAssessmentContextSchema.parse({
+      policyVersion: 'initial-assessment-v2',
+      assessmentRecorded: true,
+      confidence: 'low',
+      continuousRunning: 'yes',
+      observation: {
+        activityId: randomUUID(),
+        startedAt: '2026-12-06T23:55:00Z',
+        durationSeconds: 360,
+        durationBasis: 'timer',
+        elapsedDurationSeconds: 420,
+        movingDurationSeconds: 350,
+        distanceMeters: 900,
+        paceSecondsPerKm: 400,
+        averageHrBpm: null,
+        maxHrBpm: null,
+        reliability: 'paired_observation',
+      },
+      feedback: { effort: 'comfortable', discomfort: false, stoppedEarly: true },
+      guidance: ['Short observations are useful.'],
+    }).observation,
+  ).toMatchObject({ durationSeconds: 360, distanceMeters: 900 })
+  expect(PLAN_EXCHANGE_INSTRUCTIONS).toContain('Do not prescribe another Initial Assessment')
+  expect(PLAN_EXCHANGE_INSTRUCTIONS).toContain(
+    'Missing Garmin history does not imply novice status',
+  )
+  expect(PLAN_EXCHANGE_INSTRUCTIONS).toContain(
+    'do not prescribe repeated one-minute run-walk intervals',
+  )
 })
 
 describe('RUN-98 observed metrics, never estimated history', () => {

@@ -33,6 +33,7 @@ import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 import { saveGoalAction } from '@/app/(auth)/(app)/goals/actions'
 import { PlanExportValidationError } from '@/server/plans/exchange/export-errors'
 import { evaluateGoalFeasibility } from '@/lib/goal-feasibility'
+import { seedRecordedAssessment } from '@/server/plans/assessment/preplan.integration.fixtures'
 
 const requested = process.env.npm_lifecycle_event === 'test:db'
 if (requested) config()
@@ -126,6 +127,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     })
   }
   async function requestFor(owner: OwnerContext, goalId: string) {
+    await seedRecordedAssessment(prisma, owner, goalId)
     const draft = await createPlanDraft(owner, {
       goalId,
       constraints: { ...constraints, eventDate: addHealthDays(today, 21) },
@@ -201,6 +203,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       ...goal,
       distanceMeters: 5000,
     })
+    await seedRecordedAssessment(prisma, owner, saved.id)
     const draft = await createPlanDraft(owner, {
       goalId: saved.id,
       constraints: { ...constraints, startDate: today },
@@ -550,6 +553,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
         ...goal,
         distanceMeters: 5000,
       })
+      await seedRecordedAssessment(prisma, owner, saved.id)
       const draft = await createPlanDraft(owner, { goalId: saved.id, constraints })
       const artifact = await issuePlanExport(owner, {
         draftId: draft.id,
@@ -671,14 +675,18 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       ).rejects.toBeInstanceOf(GoalFeasibilityError)
       expect(await prisma.planRevision.count({ where: { userId: owner.userId } })).toBe(0)
       expect(await prisma.workoutPublication.count({ where: { userId: owner.userId } })).toBe(0)
-      const nextExport = await issuePlanExport(owner, {
+      const nextExport = issuePlanExport(owner, {
         draftId: draft.id,
         expectedVersion: draft.version,
         allowedDetailWindow: request.allowedDetailWindow,
         consent: { ...defaultExportConsent, athleteReport: false },
         runningBackground: 'currently_training',
       })
-      expect(nextExport.json).not.toContain('new_runner')
+      if (source === 'legacy_input') {
+        await expect(nextExport).rejects.toMatchObject({ code: 'background_changed' })
+      } else {
+        expect((await nextExport).json).not.toContain('new_runner')
+      }
       expect(
         (await prisma.athleteProfile.findUniqueOrThrow({ where: { userId: owner.userId } }))
           .runningBackground,
@@ -689,7 +697,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       ).toBeNull()
     },
   )
-  it('counts retained runs outside the detail window before accepting a refresh or approving it', async () => {
+  it('counts retained runs outside the detail window when checking conservative refresh load', async () => {
     const owner = await athlete('new_runner')
     const tomorrow = addHealthDays(today, 1)
     const weekday = new Date(`${tomorrow}T00:00:00Z`).getUTCDay()
@@ -704,6 +712,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       ...goal,
       distanceMeters: 5000,
     })
+    await seedRecordedAssessment(prisma, owner, saved.id)
     const draft = await createPlanDraft(owner, { goalId: saved.id, constraints: schedule })
     const artifact = await issuePlanExport(owner, {
       draftId: draft.id,
@@ -716,6 +725,11 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     initial.macroPlan.startDate = monday
     initial.workouts = [
       { workoutId: randomUUID(), scheduledDate: monday, definition: distanceDefinition(8000) },
+      ...[8000, 8000, 8000, 6000].map((distance, index) => ({
+        workoutId: randomUUID(),
+        scheduledDate: addHealthDays(monday, 7 + index),
+        definition: distanceDefinition(distance),
+      })),
     ]
     const generated = await saveGeneratedPlan(
       owner,
@@ -773,7 +787,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const preview = await previewPlanImport(owner, command, JSON.stringify(response))
     expect(preview.valid).toBe(false)
     if (!preview.valid) {
-      expect(preview.errors[0].code).toBe('plan_progression')
+      expect(preview.errors[0].code).toBe('assessment_progression')
       expect(preview.repairPrompt).toBeTruthy()
     }
     expect(
@@ -803,6 +817,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       ...goal,
       distanceMeters: 5000,
     })
+    await seedRecordedAssessment(prisma, owner, saved.id)
     const draft = await createPlanDraft(owner, { goalId: saved.id, constraints })
     const artifact = await issuePlanExport(owner, {
       draftId: draft.id,

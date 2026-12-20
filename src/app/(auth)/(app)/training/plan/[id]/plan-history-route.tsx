@@ -9,10 +9,12 @@ export function PlanHistoryRoute({
   data,
   publication,
   assessment,
+  publicationHistory,
 }: {
   data: PlanHistoryData
   publication?: ReactNode
   assessment?: ReactNode
+  publicationHistory?: ReactNode
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -21,6 +23,7 @@ export function PlanHistoryRoute({
       data={data}
       publication={publication}
       assessment={assessment}
+      publicationHistory={publicationHistory}
       pending={pending}
       onSelectVersion={(id) => {
         if (id !== data.revision.id)

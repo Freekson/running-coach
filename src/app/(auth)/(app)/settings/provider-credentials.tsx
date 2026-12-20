@@ -24,7 +24,7 @@ import {
 } from '@/lib/provider-connection-status'
 import { garminAccountIssueMessage } from '@/lib/garmin-account-message'
 import type { GarminImportStreamState } from '@/server/garmin/data-import'
-import { GarminDataImport } from './garmin-data-import'
+import { GarminDataManagement } from './garmin-data-management'
 import styles from './provider-credentials.module.scss'
 
 const endpoint = '/api/integrations/garmin'
@@ -100,10 +100,16 @@ export function ProviderCredentials({
   initial,
   garminImports = [],
   garminImportPreferenceKey,
+  connectionOnly = false,
+  headingLevel = 2,
+  onConnectionChange,
 }: {
   initial?: ProviderConnectionStatus
   garminImports?: GarminImportStreamState[]
   garminImportPreferenceKey?: string
+  connectionOnly?: boolean
+  headingLevel?: 2 | 3
+  onConnectionChange?: (connection: ProviderConnectionStatus) => void
 }) {
   const connection = initial?.provider === 'GARMIN' ? initial : disconnected()
   const version = `${connection.status}:${connection.createdAt}:${connection.updatedAt}`
@@ -113,6 +119,9 @@ export function ProviderCredentials({
       initial={connection}
       garminImports={garminImports}
       garminImportPreferenceKey={garminImportPreferenceKey}
+      connectionOnly={connectionOnly}
+      headingLevel={headingLevel}
+      onConnectionChange={onConnectionChange}
     />
   )
 }
@@ -121,10 +130,16 @@ function ProviderCredentialsPanel({
   initial,
   garminImports,
   garminImportPreferenceKey,
+  connectionOnly = false,
+  headingLevel = 2,
+  onConnectionChange,
 }: {
   initial: ProviderConnectionStatus
   garminImports: GarminImportStreamState[]
   garminImportPreferenceKey?: string
+  connectionOnly?: boolean
+  headingLevel?: 2 | 3
+  onConnectionChange?: (connection: ProviderConnectionStatus) => void
 }) {
   const toast = useToast()
   const router = useRouter()
@@ -133,7 +148,6 @@ function ProviderCredentialsPanel({
   const [fieldError, setFieldError] = useState('')
   const [keyOpen, setKeyOpen] = useState(false)
   const [removeOpen, setRemoveOpen] = useState(false)
-  const [deleteDataOpen, setDeleteDataOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const [checking, setChecking] = useState(false)
   const [connectionIssue, setConnectionIssue] = useState('')
@@ -186,6 +200,7 @@ function ProviderCredentialsPanel({
       if (status.provider !== 'GARMIN' || status.status !== 'CONNECTED')
         throw new Error('Unexpected provider response')
       setConnection(status)
+      onConnectionChange?.(status)
       setKey('')
       setKeyOpen(false)
       toast('success', 'Garmin connected.', 'garmin-key')
@@ -223,6 +238,7 @@ function ProviderCredentialsPanel({
       }
       const removed = disconnected()
       setConnection(removed)
+      onConnectionChange?.(removed)
       setConnectionIssue('')
       setRemoveOpen(false)
       toast('success', 'Garmin key removed from Running Coach.', 'garmin-key')
@@ -268,6 +284,7 @@ function ProviderCredentialsPanel({
       const status = providerConnectionStatusSchema.parse(await statusResponse.json())
       if (status.provider !== 'GARMIN') throw new Error('Unexpected provider response')
       setConnection(status)
+      onConnectionChange?.(status)
       setConnectionIssue('')
       toast('success', 'Garmin account verified. Choose streams to import.', 'garmin-key')
       router.refresh()
@@ -280,33 +297,6 @@ function ProviderCredentialsPanel({
     }
   }
 
-  async function deleteGarminData() {
-    if (pending) return
-    setPending(true)
-    try {
-      const response = await fetch('/api/integrations/garmin/data', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        cache: 'no-store',
-        body: JSON.stringify({ confirm: 'DELETE_ALL_GARMIN_DATA' }),
-      })
-      if (!response.ok) {
-        toast('error', 'Could not delete imported Garmin data. Try again.', 'garmin-data')
-        return
-      }
-      setConnection(disconnected())
-      setConnectionIssue('')
-      setDeleteDataOpen(false)
-      toast('success', 'Imported Garmin data and account association deleted.', 'garmin-data')
-      router.refresh()
-    } catch {
-      toast('error', 'Network error. Check your connection and try again.', 'garmin-data')
-    } finally {
-      setPending(false)
-    }
-  }
-
   return (
     <>
       <Card as="section" className={styles.card} aria-label="Garmin Connect">
@@ -315,7 +305,7 @@ function ProviderCredentialsPanel({
             <SectionHeading
               icon={Watch}
               title="Garmin Connect"
-              level={2}
+              level={headingLevel}
               className={styles.providerHeading}
             />
             <div className={styles.statusLine} role="status">
@@ -364,29 +354,20 @@ function ProviderCredentialsPanel({
           </div>
         </div>
       </Card>
-      {(connection.status === 'CONNECTED' || connection.status === 'KEY_SAVED') &&
-        garminImports.length > 0 && (
-          <GarminDataImport initial={garminImports} preferenceKey={garminImportPreferenceKey} />
-        )}
-      <Card as="section" className={styles.card} aria-label="Delete imported Garmin data">
-        <div className={styles.dangerZone}>
-          <SectionHeading
-            icon={Trash2}
-            title="Delete imported Garmin data"
-            subtitle="Remove Garmin activities, laps, health records and sync history, then reset the Garmin account association."
-            level={2}
-            className={styles.dangerDetails}
-          />
-          <Button
-            variant="secondary"
-            className={styles.dangerButton}
-            onClick={() => setDeleteDataOpen(true)}
-          >
-            <Trash2 size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-            Delete all imported Garmin data
-          </Button>
-        </div>
-      </Card>
+      {!connectionOnly && (
+        <GarminDataManagement
+          connection={connection}
+          garminImports={garminImports}
+          garminImportPreferenceKey={garminImportPreferenceKey}
+          headingLevel={headingLevel}
+          onDisconnected={() => {
+            const removed = disconnected()
+            setConnection(removed)
+            setConnectionIssue('')
+            onConnectionChange?.(removed)
+          }}
+        />
+      )}
 
       {keyOpen && (
         <CredentialDialog
@@ -417,18 +398,6 @@ function ProviderCredentialsPanel({
           variant="destructive"
           onConfirm={remove}
           onClose={() => setRemoveOpen(false)}
-          pending={pending}
-        />
-      )}
-      {deleteDataOpen && (
-        <ConfirmDialog
-          open
-          title="Delete all imported Garmin data?"
-          description="This permanently deletes imported Garmin activities, laps, health records and sync history. Your Garmin key and account association will also be removed. Other Running Coach data stays intact."
-          confirmText="Delete all imported Garmin data"
-          variant="destructive"
-          onConfirm={deleteGarminData}
-          onClose={() => setDeleteDataOpen(false)}
           pending={pending}
         />
       )}

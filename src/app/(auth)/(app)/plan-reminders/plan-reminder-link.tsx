@@ -8,10 +8,12 @@ import { useNavigationGuard } from '../navigation-guard'
 export function PlanReminderLink({
   href,
   disabled,
+  variant = 'secondary',
   children,
 }: {
   href: string
   disabled?: boolean
+  variant?: 'primary' | 'secondary'
   children: ReactNode
 }) {
   const router = useRouter()
@@ -19,7 +21,7 @@ export function PlanReminderLink({
   return (
     <ButtonLink
       href={href}
-      variant="secondary"
+      variant={variant}
       size="compact"
       disabled={disabled}
       onNavigate={(event) => {

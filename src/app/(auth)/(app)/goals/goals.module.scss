@@ -185,6 +185,11 @@
     line-height: var(--type-leading-tight);
   }
 }
+.outcome {
+  margin: 22px 0 16px;
+  color: var(--color-text);
+  font-weight: var(--type-weight-semibold);
+}
 .metadata {
   display: flex;
   flex-wrap: wrap;
@@ -207,27 +212,61 @@
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--action-gap);
   border-top: 1px solid var(--color-border);
   padding-top: 12px;
   margin-top: auto;
 
-  .textAction {
-    border-color: transparent;
-    background: transparent;
-    padding-inline: 0;
+  .cardAction {
+    min-height: var(--control-height-compact);
+    padding-inline: 10px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .cardAction:disabled {
+    border-color: var(--color-border);
+    background: var(--color-surface-raised);
     color: var(--color-text-muted);
   }
-  .deleteAction {
-    margin-right: auto;
-    min-width: var(--control-height-compact);
-  }
-  .textAction:hover {
-    color: var(--color-text);
-  }
   .editAction {
+    border-color: var(--color-primary);
+    background: transparent;
     color: var(--color-primary);
-    margin-left: 12px;
+
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+      color: var(--color-primary);
+    }
+    &:active:not(:disabled) {
+      background: color-mix(in srgb, var(--color-primary) 20%, var(--color-surface));
+    }
+  }
+  .archiveAction {
+    border-color: var(--color-border-strong);
+    background: transparent;
+    color: var(--color-text-muted);
+
+    &:hover:not(:disabled) {
+      background: var(--color-surface-hover);
+      color: var(--color-text);
+    }
+    &:active:not(:disabled) {
+      background: var(--color-surface-raised);
+    }
+  }
+  .deleteAction {
+    border-color: color-mix(in srgb, var(--color-error) 75%, var(--color-border-strong));
+    background: transparent;
+    color: var(--color-error);
+
+    &:disabled {
+      color: var(--color-text-muted);
+    }
+    &:hover:not(:disabled),
+    &:active:not(:disabled) {
+      background: color-mix(in srgb, var(--color-error) 12%, var(--color-surface));
+      color: var(--color-error);
+    }
   }
 }
 .empty {
@@ -340,6 +379,13 @@
   }
   .actions > button {
     flex: 1 1 120px;
+  }
+  .cardActions {
+    gap: 12px;
+  }
+  .cardAction {
+    flex: 1 1 auto;
+    justify-content: center;
   }
 }
 .feasibility {

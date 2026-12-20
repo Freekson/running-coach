@@ -31,6 +31,7 @@ import { planContentSchema } from './content'
 import { addCalendarDays } from '@/lib/training-calendar'
 import { constraintsFixture, contentFixture } from './fixtures'
 import { CalendarEditError, getTrainingCalendar, rescheduleCalendarWorkout } from './calendar'
+import { seedRecordedAssessment } from './assessment/preplan.integration.fixtures'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -77,6 +78,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
   })
 
   async function approve(content = contentFixture(), constraints = constraintsFixture) {
+    await seedRecordedAssessment(prisma, owner, goalId)
     const draft = await createPlanDraft(owner, { goalId, constraints })
     const saved = await saveGeneratedPlan(owner, { draftId: draft.id, expectedVersion: 0 }, content)
     const valid = await validateGeneratedPlan(owner, {
@@ -536,11 +538,15 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     title: string,
     sourceProvider: 'MANUAL' | 'GARMIN' = 'MANUAL',
   ) {
+    const connection = await prisma.integrationConnection.findUnique({
+      where: { userId_provider: { userId, provider: 'GARMIN' } },
+      select: { externalAccountId: true },
+    })
     return prisma.activity.create({
       data: {
         userId,
         sourceProvider,
-        garminAccountId: 'synthetic-account',
+        garminAccountId: connection?.externalAccountId ?? 'synthetic-account',
         sportType: 'RUNNING',
         activityTitle: title,
         startedAt: new Date('2090-01-04T16:00:00Z'),
@@ -551,14 +557,16 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
   }
 
   it('shows saved disconnected Garmin activities on athlete-local dates and preserves source provenance', async () => {
-    await prisma.integrationConnection.create({
-      data: {
+    await prisma.integrationConnection.upsert({
+      where: { userId_provider: { userId: owner.userId, provider: 'GARMIN' } },
+      create: {
         userId: owner.userId,
         provider: 'GARMIN',
         authMethod: 'FILE',
         status: 'REVOKED',
         externalAccountId: 'synthetic-account',
       },
+      update: { authMethod: 'FILE', status: 'REVOKED' },
     })
     const saved = await activity(owner.userId, 'Synthetic saved run', 'GARMIN')
     const privateActivity = await activity(other.userId, 'Other athlete run')
@@ -819,6 +827,76 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
       (await read()).days.flatMap((day) => day.workouts).find((w) => w.id === workoutId),
     ).toMatchObject({ status: 'skipped', providerCancellationRequired: false })
   })
+
+  it.each([
+    { timezone: 'Asia/Tokyo', localDate: '2090-01-05', instant: '2090-01-04T15:01:00Z' },
+    {
+      timezone: 'America/New_York',
+      localDate: '2090-03-11',
+      instant: '2090-03-12T04:30:00Z',
+    },
+    {
+      timezone: 'America/New_York',
+      localDate: '2090-03-12',
+      instant: '2090-03-12T07:30:00Z',
+    },
+  ])(
+    'queues and dispatches a same-day Initial Assessment in $timezone on $localDate',
+    async ({ timezone, localDate, instant }) => {
+      const content = contentFixture()
+      content.workouts[0].scheduledDate = localDate
+      content.workouts[0].definition.name = 'Initial assessment easy run walk'
+      if (localDate.startsWith('2090-03-')) {
+        content.detailWindow = { startDate: '2090-03-05', endDate: '2090-03-18' }
+      }
+      const first = await approve(content, { ...constraintsFixture, timezone })
+      const workoutId = content.workouts[0].workoutId
+      const provider = await publicationProviderFixture()
+      provider.control.fitExport = publicationFitFixture(false, { durationSeconds: 1800 })
+      const key = `synthetic-${randomUUID()}`
+      vi.stubEnv('CREDENTIAL_ENCRYPTION_ACTIVE_VERSION', '1')
+      vi.stubEnv('CREDENTIAL_ENCRYPTION_KEY_V1', Buffer.alloc(32, 84).toString('base64'))
+      try {
+        await saveProviderApiKey(owner, 'INTERVALS', key)
+        const service = createIntervalsPublicationService(readApprovedPlanWorkout, {
+          fetcher: provider.fetcher,
+        })
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date(instant))
+
+        const preview = await previewRevisionPublication(owner, {
+          planId: first.planId,
+          expectedRevisionId: first.id,
+        })
+        expect(preview.changes).toHaveLength(1)
+        expect(preview.changes[0]).toMatchObject({
+          operation: 'CREATE',
+          after: {
+            definition: { name: 'Initial assessment easy run walk' },
+            scheduledDate: localDate,
+          },
+        })
+        expect(preview.workouts[0].unavailableReason).toBeNull()
+
+        const queued = await service.queue(owner, {
+          localWorkoutId: workoutId,
+          expectedRevisionId: first.id,
+          expectedPublishRevision: 0,
+        })
+        expect(
+          await service.dispatch(owner, {
+            publicationId: queued.id,
+            publishRevision: queued.publishRevision,
+          }),
+        ).toMatchObject({ status: 'PUBLISHED', localWorkoutId: workoutId })
+        expect(provider.events.get(key)?.size).toBe(1)
+      } finally {
+        vi.useRealTimers()
+        vi.unstubAllEnvs()
+        await provider.close()
+      }
+    },
+  )
 
   it('queues and retries a skipped workout cancellation after local midnight without changing history', async () => {
     const content = contentFixture()

@@ -9,7 +9,7 @@ import { FormField } from '@/components/ui/FormField'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import styles from './account-data.module.scss'
 
-export function AccountData() {
+export function AccountData({ headingLevel = 2 }: { headingLevel?: 2 | 3 }) {
   const [open, setOpen] = useState(false)
   const [confirmation, setConfirmation] = useState('')
   const [revoked, setRevoked] = useState(false)
@@ -53,6 +53,7 @@ export function AccountData() {
         icon={Shield}
         title="Account & data"
         subtitle="Download your private records or permanently delete your account."
+        level={headingLevel}
       />
       <p>
         Your JSON archive includes your profile, activities, health, goals, plans and delivery

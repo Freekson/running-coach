@@ -105,10 +105,133 @@ it('supports monthly navigation, empty plan and sparse history without invented 
       days: data.days.map((d) => ({ ...d, rest: false, workouts: [] })),
     },
   })
-  expect(host.textContent).toContain('No approved plan yet')
+  expect(host.textContent).toContain('No active plan')
   expect(host.textContent).toContain('Saved trail run')
   expect(host.querySelector('[aria-label="Rest / recovery day"]')).toBeNull()
   expect(host.querySelectorAll('article')).toHaveLength(1)
+})
+
+it('recognizes an assessment without claiming there are no scheduled sessions', async () => {
+  const data = calendarFixture()
+  const workout = data.days.flatMap((day) => day.workouts).find((item) => item.name === 'Easy run')!
+  workout.source = 'GOAL_ASSESSMENT'
+  workout.assessmentPlanningActive = true
+  workout.purpose = 'INITIAL_ASSESSMENT'
+  workout.goalId = 'goal'
+  workout.planId = null
+  workout.revisionId = null
+  workout.editable = false
+  await render({ data: { ...data, hasPlan: false } })
+  expect(host.textContent).toContain('Assessment in progress')
+  expect(host.textContent).not.toContain('Approve a training plan to see scheduled sessions')
+  expect(host.querySelector('a[href="/plans"]')?.textContent).toContain('View plans')
+  await click('button[aria-label="View Easy run details"]')
+  expect(host.querySelector('a[href="/goals/goal/assessment"]')?.textContent).toContain(
+    'Review assessment',
+  )
+})
+
+it('keeps the assessment state when its date is outside the visible calendar range', async () => {
+  const data = calendarFixture()
+  await render({
+    data: {
+      ...data,
+      hasPlan: false,
+      assessmentStatus: 'in_progress',
+      days: data.days.map((day) => ({ ...day, workouts: [] })),
+    },
+  })
+  expect(host.textContent).toContain('Assessment in progress')
+  expect(host.querySelector('a[href="/plans"]')?.textContent).toContain('View plans')
+  expect(host.textContent).not.toContain('No active plan')
+})
+
+it('shows an overdue assessment as missed without suggesting a move in the calendar', async () => {
+  const data = calendarFixture()
+  const workout = data.days.flatMap((day) => day.workouts).find((item) => item.name === 'Easy run')!
+  Object.assign(workout, {
+    source: 'GOAL_ASSESSMENT',
+    assessmentPlanningActive: true,
+    purpose: 'INITIAL_ASSESSMENT',
+    goalId: 'goal',
+    planId: null,
+    revisionId: null,
+    editable: false,
+    status: 'missed',
+    movedFrom: null,
+  })
+  await render({ data: { ...data, hasPlan: false } })
+  expect(host.querySelector('article[aria-label="Easy run: Missed"]')).not.toBeNull()
+  await click('button[aria-label="View Easy run details"]')
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('Review assessment')
+  expect(dialog.textContent).not.toMatch(/reschedule|move/i)
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('keeps an archived assessment read-only without linking to an unavailable goal', async () => {
+  const data = calendarFixture()
+  const workout = data.days.flatMap((day) => day.workouts).find((item) => item.name === 'Easy run')!
+  Object.assign(workout, {
+    source: 'GOAL_ASSESSMENT',
+    purpose: 'INITIAL_ASSESSMENT',
+    goalId: 'goal',
+    goalArchived: true,
+    planId: null,
+    revisionId: null,
+    editable: false,
+    status: 'completed',
+    providerRecoveryRequired: true,
+  })
+  await render({ data: { ...data, hasPlan: false } })
+  expect(host.textContent).not.toContain('Assessment recorded')
+  await click('button[aria-label="View Easy run details"]')
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.querySelector('a[href="/goals/goal/assessment"]')).toBeNull()
+  expect(dialog.textContent).not.toContain('Review cancellation')
+})
+
+it('does not prompt plan creation for a completed assessment from a past plan', async () => {
+  const data = calendarFixture()
+  const workout = data.days.flatMap((day) => day.workouts).find((item) => item.name === 'Easy run')!
+  Object.assign(workout, {
+    source: 'GOAL_ASSESSMENT',
+    purpose: 'INITIAL_ASSESSMENT',
+    assessmentPlanningActive: false,
+    goalId: 'goal',
+    planId: null,
+    revisionId: null,
+    editable: false,
+    status: 'completed',
+  })
+  await render({ data: { ...data, hasPlan: false } })
+  expect(host.textContent).toContain('No active plan')
+  expect(host.textContent).not.toContain('Your assessment is ready')
+  expect(host.textContent).not.toContain('Assessment in progress')
+  expect(host.querySelector('article[aria-label="Easy run: Completed"]')).not.toBeNull()
+})
+
+it('opens the actual recorded activity for a historical assessment', async () => {
+  const data = calendarFixture()
+  const workout = data.days.flatMap((day) => day.workouts).find((item) => item.name === 'Easy run')!
+  Object.assign(workout, {
+    source: 'GOAL_ASSESSMENT',
+    purpose: 'INITIAL_ASSESSMENT',
+    assessmentPlanningActive: false,
+    goalId: 'goal',
+    goalArchived: true,
+    planId: null,
+    revisionId: null,
+    editable: false,
+    status: 'completed',
+    activity: { id: 'old-run', title: 'Recorded run' },
+  })
+  await render({ data: { ...data, hasPlan: false } })
+  await click('button[aria-label="View Easy run details"]')
+  expect(host.querySelector('dialog[open] a[href="/training/old-run"]')?.textContent).toContain(
+    'View recorded activity',
+  )
+  expect(host.querySelector('a[href="/goals/goal/assessment"]')).toBeNull()
 })
 
 it('requires explicit confirmation to skip, keeps the workout in history and never calls move', async () => {

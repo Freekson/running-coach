@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { startAssessmentFromPlanningAction } from './[id]/assessment/actions'
 import { GoalFeasibilityFeedbackError, type FeasibilityContext } from '@/lib/goal-feasibility'
 import type { GoalRecord } from '@/lib/goals'
 import type { GoalSnapshot } from '@/lib/goal-snapshot'
@@ -31,6 +33,7 @@ export function GoalsController({
   editor?: GoalRecord | 'create'
   feasibilityContext?: FeasibilityContext
 }) {
+  const router = useRouter()
   const locale = useBrowserLocale()
   const timezoneReady = useAthleteTimezoneReady(snapshot.goals[0]?.progress.timezone)
   const [state, setState] = useState(() => createGoalState(snapshot))
@@ -55,6 +58,11 @@ export function GoalsController({
   return (
     <GoalsScreen
       feasibilityContext={feasibilityContext}
+      onStartAssessment={async (goalId) => {
+        const result = await startAssessmentFromPlanningAction({ goalId, restartSkipped: true })
+        if (!result.success) throw new Error(result.error)
+        router.push(`/goals/${goalId}/assessment`)
+      }}
       key={state.base.ownerId}
       goals={goalStateRecords(state).map(goalView)}
       onSave={save}

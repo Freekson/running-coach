@@ -8,6 +8,41 @@ import {
   type PublicationPayload,
 } from './publication-contract'
 
+/** A superseded intent is settled only if readback confirmed it or its absence. */
+export function hasSettledSupersededIntent(
+  row: Pick<
+    WorkoutPublication,
+    | 'status'
+    | 'localWorkoutId'
+    | 'payload'
+    | 'payloadHash'
+    | 'lastConfirmedPayload'
+    | 'pendingWrite'
+    | 'leaseToken'
+    | 'errorCode'
+  >,
+) {
+  if (row.status !== 'SUPERSEDED' || row.pendingWrite || row.leaseToken) return false
+  const intent = publicationPayloadSchema.safeParse(row.payload)
+  const confirmed = publicationPayloadSchema.safeParse(row.lastConfirmedPayload)
+  if (
+    !intent.success ||
+    !confirmed.success ||
+    intent.data.localWorkoutId !== row.localWorkoutId ||
+    confirmed.data.localWorkoutId !== row.localWorkoutId ||
+    publicationPayloadHash(intent.data) !== row.payloadHash
+  )
+    return false
+  const confirmedHash = publicationPayloadHash(confirmed.data)
+  return (
+    confirmedHash === row.payloadHash ||
+    (row.errorCode === 'STALE_BASELINE_VERIFIED' && !confirmed.data.cancelled) ||
+    (!intent.data.cancelled &&
+      confirmed.data.cancelled &&
+      confirmedHash === publicationPayloadHash({ ...intent.data, cancelled: true }))
+  )
+}
+
 export function confirmedPublicationPayload(
   row: Pick<
     WorkoutPublication,

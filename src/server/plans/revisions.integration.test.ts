@@ -66,6 +66,17 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     const b = await prisma.user.create({ data: { authSubject: `${prefix}-b`, role: 'ADMIN' } })
     owner = getOwnerContext({ id: a.id, role: 'USER', email: null })
     other = getOwnerContext({ id: b.id, role: 'ADMIN', email: null })
+    for (const user of [a, b]) {
+      await prisma.integrationConnection.create({
+        data: {
+          userId: user.id,
+          provider: 'GARMIN',
+          authMethod: 'API_KEY',
+          status: 'CONNECTED',
+          externalAccountId: `${prefix}-${user.id}`,
+        },
+      })
+    }
     const data = {
       name: 'Synthetic long goal',
       type: 'COMPLETION',
@@ -87,6 +98,40 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     return validate(draft.id, 0, content, who)
   }
   async function validate(draftId: string, version: number, content: PlanContent, who = owner) {
+    const draft = await prisma.planDraft.findFirst({
+      where: { id: draftId.toLowerCase(), userId: who.userId },
+    })
+    if (draft && !draft.baseRevisionId) {
+      const existing = await prisma.goalAssessment.findFirst({
+        where: { userId: who.userId, goalId: draft.goalId },
+      })
+      if (!existing) {
+        const activity = await prisma.activity.create({
+          data: {
+            userId: who.userId,
+            sourceProvider: 'GARMIN',
+            garminAccountId: `${prefix}-${who.userId}`,
+            sportType: 'RUNNING',
+            startedAt: new Date(),
+            listStartedAt: new Date(),
+            totalMs: BigInt(120000),
+            distanceMeters: 300,
+          },
+        })
+        await prisma.goalAssessment.create({
+          data: {
+            userId: who.userId,
+            goalId: draft.goalId,
+            policyVersion: 'initial-assessment-v2',
+            status: 'READY_TO_PLAN',
+            scheduledDate: new Date(),
+            timezone: 'UTC',
+            definition: contentFixture().workouts[0].definition,
+            activityId: activity.id,
+          },
+        })
+      }
+    }
     const generated = await saveGeneratedPlan(who, { draftId, expectedVersion: version }, content)
     return validateGeneratedPlan(who, { draftId, expectedVersion: generated.version })
   }
@@ -99,6 +144,60 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       approve: true,
     })
   }
+
+  it('does not approve an existing initial draft while a skipped assessment cancellation is unresolved', async () => {
+    const goal = await prisma.goal.create({
+      data: {
+        userId: owner.userId,
+        name: 'Synthetic cancellation goal',
+        type: 'COMPLETION',
+        distanceMeters: 12500,
+        surface: 'ANY',
+        targetDate: new Date('2090-03-31'),
+      },
+    })
+    const draft = await initial(contentFixture(), owner, goal.id)
+    const existingAssessment = await prisma.goalAssessment.findFirstOrThrow({
+      where: { userId: owner.userId, goalId: goal.id },
+      orderBy: { createdAt: 'desc' },
+    })
+    const assessment = await prisma.goalAssessment.update({
+      where: { userId_id: { userId: owner.userId, id: existingAssessment.id } },
+      data: { status: 'SKIPPED' },
+    })
+    const receipt = await prisma.workoutPublication.create({
+      data: {
+        userId: owner.userId,
+        localWorkoutId: assessment.id,
+        approvedRevisionId: assessment.id,
+        publishRevision: 1,
+        operation: 'CANCEL',
+        status: 'FAILED',
+        attemptCount: 1,
+        remoteEventId: 123,
+        externalId: `assessment-${assessment.id}`,
+        payloadHash: 'a'.repeat(64),
+        payload: {},
+      },
+    })
+    const command = {
+      draftId: draft.id,
+      expectedVersion: draft.version,
+      expectedRevisionId: null,
+      approve: true,
+    }
+    await expect(approvePlanDraft(owner, command)).rejects.toThrow(
+      'assessment cancellation is not confirmed',
+    )
+    expect(
+      await prisma.trainingPlan.count({ where: { userId: owner.userId, goalId: goal.id } }),
+    ).toBe(0)
+    await prisma.workoutPublication.update({
+      where: { id: receipt.id },
+      data: { status: 'CANCELLED' },
+    })
+    await expect(approvePlanDraft(owner, command)).resolves.toHaveProperty('id')
+  })
 
   it('keeps a completed UTC volume Plan completed after the profile timezone changes', async () => {
     const goal = await prisma.goal.create({
@@ -999,7 +1098,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     ).toBe('2090-01-06')
   })
 
-  it('RUN-99 cleanup protects athlete-local today on both sides of UTC midnight', async () => {
+  it('RUN-99 cleanup keeps eligible workouts unlocked on both sides of UTC midnight', async () => {
     const plans = []
     for (const timezone of ['Pacific/Kiritimati', 'Pacific/Honolulu']) {
       const content = contentFixture()
@@ -1026,11 +1125,11 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2090-01-04T12:00:00Z'))
     try {
-      for (const [index, entry] of plans.entries()) {
+      for (const entry of plans) {
         await prisma.$transaction(async (tx) =>
           expect(await readTerminalCleanupWorkout(tx, owner, entry.workoutId)).toMatchObject({
             cancelled: true,
-            locked: index === 0,
+            locked: false,
           }),
         )
       }

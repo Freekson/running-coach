@@ -21,6 +21,7 @@ import { calendarToday } from '@/lib/training-calendar'
 import { useAthleteTimezone } from '@/lib/use-athlete-timezone'
 import { useClientReady } from '@/lib/use-client-ready'
 import { ProviderCredentials } from './provider-credentials'
+import { GarminDataManagement } from './garmin-data-management'
 import { IntervalsConnection } from './intervals-connection'
 import { AccountData } from './account-data'
 import styles from './athlete-settings.module.scss'
@@ -461,13 +462,43 @@ export function AthleteSettings({
         </dl>
       </Card>
 
-      <ProviderCredentials
-        initial={garminConnection}
-        garminImports={garminImports}
-        garminImportPreferenceKey={garminImportPreferenceKey}
-      />
-      <IntervalsConnection initial={intervalsConnection} />
-      <AccountData />
+      <section className={styles.settingsGroup} aria-labelledby="connections-heading">
+        <h2 id="connections-heading" className={styles.groupTitle}>
+          Connections
+        </h2>
+        <div className={styles.settingsGroupCards}>
+          <ProviderCredentials initial={garminConnection} connectionOnly headingLevel={3} />
+          <IntervalsConnection initial={intervalsConnection} headingLevel={3} />
+        </div>
+      </section>
+      <section className={styles.settingsGroup} aria-labelledby="data-management-heading">
+        <h2 id="data-management-heading" className={styles.groupTitle}>
+          Data Management
+        </h2>
+        <div className={styles.settingsGroupCards}>
+          <GarminDataManagement
+            connection={
+              garminConnection ?? {
+                provider: 'GARMIN',
+                status: 'DISCONNECTED',
+                createdAt: null,
+                updatedAt: null,
+              }
+            }
+            garminImports={garminImports}
+            garminImportPreferenceKey={garminImportPreferenceKey}
+            headingLevel={3}
+          />
+        </div>
+      </section>
+      <section className={styles.settingsGroup} aria-labelledby="account-section-heading">
+        <h2 id="account-section-heading" className={styles.groupTitle}>
+          Account &amp; Data
+        </h2>
+        <div className={styles.settingsGroupCards}>
+          <AccountData headingLevel={3} />
+        </div>
+      </section>
 
       <Dialog
         open={unsavedOpen}

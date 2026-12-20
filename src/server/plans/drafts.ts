@@ -15,6 +15,8 @@ import { constraintsFromDraft, planUuidSchema } from './content'
 import { planTransaction, requireDraft, requireDraftVersion } from './transaction'
 import { assertGoalFeasible, feasibilityGoalFromRecord } from '@/server/goals/feasibility'
 import { runningBackgroundSchema, type RunningBackground } from '@/lib/goal-feasibility'
+import { readAssessmentSetup } from './assessment/preplan-history'
+import { assessmentExceedsDraftLimit, AssessmentDraftLimitError } from './assessment/draft-limits'
 
 export const createPlanDraftSchema = z.strictObject({
   goalId: planUuidSchema,
@@ -97,7 +99,31 @@ export async function updatePlanDraftConstraints(
   const reportedBackground = runningBackgroundSchema.optional().parse(background)
   return planTransaction(async (tx) => {
     const draft = await requireDraft(tx, owner, id)
+    await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${ownerId(owner)}::uuid AND id = ${draft.goalId}::uuid FOR UPDATE`
     requireDraftVersion(draft, expectedVersion)
+    if (!draft.planId) {
+      const pending = await tx.goalAssessment.findFirst({
+        where: {
+          userId: ownerId(owner),
+          goalId: draft.goalId,
+          status: { in: ['PENDING', 'NO_DATA'] },
+        },
+        select: { id: true },
+      })
+      if (pending) {
+        await tx.$queryRaw`SELECT id FROM goal_assessments WHERE user_id = ${ownerId(owner)}::uuid AND id = ${pending.id}::uuid FOR UPDATE`
+        const assessment = await tx.goalAssessment.findFirst({
+          where: { userId: ownerId(owner), id: pending.id, status: { in: ['PENDING', 'NO_DATA'] } },
+          select: { result: true, definition: true },
+        })
+        if (
+          assessment &&
+          readAssessmentSetup(assessment.result)?.draftId === draft.id &&
+          assessmentExceedsDraftLimit(assessment.definition, constraints.maxSessionMinutes)
+        )
+          throw new AssessmentDraftLimitError()
+      }
+    }
     const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
     if (!goal) throw new OwnedResourceNotFoundError()
     await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {

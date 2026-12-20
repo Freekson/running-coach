@@ -18,6 +18,7 @@ import {
   emptyWizard,
   wizardStorageKey,
   wizardGoalStorageKey,
+  wizardDraftStorageKey,
 } from '../training/plan/new/wizard-state'
 const { notify } = vi.hoisted(() => ({ notify: vi.fn() }))
 vi.mock('@/components/ui/Toast', () => ({ useToast: () => notify }))
@@ -75,11 +76,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
-async function render(data: PlansOverview = { plans: [plan], drafts: [draft] }) {
+async function render(
+  data: Omit<PlansOverview, 'assessments'> & Partial<Pick<PlansOverview, 'assessments'>> = {
+    plans: [plan],
+    drafts: [draft],
+  },
+) {
   await act(async () =>
     root.render(
       <PlansScreen
-        data={data}
+        data={{ assessments: [], ...data }}
         ownerId="owner"
         actions={{ onDelete, onEnd, onCleanup }}
         onChanged={refresh}
@@ -116,6 +122,111 @@ function browserCopy() {
     },
   })
 }
+
+const assessment: PlansOverview['assessments'][number] = {
+  goalId: 'goal',
+  goalName: 'Synthetic goal',
+  scheduledDate: '2027-01-02',
+  datePassed: false,
+  stage: 'scheduled',
+  draftId: draft.id,
+}
+
+it('shows one in-progress assessment and keeps its linked draft and browser data recoverable', async () => {
+  const raw = browserCopy()
+  localStorage.setItem(wizardStorageKey('owner'), raw)
+  localStorage.setItem(wizardGoalStorageKey('owner', 'goal'), raw)
+  localStorage.setItem(wizardDraftStorageKey('owner', draft.id, draft.version), raw)
+  await render({ plans: [], drafts: [draft], assessments: [assessment] })
+  expect(host.textContent).toContain('Plans in progress')
+  expect(host.textContent).toContain('Assessment scheduled')
+  expect(host.textContent).not.toContain('No active plans')
+  expect(
+    host.querySelector('a[href="/goals/goal/assessment?draftId=' + draft.id + '"]'),
+  ).not.toBeNull()
+  await button('Drafts')
+  expect(host.textContent).toContain('No drafts')
+  expect(host.textContent).not.toContain('Continue draft')
+  expect(localStorage.getItem(wizardDraftStorageKey('owner', draft.id, draft.version))).toBe(raw)
+  expect(onDelete).not.toHaveBeenCalled()
+})
+
+it('labels an overdue assessment as missed without prompting a move', async () => {
+  await render({ plans: [], drafts: [], assessments: [{ ...assessment, datePassed: true }] })
+  expect(host.textContent).toContain('Assessment missed')
+  expect(host.textContent).not.toContain('Assessment scheduled')
+  expect(host.textContent).not.toMatch(/reschedule|change the date/i)
+  expect(host.querySelector('a[href^="/goals/goal/assessment"]')).not.toBeNull()
+})
+
+it('keeps a goal-only browser draft available through the same assessment process', async () => {
+  const raw = JSON.stringify({ ...emptyWizard, goalId: 'goal', text: 'unsaved response' })
+  localStorage.setItem(wizardGoalStorageKey('owner', 'goal'), raw)
+  await render({
+    plans: [],
+    drafts: [],
+    assessments: [{ ...assessment, draftId: null, stage: 'ready' }],
+  })
+  expect(host.querySelector('a[href="/training/plan/new?goalId=goal"]')).not.toBeNull()
+  await button('Drafts')
+  expect(host.textContent).toContain('No drafts')
+  expect(localStorage.getItem(wizardGoalStorageKey('owner', 'goal'))).toBe(raw)
+})
+
+it('offers recovery for a different goal-only browser copy instead of opening the wrong one', async () => {
+  const current = JSON.stringify({ ...emptyWizard, goalId: 'goal', text: 'current response' })
+  const older = JSON.stringify({ ...emptyWizard, goalId: 'goal', text: 'older response' })
+  localStorage.setItem(wizardStorageKey('owner'), current)
+  localStorage.setItem(wizardGoalStorageKey('owner', 'goal'), older)
+  await render({ plans: [], drafts: [], assessments: [{ ...assessment, draftId: null }] })
+  await button('Drafts')
+  expect(host.textContent).toContain('Download draft')
+  expect(host.textContent).not.toContain('Continue draft')
+  expect(localStorage.getItem(wizardStorageKey('owner'))).toBe(current)
+  expect(localStorage.getItem(wizardGoalStorageKey('owner', 'goal'))).toBe(older)
+})
+
+it.each([
+  ['record', 'Record assessment', 'Record assessment'],
+  ['needs_attention', 'Assessment needs attention', 'Review assessment'],
+  ['ready', 'Ready to create plan', 'Create training plan'],
+] as const)('shows the %s stage with its next action', async (stage, label, action) => {
+  await render({ plans: [], drafts: [draft], assessments: [{ ...assessment, stage }] })
+  expect(host.textContent).toContain(label)
+  const link = [...host.querySelectorAll<HTMLAnchorElement>('a')].find((item) =>
+    item.textContent?.includes(action),
+  )!
+  expect(link.getAttribute('href')).toBe(
+    stage === 'ready'
+      ? `/training/plan/new?goalId=goal&draftId=${draft.id}`
+      : `/goals/goal/assessment?draftId=${draft.id}`,
+  )
+})
+
+it('preserves divergent browser copies and does not mark the linked server draft deleted', async () => {
+  const current = browserCopy()
+  const older = JSON.stringify({ ...JSON.parse(current), text: 'older response' })
+  localStorage.setItem(wizardDraftStorageKey('owner', draft.id, draft.version), current)
+  localStorage.setItem(wizardStorageKey('owner'), older)
+  await render({ plans: [], drafts: [draft], assessments: [assessment] })
+  await button('Drafts')
+  expect(host.textContent).toContain('Download')
+  await button('Delete draft')
+  await button('Delete draft', host.querySelector('dialog')!)
+  expect(localStorage.getItem(wizardDraftStorageKey('owner', draft.id, draft.version))).toBe(
+    current,
+  )
+  expect(localStorage.getItem(deletedDraftKey('owner', draft.id))).toBeNull()
+  expect(onDelete).not.toHaveBeenCalled()
+})
+
+it('replaces the assessment card with the saved plan after approval', async () => {
+  await render({ plans: [], drafts: [draft], assessments: [{ ...assessment, stage: 'ready' }] })
+  expect(host.textContent).toContain('Ready to create plan')
+  await render({ plans: [plan], drafts: [], assessments: [] })
+  expect(host.textContent).not.toContain('Ready to create plan')
+  expect(host.querySelector('a[href="/training/plan/plan"]')).not.toBeNull()
+})
 
 it('offers view, update, history and confirmed cancellation, with remote removal unchecked', async () => {
   await render()

@@ -1,5 +1,11 @@
 import 'server-only'
 import { reconcilePlanCompletion } from './automatic-completion'
+import { readPrePlanObservation } from './assessment/preplan-observation'
+import {
+  assertAssessmentResolved,
+  assertRequiredAssessment,
+  assertSkippedAssessmentPublicationSettled,
+} from './assessment/skipped-publication'
 import { planSnapshotSchema, skippedWorkoutIds } from '@/lib/plan-snapshot'
 import { assessmentMetadataSchema, calibrationProvenanceSchema } from '@/lib/plan-assessment'
 import { assertConservativeCalibration } from './assessment/policy'
@@ -75,6 +81,13 @@ async function prepareApproval(
     draftId: draft.id,
     goalId: goal.id,
   })
+  if (!draft.baseRevisionId)
+    await assertRequiredAssessment(
+      tx,
+      owner,
+      goal.id,
+      feasibility.assessment.assessmentRecommendation,
+    )
   validatePlanContent(content, constraints, null)
   const plan = draft.planId ? await requirePlan(tx, owner, draft.planId) : null
   if ((plan?.currentRevisionId ?? null) !== draft.baseRevisionId) throw new PlanConflictError()
@@ -114,7 +127,7 @@ async function prepareApproval(
     allowNewToday: initial,
   })
   assertFeasibleProgression(feasibility, workouts, { includeToday: initial })
-  if (base && planSnapshotSchema.safeParse(base.snapshot).data?.initialAssessment)
+  if (base)
     assertConservativeCalibration(
       previous,
       workouts,
@@ -186,6 +199,7 @@ export async function approvePlanDraft(
   transaction?: Prisma.TransactionClient,
   context?: {
     initialAssessment?: z.infer<typeof assessmentMetadataSchema>
+    prePlanAssessmentId?: string
     calibration?: z.infer<typeof calibrationProvenanceSchema>
   },
 ) {
@@ -194,15 +208,42 @@ export async function approvePlanDraft(
   const approve = async (tx: Prisma.TransactionClient) => {
     const draft = await requireDraft(tx, owner, parsed.draftId)
     requireDraftVersion(draft, parsed.expectedVersion)
+    if (!draft.baseRevisionId) {
+      await assertAssessmentResolved(tx, owner, draft.goalId)
+      await assertSkippedAssessmentPublicationSettled(tx, owner, draft.goalId)
+    }
     if (draft.state !== 'VALIDATED') throw new PlanStateError()
     if (parsed.expectedRevisionId !== draft.baseRevisionId) throw new PlanConflictError()
     const p = await prepareApproval(tx, owner, draft)
     if (draft.validatedGoalUpdatedAt?.getTime() !== p.goal.updatedAt.getTime())
       throw new PlanConflictError()
+    const linkedAssessment = !p.plan
+      ? await tx.goalAssessment.findFirst({
+          where: ownedWhere(owner, { goalId: draft.goalId, status: 'READY_TO_PLAN' }),
+          orderBy: { updatedAt: 'desc' },
+        })
+      : null
+    const referencedAssessment = context?.prePlanAssessmentId
+      ? await tx.goalAssessment.findFirst({
+          where: ownedWhere(owner, {
+            id: context.prePlanAssessmentId,
+            goalId: draft.goalId,
+            status: { in: ['READY_TO_PLAN', 'PLAN_CREATED'] },
+          }),
+        })
+      : null
+    if (context?.prePlanAssessmentId && !referencedAssessment) throw new PlanConflictError()
     const plan =
-      p.plan ?? (await tx.trainingPlan.create({ data: { userId, goalId: draft.goalId } }))
+      p.plan ??
+      (await tx.trainingPlan.create({
+        data: {
+          userId,
+          goalId: draft.goalId,
+          ...(linkedAssessment ? { goalAssessmentId: linkedAssessment.id } : {}),
+        },
+      }))
     const inherited = p.base ? planSnapshotSchema.safeParse(p.base.snapshot).data : undefined
-    return appendApprovedRevision(tx, owner, {
+    const revision = await appendApprovedRevision(tx, owner, {
       planId: plan.id,
       goalId: draft.goalId,
       draftId: draft.id,
@@ -213,6 +254,12 @@ export async function approvePlanDraft(
         constraints: p.constraints,
         macroPlan: p.content.macroPlan,
         detailWindow: p.content.detailWindow,
+        ...((referencedAssessment?.id ?? linkedAssessment?.id ?? inherited?.prePlanAssessmentId)
+          ? {
+              prePlanAssessmentId:
+                referencedAssessment?.id ?? linkedAssessment?.id ?? inherited?.prePlanAssessmentId,
+            }
+          : {}),
         ...(context?.initialAssessment
           ? { initialAssessment: assessmentMetadataSchema.parse(context.initialAssessment) }
           : inherited?.initialAssessment
@@ -230,6 +277,12 @@ export async function approvePlanDraft(
       workouts: p.workouts,
       knownIds: p.knownIds,
     })
+    if (linkedAssessment)
+      await tx.goalAssessment.update({
+        where: { userId_id: { userId, id: linkedAssessment.id } },
+        data: { status: 'PLAN_CREATED' },
+      })
+    return revision
   }
   return transaction ? approve(transaction) : planTransaction(approve)
 }
@@ -289,10 +342,22 @@ export async function getTrainingPlan(owner: OwnerContext, planId: string) {
   const prisma = await getPrismaClient()
   const plan = await prisma.trainingPlan.findFirst({
     where,
-    include: { currentRevision: true, goal: { select: { archived: true } } },
+    include: {
+      currentRevision: true,
+      goal: { select: { archived: true } },
+      goalAssessment: true,
+    },
   })
   if (!plan) throw new OwnedResourceNotFoundError()
-  return plan
+  return plan.goalAssessment
+    ? {
+        ...plan,
+        goalAssessment: {
+          ...plan.goalAssessment,
+          result: await readPrePlanObservation(prisma, owner, plan.goalAssessment.activityId),
+        },
+      }
+    : plan
 }
 
 export async function listPlanRevisions(owner: OwnerContext, planId: string) {

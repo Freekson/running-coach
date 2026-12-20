@@ -16,6 +16,12 @@ import type { PlanHistoryData } from './plan-history-screen'
 import styles from '../plan-detail.module.scss'
 import { getPlanAssessment } from '@/server/plans/assessment/service'
 import { PlanAssessmentRoute } from '../assessment/assessment-route'
+import {
+  previewRevisionPublication,
+  readRevisionPublicationHistory,
+} from '@/server/plans/publication'
+import { publicationStatusLabels } from '@/lib/workout-publication'
+import { getProviderConnectionStatus } from '@/server/provider/vault'
 
 async function load(
   owner: ReturnType<typeof getOwnerContext>,
@@ -31,6 +37,16 @@ async function load(
   const revision = await getPlanRevision(owner, id, selectedId)
   const snapshot = planSnapshotSchema.parse(revision.snapshot)
   const goal = z.object({ name: z.string() }).safeParse(snapshot.goal)
+  const prePlanResult = z
+    .object({
+      durationSeconds: z.number().positive().nullable().optional(),
+      elapsedDurationSeconds: z.number().positive().nullable().optional(),
+      movingDurationSeconds: z.number().positive().nullable().optional(),
+      distanceMeters: z.number().nonnegative().nullable().optional(),
+      paceSecondsPerKm: z.number().positive().nullable().optional(),
+      averageHrBpm: z.number().int().positive().max(300).nullable().optional(),
+    })
+    .safeParse(plan.goalAssessment?.result)
   const workouts = revision.workouts.map((workout) => ({
     workoutId: workout.workoutId,
     scheduledDate: workout.scheduledDate.toISOString().slice(0, 10),
@@ -50,6 +66,17 @@ async function load(
           ? 'Canceled'
           : undefined,
     versions: revisions.map((version) => ({ id: version.id, number: version.revisionNumber })),
+    ...(plan.goalAssessment
+      ? {
+          prePlanAssessment: {
+            scheduledDate: plan.goalAssessment.scheduledDate.toISOString().slice(0, 10),
+            result: prePlanResult.success ? prePlanResult.data : null,
+            effort: plan.goalAssessment.effort,
+            discomfort: plan.goalAssessment.discomfort,
+            stoppedEarly: plan.goalAssessment.stoppedEarly,
+          },
+        }
+      : {}),
     revision: {
       id: revision.id,
       number: revision.revisionNumber,
@@ -60,7 +87,7 @@ async function load(
       constraints: snapshot.constraints,
       workouts,
       today: calendarToday(snapshot.constraints.timezone),
-      hasAssessment: !!snapshot.initialAssessment,
+      hasAssessment: !!snapshot.initialAssessment || !!plan.goalAssessment,
       downloadJson: JSON.stringify(
         {
           revisionId: revision.id,
@@ -98,7 +125,24 @@ export default async function PlanHistoryPage({
     getMeasurementSystem(owner),
   ])
   const data = result.status === 'fulfilled' ? result.value : null
-  const assessmentResult = data?.revision.hasAssessment
+  const publicationContext =
+    data?.canUpdate && data.revision.id === data.currentRevisionId
+      ? await Promise.allSettled([
+          previewRevisionPublication(owner, {
+            planId: data.planId,
+            expectedRevisionId: data.revision.id,
+          }),
+          getProviderConnectionStatus(owner, 'INTERVALS'),
+        ])
+      : undefined
+  const publicationHistory =
+    data && (!data.canUpdate || data.revision.id !== data.currentRevisionId)
+      ? await readRevisionPublicationHistory(owner, {
+          planId: data.planId,
+          expectedRevisionId: data.revision.id,
+        }).catch(() => null)
+      : undefined
+  const assessmentResult = data
     ? await getPlanAssessment(owner, data.planId, new Date(), data.revision.id).then(
         (view) => ({ view, failed: false }),
         () => ({ view: null, failed: true }),
@@ -114,6 +158,57 @@ export default async function PlanHistoryPage({
   ) : assessmentResult?.view ? (
     <PlanAssessmentRoute data={assessmentResult.view} />
   ) : undefined
+  const prePlanAssessment =
+    data?.prePlanAssessment && !assessmentResult?.view ? (
+      <Card className={styles.card}>
+        <h2>Pre-plan assessment</h2>
+        <p>
+          Recorded {data.prePlanAssessment.scheduledDate}; retained with this plan as low-confidence
+          starting evidence.
+        </p>
+        {data.prePlanAssessment.result && (
+          <dl>
+            {typeof data.prePlanAssessment.result.durationSeconds === 'number' && (
+              <>
+                <dt>Recorded timer duration</dt>
+                <dd>{Math.round(data.prePlanAssessment.result.durationSeconds / 60)} min</dd>
+              </>
+            )}
+            {typeof data.prePlanAssessment.result.distanceMeters === 'number' && (
+              <>
+                <dt>Recorded distance</dt>
+                <dd>{Math.round(data.prePlanAssessment.result.distanceMeters)} m</dd>
+              </>
+            )}
+            {typeof data.prePlanAssessment.result.averageHrBpm === 'number' && (
+              <>
+                <dt>Recorded average heart rate</dt>
+                <dd>{data.prePlanAssessment.result.averageHrBpm} bpm</dd>
+              </>
+            )}
+          </dl>
+        )}
+        {(data.prePlanAssessment.effort ||
+          data.prePlanAssessment.discomfort !== null ||
+          data.prePlanAssessment.stoppedEarly !== null) && (
+          <p>
+            Athlete feedback: effort {data.prePlanAssessment.effort ?? 'not provided'}, discomfort{' '}
+            {data.prePlanAssessment.discomfort === null
+              ? 'not provided'
+              : data.prePlanAssessment.discomfort
+                ? 'reported'
+                : 'not reported'}
+            , stopped early{' '}
+            {data.prePlanAssessment.stoppedEarly === null
+              ? 'not provided'
+              : data.prePlanAssessment.stoppedEarly
+                ? 'yes'
+                : 'no'}
+            .
+          </p>
+        )}
+      </Card>
+    ) : null
   return (
     <AppShell
       user={user}
@@ -122,10 +217,51 @@ export default async function PlanHistoryPage({
       {data ? (
         <PlanHistoryRoute
           data={data}
-          assessment={assessment}
+          assessment={
+            prePlanAssessment ? (
+              <>
+                {assessment}
+                {prePlanAssessment}
+              </>
+            ) : (
+              assessment
+            )
+          }
           publication={
             data.canUpdate && data.revision.id === data.currentRevisionId ? (
-              <RevisionPublicationRoute planId={data.planId} revisionId={data.revision.id} />
+              <RevisionPublicationRoute
+                planId={data.planId}
+                revisionId={data.revision.id}
+                initialPreview={
+                  publicationContext?.[0].status === 'fulfilled'
+                    ? publicationContext[0].value
+                    : undefined
+                }
+                disconnected={
+                  publicationContext?.[1].status === 'fulfilled' &&
+                  publicationContext[1].value.status === 'DISCONNECTED'
+                }
+              />
+            ) : undefined
+          }
+          publicationHistory={
+            publicationHistory === null ? (
+              <p role="status">Publication outcomes could not be loaded.</p>
+            ) : publicationHistory?.length ? (
+              <details>
+                <summary>Intervals.icu publication outcomes ({publicationHistory.length})</summary>
+                <p>
+                  Current saved outcomes for workouts in this version; they may reflect later
+                  versions.
+                </p>
+                <ul>
+                  {publicationHistory.map((entry) => (
+                    <li key={entry.workoutId}>
+                      {entry.scheduledDate} · {entry.name} — {publicationStatusLabels[entry.status]}
+                    </li>
+                  ))}
+                </ul>
+              </details>
             ) : undefined
           }
         />

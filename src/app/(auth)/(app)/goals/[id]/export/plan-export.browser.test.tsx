@@ -34,12 +34,14 @@ const setup: ExportSetup = {
 }
 const artifact = {
   requestId: 'synthetic-request',
+  sourceRevision: 'a'.repeat(64),
   json: JSON.stringify({ request: requestFixture }),
   prompt: 'Synthetic exact prompt',
   bytes: 80,
 }
 let root: Root, container: HTMLDivElement
 const onPreview = vi.fn(),
+  onValidate = vi.fn(),
   onOpen = vi.fn(),
   onSchedule = vi.fn()
 beforeEach(async () => {
@@ -55,6 +57,7 @@ beforeEach(async () => {
   document.body.append(container)
   root = createRoot(container)
   onPreview.mockResolvedValue({ success: true, value: artifact })
+  onValidate.mockResolvedValue({ success: true, value: artifact })
   await act(async () =>
     root.render(
       <PlanExportScreen
@@ -63,6 +66,7 @@ beforeEach(async () => {
         initialSetup={setup}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -108,6 +112,7 @@ it('keeps event dates hidden until requested and requires an explicit legacy-dat
         initialSetup={setup}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
         onContinue={onContinue}
       />,
@@ -141,6 +146,7 @@ it('uses the current plan-local day rather than a stale saved setup as the minim
         initialSetup={setup}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -185,6 +191,7 @@ it('allows the plan-local today when it is still yesterday in UTC', async () => 
         }}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -215,6 +222,7 @@ it('does not submit a restored past start date against a stale saved today value
         }}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -262,8 +270,7 @@ it('selects useful running data by default but exports only after explicit prepa
   expect(notify).toHaveBeenCalledWith('success', 'Copied!', 'plan-request-copy')
 })
 
-it('RUN-98 offers an optional first assessment, allows skipping and invalidates the old export', async () => {
-  const invalidate = vi.fn()
+it('does not add an assessment workout to a newly prepared full plan', async () => {
   await act(async () =>
     root.render(
       <PlanExportScreen
@@ -271,43 +278,50 @@ it('RUN-98 offers an optional first assessment, allows skipping and invalidates 
         goalId="synthetic-goal"
         goalName={setup.goalName}
         initialSetup={setup}
-        assessmentRecommended
-        onInvalidate={invalidate}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
   )
-  expect(checkbox('optional Initial Assessment').checked).toBe(true)
+  expect(container.textContent).not.toContain('Start with an optional Initial Assessment')
   await preview()
-  expect(onPreview.mock.calls.at(-1)![0].initialAssessment).toBe(true)
-  await click(checkbox('optional Initial Assessment'))
-  expect(invalidate).toHaveBeenCalled()
-  await preview()
-  expect(onPreview.mock.calls.at(-1)![0].initialAssessment).toBe(false)
+  expect(onPreview.mock.calls.at(-1)![0]).not.toHaveProperty('initialAssessment')
 })
 
-it('RUN-98 feedback export is a separate explicit opt-in for updates', async () => {
-  await act(async () =>
-    root.render(
-      <PlanExportScreen
-        key="assessment-consent"
-        goalId="synthetic-goal"
-        goalName={setup.goalName}
-        initialSetup={{ ...setup, mode: 'refresh' }}
-        onOpen={onOpen}
-        onPreview={onPreview}
-        onSchedule={onSchedule}
-      />,
-    ),
-  )
-  const control = checkbox('saved workout effort')
-  expect(control.checked).toBe(false)
-  await click(control)
-  await preview()
-  expect(onPreview.mock.calls.at(-1)![0].consent.assessmentFeedback).toBe(true)
-})
+it.each(['initial', 'refresh'] as const)(
+  'requires an explicit feedback opt-in for %s plans, including restored older settings',
+  async (mode) => {
+    await act(async () =>
+      root.render(
+        <PlanExportScreen
+          key="assessment-consent"
+          goalId="synthetic-goal"
+          goalName={setup.goalName}
+          initialSetup={{ ...setup, mode }}
+          initialState={{
+            consent: { ...defaultExportConsent, assessmentFeedback: false },
+            background: { experience: 'unknown', firstWorkoutEver: null },
+            start: mode === 'refresh' ? '2026-11-17' : '2026-11-16',
+            length: '14',
+            race: { date: '', distance: '', seconds: '', kind: 'race' },
+          }}
+          onOpen={onOpen}
+          onPreview={onPreview}
+          onValidate={onValidate}
+          onSchedule={onSchedule}
+        />,
+      ),
+    )
+    expect(checkbox('Include saved workout effort').checked).toBe(false)
+    await preview()
+    expect(onPreview.mock.calls.at(-1)![0].consent.assessmentFeedback).toBe(false)
+    await click(checkbox('Include saved workout effort'))
+    await preview()
+    expect(onPreview.mock.calls.at(-1)![0].consent.assessmentFeedback).toBe(true)
+  },
+)
 it.each(['initial', 'refresh'] as const)(
   'handles a today-starting 6–19 December window correctly for %s mode',
   async (mode) => {
@@ -334,6 +348,7 @@ it.each(['initial', 'refresh'] as const)(
           }}
           onOpen={onOpen}
           onPreview={onPreview}
+          onValidate={onValidate}
           onSchedule={onSchedule}
         />,
       ),
@@ -363,6 +378,7 @@ it('passes the browser timezone when opening a request without a saved setup', a
         goalName={setup.goalName}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -386,6 +402,7 @@ it('preserves approved constraints when the legacy goal export opens a refresh',
         initialSetup={{ ...setup, mode: 'refresh' }}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -412,6 +429,7 @@ it('retains an existing strategy start without exposing an Advanced settings sec
         initialSetup={saved}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -440,6 +458,28 @@ it('invalidates the request when optional recovery consent changes', async () =>
     experience: 'unknown',
     firstWorkoutEver: null,
   })
+})
+
+it('shows optional health sharing guidance in a keyboard-accessible tooltip', async () => {
+  const info = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="About optional health data"]',
+  )!
+  expect(info.closest('legend')?.textContent).toBe('Optional health data')
+  expect(container.querySelector('[role="tooltip"]')).toBeNull()
+  expect(checkbox('stored sleep').checked).toBe(false)
+  await act(async () => info.focus())
+  const tooltip = container.querySelector<HTMLElement>('[role="tooltip"]')!
+  expect(tooltip.textContent).toBe(
+    'Excluded unless you opt in. Only available saved information is shared.',
+  )
+  expect(info.getAttribute('aria-describedby')).toBe(tooltip.id)
+  expect(info.getAttribute('aria-expanded')).toBe('true')
+  await act(async () =>
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+  )
+  expect(container.querySelector('[role="tooltip"]')).toBeNull()
+  expect(checkbox('stored sleep').checked).toBe(false)
+  expect(onPreview).not.toHaveBeenCalled()
 })
 
 it('selects independent weekdays, reports the count and blocks an impossible schedule', async () => {
@@ -486,6 +526,7 @@ it('validates the rolling window before saving or continuing', async () => {
         }}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -521,6 +562,30 @@ it('offers schedule recovery only after a server failure and retains running bac
   )
 })
 
+it('shows the past start-date error without offering to reload the saved schedule', async () => {
+  const message =
+    'The workout start date is in the past in your plan timezone. Return to Goal & Schedule and choose today or a later date.'
+  onPreview.mockResolvedValueOnce({ success: false, error: message })
+  await preview()
+  expect(notifications()).toContain(message)
+  expect(button('Reload saved schedule')).toBeUndefined()
+  expect(onOpen).not.toHaveBeenCalled()
+  expect(onSchedule).not.toHaveBeenCalled()
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
+})
+
+it('offers schedule recovery for a stale draft during request preparation', async () => {
+  onPreview.mockResolvedValueOnce({
+    success: false,
+    error: 'The draft or plan changed.',
+    recovery: 'schedule',
+  })
+  await preview()
+  expect(notifications()).toContain('The draft or plan changed.')
+  expect(button('Reload saved schedule')).toBeDefined()
+  expect(onOpen).not.toHaveBeenCalled()
+})
+
 it('always includes core data on restore while preserving optional health opt-outs', async () => {
   const consent = {
     recordedActivityMetrics: false,
@@ -546,6 +611,7 @@ it('always includes core data on restore while preserving optional health opt-ou
         }}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -584,6 +650,7 @@ it('removes the core-data button and restores core data without enabling optiona
         }}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),
@@ -665,7 +732,7 @@ it('prepares and copies in one click while keeping technical data out of the def
   ]) {
     expect(container.querySelector(`[id="${id}"]`)).toBeNull()
   }
-  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(2)
+  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(3)
   expect(onPreview).not.toHaveBeenCalled()
   expect(container.querySelector('pre')).toBeNull()
   expect(container.querySelector('textarea')).toBeNull()
@@ -760,6 +827,7 @@ it('retires old manual inputs and stale artifacts while sharing saved sensitive 
         }}
         onOpen={onOpen}
         onPreview={onPreview}
+        onValidate={onValidate}
         onSchedule={onSchedule}
       />,
     ),

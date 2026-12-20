@@ -5,8 +5,7 @@
   min-width: 0;
 }
 .label {
-  font-size: var(--type-size-label);
-  font-weight: var(--type-weight-semibold);
+  line-height: var(--type-leading-compact);
 }
 .trigger {
   display: flex;
@@ -18,7 +17,7 @@
   min-width: 0;
   padding: var(--control-padding-block) var(--control-padding-inline);
   border: 1px solid var(--color-border-strong);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--color-surface-raised);
   color: var(--color-text);
   font: inherit;

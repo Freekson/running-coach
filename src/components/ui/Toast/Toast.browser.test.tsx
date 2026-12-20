@@ -21,6 +21,11 @@ function Trigger() {
   return <button onClick={() => toast('success', 'Saved')}>Notify</button>
 }
 
+function PlanErrorTrigger() {
+  const toast = useToast()
+  return <button onClick={() => toast('error', 'Save failed', 'plan-creation-error')}>Fail</button>
+}
+
 function ReplacementTrigger() {
   const toast = useToast()
   return (
@@ -82,6 +87,36 @@ it('consumes a redirect notice once and handles a same-path query navigation', (
   expect(host.querySelectorAll('[role="alert"]')).toHaveLength(2)
   expect(window.location.search).toBe('')
 })
+
+it('shows plan confirmation on arrival and replaces an earlier save error', () => {
+  vi.useFakeTimers()
+  act(() => root.render(<PlanFeedbackApp />))
+  act(() => host.querySelector<HTMLButtonElement>('button')?.click())
+  expect(host.textContent).toContain('Save failed')
+  act(() => vi.advanceTimersByTime(6000))
+  window.history.pushState({}, '', '/training/plan/123?notice=training-plan-saved')
+  act(() => host.querySelector<HTMLButtonElement>('#route-update')?.click())
+  expect(host.textContent).not.toContain('Save failed')
+  expect(host.querySelectorAll('[data-toast-id]')).toHaveLength(1)
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Training plan saved')
+  expect(window.location.search).toBe('')
+  act(() => vi.advanceTimersByTime(4999))
+  expect(host.querySelectorAll('[role="status"]')).toHaveLength(1)
+  act(() => vi.advanceTimersByTime(1))
+  expect(host.querySelectorAll('[role="status"]')).toHaveLength(0)
+})
+
+function PlanFeedbackApp() {
+  const [, rerender] = useState(0)
+  return (
+    <ToastProvider>
+      <PlanErrorTrigger />
+      <button id="route-update" onClick={() => rerender((value) => value + 1)}>
+        Route update
+      </button>
+    </ToastProvider>
+  )
+}
 
 it('dismisses transient messages and pauses the timeout while focused', () => {
   vi.useFakeTimers()

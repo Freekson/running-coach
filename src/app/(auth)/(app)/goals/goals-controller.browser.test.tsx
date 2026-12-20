@@ -29,6 +29,7 @@ vi.mock('./actions', () => ({
   archiveGoalAction: actions.archive,
   deleteGoalAction: actions.remove,
 }))
+vi.mock('./[id]/assessment/actions', () => ({ startAssessmentFromPlanningAction: vi.fn() }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: actions.refresh, push: actions.push }),
 }))
@@ -201,7 +202,7 @@ it('accepts changed server goals and progress without remounting cards or refres
   await act(async () => button('Achieved').click())
   expect(host.textContent).toContain(updated.name)
   expect(host.textContent).toContain('Completed')
-  expect(host.querySelector<HTMLButtonElement>('button[aria-label^="Edit "]')?.disabled).toBe(true)
+  expect(host.querySelector('button[aria-label^="Edit "]')).toBeNull()
   expect(actions.save).not.toHaveBeenCalled()
   expect(actions.refresh).not.toHaveBeenCalled()
   expect(actions.push).not.toHaveBeenCalled()
@@ -361,7 +362,7 @@ it('does not downgrade fresher achieved progress when an older save response res
   await act(async () => finish?.())
   await act(async () => button('Achieved').click())
   expect(host.textContent).toContain(created.name)
-  expect(host.querySelector<HTMLButtonElement>('button[aria-label^="Edit "]')?.disabled).toBe(true)
+  expect(host.querySelector('button[aria-label^="Edit "]')).toBeNull()
   expect(actions.refresh).not.toHaveBeenCalled()
 })
 

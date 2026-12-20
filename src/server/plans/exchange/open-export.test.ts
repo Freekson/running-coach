@@ -13,6 +13,12 @@ vi.mock('@/server/goals/feasibility', async (original) => {
   }
 })
 vi.mock('server-only', () => ({}))
+vi.mock('../assessment/preplan-observation', async (original) => ({
+  ...(await original<typeof import('../assessment/preplan-observation')>()),
+  readPrePlanObservation: vi
+    .fn()
+    .mockResolvedValue({ durationSeconds: 60, startedAt: '2026-12-31T12:00:00.000Z' }),
+}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
 const { transact } = vi.hoisted(() => ({ transact: vi.fn() }))
 vi.mock('../transaction', async (original) => ({
@@ -29,6 +35,7 @@ const tx = {
   trainingPlan: { findFirst: vi.fn() },
   goal: { findFirst: vi.fn() },
   athleteProfile: { findUnique: vi.fn() },
+  goalAssessment: { findFirst: vi.fn() },
   planDraft: { findFirst: vi.fn(), create: vi.fn() },
 }
 beforeEach(() => {
@@ -39,6 +46,7 @@ beforeEach(() => {
   tx.goal.findFirst.mockImplementation(({ where }) =>
     where.userId === owner.userId
       ? {
+          id: goalId,
           name: 'Synthetic goal',
           type: 'COMPLETION',
           distanceMeters: new Prisma.Decimal(5000),
@@ -50,11 +58,23 @@ beforeEach(() => {
       : null,
   )
   tx.athleteProfile.findUnique.mockResolvedValue(null)
+  tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
+    where.status?.in?.includes('PLAN_CREATED') && where.status.in.length === 3
+      ? { activityId: goalId, timezone: 'UTC' }
+      : null,
+  )
   tx.planDraft.findFirst.mockResolvedValue(null)
   tx.trainingPlan.findFirst.mockResolvedValue(null)
   tx.planDraft.create.mockImplementation(({ data }) => ({ ...data, id: goalId, version: 0 }))
 })
 afterEach(() => vi.useRealTimers())
+
+it('requires an assessment before opening an initial draft with limited evidence', async () => {
+  tx.goalAssessment.findFirst.mockResolvedValue(null)
+  await expect(openPlanExport(owner, { goalId }, { initialOnly: true })).rejects.toThrow(
+    /complete your easy assessment/i,
+  )
+})
 
 it('stores a browser-derived timezone in the initial draft and uses its local Today', async () => {
   const setup = await openPlanExport(

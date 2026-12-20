@@ -66,6 +66,9 @@ export const observedAssessmentSchema = z.strictObject({
     .max(20),
 })
 export type ObservedAssessment = z.infer<typeof observedAssessmentSchema>
+// The request byte limit is reached before this array can contain 2,048 valid rows.
+// Keep the schema bounded without discarding feedback that fits in a request.
+export const MAX_PLAN_FEEDBACK_ENTRIES = 2048
 export const planCalibrationContextSchema = z.strictObject({
   policyVersion: z.literal('plan-calibration-v1'),
   stage: z.enum(['assessment', 'follow_up']),
@@ -81,11 +84,46 @@ export const planCalibrationContextSchema = z.strictObject({
         ...workoutFeedbackSchema.shape,
       }),
     )
-    .max(200)
+    .max(MAX_PLAN_FEEDBACK_ENTRIES)
     .optional(),
   guidance: z.array(z.string()).max(10),
 })
 export type PlanCalibrationContext = z.infer<typeof planCalibrationContextSchema>
+export const prePlanAssessmentContextSchema = z.strictObject({
+  policyVersion: z.literal('initial-assessment-v2'),
+  assessmentRecorded: z.literal(true),
+  confidence: z.literal('low'),
+  continuousRunning: z.enum(['yes', 'no', 'unsure']).nullable().optional(),
+  observation: z
+    .strictObject({
+      activityId: planUuidSchema,
+      startedAt: z.iso.datetime({ offset: true }),
+      durationSeconds: z.number().positive().nullable(),
+      durationBasis: z.enum(['timer', 'elapsed', 'unavailable']),
+      elapsedDurationSeconds: z.number().positive().nullable(),
+      movingDurationSeconds: z.number().positive().nullable(),
+      distanceMeters: z.number().nonnegative().nullable(),
+      paceSecondsPerKm: z.number().positive().nullable(),
+      averageHrBpm: z.number().int().positive().max(300).nullable(),
+      maxHrBpm: z.number().int().positive().max(300).nullable(),
+      reliability: z.enum(['paired_observation', 'partial_observation']),
+      splits: z
+        .array(
+          z.strictObject({
+            index: z.number().int().nonnegative(),
+            distanceMeters: z.number().nonnegative().nullable(),
+            durationSeconds: z.number().nonnegative().nullable(),
+            averageHrBpm: z.number().int().positive().max(300).nullable(),
+          }),
+        )
+        .max(20)
+        .optional(),
+    })
+    .optional(),
+  feedback: workoutFeedbackSchema.optional(),
+  guidance: z.array(z.string()).max(8),
+})
+export type PrePlanAssessmentContext = z.infer<typeof prePlanAssessmentContextSchema>
 export type PlanAssessmentView = {
   planId: string
   revisionId: string

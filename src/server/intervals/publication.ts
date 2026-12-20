@@ -21,7 +21,11 @@ import { IntervalsPaceConsentRequiredError } from './pace-consent'
 import { intervalsPaceConsentSchema } from '@/lib/intervals-pace-consent'
 import { assertIntervalsWorkoutExport } from './workout-export'
 import { intervalsPublicationClient, sameRemotePublication } from './publication-client'
-import { confirmedPublicationPayload, publicationOperation } from './publication-baseline'
+import {
+  confirmedPublicationPayload,
+  hasSettledSupersededIntent,
+  publicationOperation,
+} from './publication-baseline'
 import {
   approvedWorkoutSchema,
   publicationCommandSchema,
@@ -41,6 +45,7 @@ const dispatchSchema = z.strictObject({
   publicationId: z.uuid(),
   publishRevision: z.number().int().positive(),
   paceConsent: intervalsPaceConsentSchema.optional(),
+  reconcileOnly: z.boolean().optional(),
 })
 const leaseMs = 120_000
 
@@ -102,14 +107,28 @@ export function createIntervalsPublicationService(
         const externalId = publicationExternalId(userId, localWorkoutId)
         if (!payload.cancelled) publicationMapping(payload, externalId)
         const payloadHash = publicationPayloadHash(payload)
+        if (command.data.expectedPayloadHash && command.data.expectedPayloadHash !== payloadHash)
+          throw new PublicationError('STALE_REVISION')
         const prior = await tx.workoutPublication.findUnique({
           where: {
             userId_provider_localWorkoutId: { userId, provider: 'INTERVALS', localWorkoutId },
           },
         })
-        // Exact repeated clicks return the original receipt, including its failure state.
-        if (prior?.payloadHash === payloadHash && prior.approvedRevisionId === expectedRevisionId)
-          return summary(prior)
+        if (command.data.expectedStatus !== undefined) {
+          if (
+            (prior?.publishRevision ?? 0) !== expectedPublishRevision ||
+            (prior ? publicationStatusAt(prior, now()) : null) !== command.data.expectedStatus
+          )
+            throw new PublicationError('STALE_REVISION')
+          if (prior?.pendingWrite || prior?.leaseToken)
+            throw new PublicationError('RECOVERY_REQUIRED')
+        }
+        // Repeated clicks reuse an active receipt, but a settled superseded intent
+        // needs a fresh publication revision when its payload becomes current again.
+        if (prior?.payloadHash === payloadHash && prior.approvedRevisionId === expectedRevisionId) {
+          if (prior.status !== 'SUPERSEDED') return summary(prior)
+          if (!hasSettledSupersededIntent(prior)) throw new PublicationError('RECOVERY_REQUIRED')
+        }
         if ((prior?.publishRevision ?? 0) !== expectedPublishRevision)
           throw new PublicationError('STALE_REVISION')
         if (
@@ -168,7 +187,11 @@ export function createIntervalsPublicationService(
         const saved = await tx.workoutPublication.findUniqueOrThrow({ where: { id: prior.id } })
         if (saved.publishRevision !== command.data.publishRevision)
           throw new PublicationError('STALE_REVISION')
-        if (!saved.pendingWrite && ['PUBLISHED', 'CANCELLED', 'SUPERSEDED'].includes(saved.status))
+        if (
+          !saved.pendingWrite &&
+          (['PUBLISHED', 'CANCELLED'].includes(saved.status) ||
+            (saved.status === 'SUPERSEDED' && !command.data.reconcileOnly))
+        )
           return saved
         if (saved.leaseExpiresAt && saved.leaseExpiresAt > now()) throw new PublicationError('BUSY')
         await tx.workoutPublicationAttempt.updateMany({
@@ -285,23 +308,46 @@ export function createIntervalsPublicationService(
             throw error
           }
         })
-        if (!isCurrent)
+        if (!isCurrent) {
+          const oldBaseline = publicationPayloadSchema.safeParse(row.lastConfirmedPayload)
+          const verifiedOldBaseline =
+            !!remote &&
+            oldBaseline.success &&
+            !oldBaseline.data.cancelled &&
+            sameRemotePublication(
+              remote,
+              publicationMapping(oldBaseline.data, row.externalId).event,
+            )
+          const staleCode = verifiedOldBaseline ? 'STALE_BASELINE_VERIFIED' : 'STALE_REVISION'
           return checkpoint(
             {
               status: 'SUPERSEDED',
-              errorCode: 'STALE_REVISION',
+              errorCode: staleCode,
               ...((
                 mapping ? remote && sameRemotePublication(remote, mapping.event) : remote === null
               )
                 ? { lastConfirmedPayload: { ...payload } }
-                : {}),
+                : mapping &&
+                    !remote &&
+                    row.pendingWrite === null &&
+                    row.remoteEventId === null &&
+                    row.lastConfirmedPayload === null
+                  ? { lastConfirmedPayload: { ...payload, cancelled: true } }
+                  : {}),
             },
-            { status: 'SUPERSEDED', errorCode: 'STALE_REVISION' },
+            { status: 'SUPERSEDED', errorCode: staleCode },
           )
+        }
 
         const needsWrite = mapping
           ? !remote || !sameRemotePublication(remote, mapping.event)
           : remote !== null
+        if (needsWrite && command.data.reconcileOnly) {
+          return checkpoint(
+            { status: 'FAILED', errorCode: 'RECOVERY_REQUIRED' },
+            { status: 'FAILED', errorCode: 'RECOVERY_REQUIRED' },
+          )
+        }
         if (needsWrite) {
           if (mapping?.requirements.runPaceConfiguration) {
             const prepared = await preflightIntervalsPace(owner, {
@@ -342,6 +388,7 @@ export function createIntervalsPublicationService(
           })
           // Remote calls occur only after commit, never within a DB transaction.
           mutationStarted = true
+          const writeKind = pendingWrite.kind
           if (pendingWrite?.kind === 'CANCEL') {
             await client.cancel(pendingWrite.remoteEventId)
           } else if (mapping && pendingWrite?.kind === 'UPSERT') {
@@ -351,15 +398,16 @@ export function createIntervalsPublicationService(
             })
             remoteEventId = remote.id
             await checkpoint({ remoteEventId })
-            if (!remote.tags?.includes(publicationWriteTag(pendingWrite.token)))
-              throw new PublicationError('RECOVERY_REQUIRED')
+            if (!sameRemotePublication(remote, mapping.event))
+              throw new PublicationError('REMOTE_CONFLICT')
           } else {
             throw new PublicationError('RECOVERY_REQUIRED')
           }
           // An acknowledged call has finished, even if approval changed in flight.
           await checkpoint({ pendingWrite: Prisma.DbNull })
           pendingWrite = null
-          remote = await client.find(row.externalId, payload.schedule.localDate, remoteEventId)
+          if (writeKind === 'CANCEL')
+            remote = await client.find(row.externalId, payload.schedule.localDate, remoteEventId)
         }
         if (!mapping) {
           if (remote) throw new PublicationError('REMOTE_CONFLICT')
@@ -416,14 +464,21 @@ export function createIntervalsPublicationService(
         reportOperationalFailure('intervals_publish', code)
         // An expired/interrupted runner is always uncertain, even before local code
         // observed an HTTP result. Keep the intent and remote ID for manual recovery.
+        // Consent is requested before any calendar write. A previously known
+        // event or an earlier attempt does not make this particular call uncertain.
         const status =
-          mutationStarted ||
-          row.pendingWrite !== null ||
-          pendingWrite !== null ||
-          row.attemptCount > 1 ||
-          remoteEventId !== null
-            ? 'UNCERTAIN'
-            : 'FAILED'
+          error instanceof IntervalsPaceConsentRequiredError &&
+          !mutationStarted &&
+          !pendingWrite &&
+          !row.pendingWrite
+            ? 'FAILED'
+            : mutationStarted ||
+                row.pendingWrite !== null ||
+                pendingWrite !== null ||
+                row.attemptCount > 1 ||
+                remoteEventId !== null
+              ? 'UNCERTAIN'
+              : 'FAILED'
         const result = await checkpoint(
           { status, remoteEventId, errorCode: code },
           { status, errorCode: code },

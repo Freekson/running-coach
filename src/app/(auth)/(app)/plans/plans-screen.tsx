@@ -16,6 +16,7 @@ import type { PlansOverview } from '@/lib/plans-overview'
 import type { LifecycleActions } from '@/lib/plan-lifecycle'
 import { BrowserDraftsPanel } from './browser-drafts-panel'
 import { PlanCard } from './plan-card'
+import { AssessmentPlanCard } from './assessment-plan-card'
 import styles from './plans.module.scss'
 type Plan = PlansOverview['plans'][number]
 type Choice = { kind: 'cancel' | 'cleanup'; plan: Plan }
@@ -46,9 +47,14 @@ export function PlansScreen({
       ? plan.status === 'ACTIVE'
       : plan.status !== 'ACTIVE' && (filter === 'ALL' || plan.status === filter),
   )
-  const pages = Math.max(1, Math.ceil(plans.length / 9)),
+  const assessments = view === 'active' ? (data?.assessments ?? []) : []
+  const items = [
+    ...assessments.map((assessment) => ({ kind: 'assessment' as const, assessment })),
+    ...plans.map((plan) => ({ kind: 'plan' as const, plan })),
+  ]
+  const pages = Math.max(1, Math.ceil(items.length / 9)),
     currentPage = Math.min(page, pages)
-  const shown = plans.slice((currentPage - 1) * 9, currentPage * 9)
+  const shown = items.slice((currentPage - 1) * 9, currentPage * 9)
   const drafts = data?.drafts.filter((draft) => !removedDrafts.includes(draft.id)) ?? []
   function choose(next: Choice) {
     setRemote(false)
@@ -145,6 +151,7 @@ export function PlansScreen({
             <BrowserDraftsPanel
               ownerId={ownerId}
               drafts={drafts}
+              assessments={data.assessments ?? []}
               actions={actions}
               onChanged={onChanged}
               onDeleted={(id) => setRemovedDrafts((previous) => [...previous, id])}
@@ -152,8 +159,14 @@ export function PlansScreen({
           ) : (
             <section aria-labelledby="plans-list-title" className={styles.section}>
               <div className={styles.sectionHeading}>
-                <h2 id="plans-list-title">{view === 'active' ? 'Active plans' : 'Past plans'}</h2>
-                <Badge aria-label={`${plans.length} plans`}>{plans.length}</Badge>
+                <h2 id="plans-list-title">
+                  {view === 'active'
+                    ? assessments.length
+                      ? 'Plans in progress'
+                      : 'Active plans'
+                    : 'Past plans'}
+                </h2>
+                <Badge aria-label={`${items.length} plans`}>{items.length}</Badge>
               </div>
               {view === 'past' && (
                 <div className={styles.filter}>
@@ -173,7 +186,7 @@ export function PlansScreen({
                   />
                 </div>
               )}
-              {!plans.length && (
+              {!items.length && (
                 <EmptyState
                   title={view === 'active' ? 'No active plans' : 'No past plans'}
                   description={
@@ -184,15 +197,29 @@ export function PlansScreen({
                 />
               )}
               <ul className={`${styles.list} ${styles.planGrid}`}>
-                {shown.map((plan) => (
-                  <li key={plan.id}>
-                    <PlanCard
-                      plan={plan}
-                      locale={locale}
-                      pending={pending}
-                      onCancel={actions ? () => choose({ kind: 'cancel', plan }) : undefined}
-                      onCleanup={actions ? () => choose({ kind: 'cleanup', plan }) : undefined}
-                    />
+                {shown.map((item) => (
+                  <li
+                    key={
+                      item.kind === 'plan'
+                        ? `plan:${item.plan.id}`
+                        : `assessment:${item.assessment.goalId}`
+                    }
+                  >
+                    {item.kind === 'assessment' ? (
+                      <AssessmentPlanCard assessment={item.assessment} locale={locale} />
+                    ) : (
+                      <PlanCard
+                        plan={item.plan}
+                        locale={locale}
+                        pending={pending}
+                        onCancel={
+                          actions ? () => choose({ kind: 'cancel', plan: item.plan }) : undefined
+                        }
+                        onCleanup={
+                          actions ? () => choose({ kind: 'cleanup', plan: item.plan }) : undefined
+                        }
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -231,7 +258,7 @@ export function PlansScreen({
           }
           description={
             choice.kind === 'cleanup'
-              ? 'Only future, uncompleted and unlocked sessions are eligible. Removal is not confirmed until the provider has been checked. Check Garmin Connect and your watch separately.'
+              ? 'Only future, uncompleted and unlocked sessions are eligible for removal.'
               : 'Future sessions will leave your active calendar and reminders. Recorded activities and saved versions stay intact. Goal achievement is evaluated separately from completed activities.'
           }
           pending={pending}
@@ -254,7 +281,7 @@ export function PlansScreen({
           {choice.kind !== 'cleanup' && (
             <Checkbox
               label="Also remove published future workouts from Intervals.icu"
-              hint="Otherwise published workouts stay there. Removal may need reconnection or a manual retry; Garmin watch receipt is unverified."
+              hint="Otherwise published workouts stay there. Removal may need reconnection or a manual retry."
               checked={remote}
               disabled={pending}
               onChange={(event) => setRemote(event.target.checked)}

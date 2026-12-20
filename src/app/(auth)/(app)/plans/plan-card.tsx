@@ -116,7 +116,7 @@ export function PlanCard({
       {active ? (
         <p className={styles.publication}>
           {plan.publication === 'sent'
-            ? 'Sent to Intervals.icu; watch delivery unverified'
+            ? 'Sent to Intervals.icu'
             : plan.publication === 'attention'
               ? 'Intervals.icu publication needs review'
               : plan.publication === 'partial'
@@ -135,7 +135,7 @@ export function PlanCard({
           {showCleanup && (
             <p>
               {plan.cleanup === 'finished'
-                ? 'Future workout cleanup is complete in Intervals.icu. Check your watch separately.'
+                ? 'Future workout cleanup is complete in Intervals.icu.'
                 : plan.cleanup === 'pending'
                   ? 'Remote cleanup needs attention. Connect Intervals.icu and retry; previously sent workouts may still be present.'
                   : 'Published workouts were kept in Intervals.icu.'}

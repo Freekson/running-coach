@@ -230,8 +230,7 @@ export function GoalForm({
               label="Duration (weeks)"
               labelAction={
                 <InfoTooltip label="About consistency duration">
-                  Complete your weekly target for this many consecutive weeks. Measurement begins on
-                  the first Monday on or after goal creation.
+                  Number of consecutive weeks to meet your weekly running target.
                 </InfoTooltip>
               }
               type="number"
@@ -252,6 +251,21 @@ export function GoalForm({
             onChange={(value) => update('surface', value)}
             disabled={pending}
           />
+          {feasibilityContext?.background === 'unknown' && (
+            <Select
+              id={`${id}-background`}
+              label="Current running background"
+              value={fields.runningBackground ?? 'unknown'}
+              options={[
+                { value: 'unknown', label: 'Not specified' },
+                { value: 'new_runner', label: 'New to running' },
+                { value: 'returning_runner', label: 'Returning after a break' },
+                { value: 'currently_training', label: 'Currently training regularly' },
+              ]}
+              onChange={(value) => update('runningBackground', value)}
+              disabled={pending}
+            />
+          )}
           {initial?.elevationGainM && fields.type !== 'CONSISTENCY' && (
             <FormField
               id={`${id}-elevation`}
@@ -266,21 +280,6 @@ export function GoalForm({
             />
           )}
         </div>
-        {feasibilityContext?.background === 'unknown' && (
-          <Select
-            id={`${id}-background`}
-            label="Current running background"
-            value={fields.runningBackground ?? 'unknown'}
-            options={[
-              { value: 'unknown', label: 'Not specified' },
-              { value: 'new_runner', label: 'New to running' },
-              { value: 'returning_runner', label: 'Returning after a break' },
-              { value: 'currently_training', label: 'Currently training regularly' },
-            ]}
-            onChange={(value) => update('runningBackground', value)}
-            disabled={pending}
-          />
-        )}
         {assessment && (
           <GoalFeasibilityFeedback
             assessment={assessment}

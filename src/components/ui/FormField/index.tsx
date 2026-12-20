@@ -29,17 +29,19 @@ export function FormField({
 
   return (
     <div className={styles.fieldGroup}>
-      <div className={styles.labelRow}>
-        <label htmlFor={id}>
-          {label}
-          {optional && (
-            <>
-              {' '}
-              <span className={styles.optional}>(optional)</span>
-            </>
-          )}
-        </label>
-        {labelAction}
+      <div className="field-label-row">
+        <span className="field-label-content">
+          <label className="field-label" htmlFor={id}>
+            {label}
+            {optional && (
+              <>
+                {' '}
+                <span className={styles.optional}>(optional)</span>
+              </>
+            )}
+          </label>
+          {labelAction && <span className="field-label-action">{labelAction}</span>}
+        </span>
       </div>
       {hint && (
         <span className={styles.hint} id={`${id}-hint`}>

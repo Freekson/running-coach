@@ -170,6 +170,12 @@
     font-weight: var(--type-weight-semibold);
   }
 }
+.optionalHealthLegend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--icon-gap);
+}
 .screen .exactData {
   max-width: 100%;
   max-height: none;

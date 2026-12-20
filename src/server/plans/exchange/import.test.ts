@@ -1,6 +1,38 @@
 import { Prisma } from '@prisma/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
+vi.mock('../assessment/preplan-observation', async (original) => ({
+  ...(await original<typeof import('../assessment/preplan-observation')>()),
+  readPrePlanActivity: vi.fn().mockImplementation((_tx, _owner, id) =>
+    id === '00000000-0000-4000-8000-000000000701'
+      ? {
+          id,
+          startedAt: new Date('2026-11-14T00:00:00.000Z'),
+          totalMs: BigInt(60000),
+          elapsedMs: BigInt(60000),
+          movingMs: BigInt(60000),
+          distanceMeters: { toNumber: () => 100 },
+          avgHrBpm: null,
+          maxHrBpm: null,
+          laps: [],
+        }
+      : null,
+  ),
+  readPrePlanObservation: vi.fn().mockResolvedValue({
+    activityId: '00000000-0000-4000-8000-000000000701',
+    startedAt: '2026-11-14T00:00:00.000Z',
+    durationSeconds: 60,
+    durationBasis: 'timer',
+    elapsedDurationSeconds: 60,
+    movingDurationSeconds: 60,
+    distanceMeters: 100,
+    paceSecondsPerKm: 600,
+    averageHrBpm: null,
+    maxHrBpm: null,
+    reliability: 'paired_observation',
+    splits: [],
+  }),
+}))
 vi.mock('@/server/goals/feasibility', async (original) => {
   const actual = await original<typeof import('@/server/goals/feasibility')>()
   const { unknownFeasibilityContext: context } = await import('@/lib/goal-feasibility.fixtures')
@@ -32,6 +64,8 @@ const other = getOwnerContext({ id: fixtureId(901), role: 'ADMIN', email: null }
 const goalId = fixtureId(102)
 const command = { goalId, draftId: fixtureId(101), requestId: fixtureId(100) }
 const tx = {
+  $queryRaw: vi.fn(),
+  goalAssessment: { findFirst: vi.fn() },
   planExchangeRequest: { findFirst: vi.fn(), create: vi.fn() },
   planDraft: { findFirst: vi.fn(), update: vi.fn() },
   goal: { findFirst: vi.fn() },
@@ -50,6 +84,28 @@ beforeEach(() => {
   mocks.client.mockResolvedValue({ $transaction: transaction })
   transaction.mockImplementation((operation) => operation(tx))
   const request = initialFixture(owner)
+  request.consent.assessmentFeedback = true
+  request.trainingContext.prePlanAssessment = {
+    policyVersion: 'initial-assessment-v2',
+    assessmentRecorded: true,
+    confidence: 'low',
+    observation: {
+      activityId: fixtureId(701),
+      startedAt: '2026-11-14T00:00:00.000Z',
+      durationSeconds: 60,
+      durationBasis: 'timer',
+      elapsedDurationSeconds: 60,
+      movingDurationSeconds: 60,
+      distanceMeters: 100,
+      paceSecondsPerKm: 600,
+      averageHrBpm: null,
+      maxHrBpm: null,
+      reliability: 'paired_observation',
+      splits: [],
+    },
+    feedback: { effort: null, discomfort: null, stoppedEarly: null },
+    guidance: [],
+  }
   tx.planExchangeRequest.findFirst.mockImplementation(({ where }) => {
     if (
       where.userId !== owner.userId ||
@@ -79,6 +135,18 @@ beforeEach(() => {
     targetDate: new Date(request.goal.targetDate!),
   })
   tx.plannedWorkout.count.mockResolvedValue(0)
+  tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
+    where.status?.in?.includes('PLAN_CREATED')
+      ? {
+          status: 'READY_TO_PLAN',
+          timezone: 'Asia/Tokyo',
+          activityId: fixtureId(701),
+          effort: null,
+          discomfort: null,
+          stoppedEarly: null,
+        }
+      : null,
+  )
   tx.planRevisionWorkout.findMany.mockResolvedValue([])
 })
 afterEach(() => {
@@ -92,6 +160,50 @@ afterEach(() => {
   ])
     expect(mutation).not.toHaveBeenCalled()
   vi.useRealTimers()
+})
+
+it('blocks an older initial request if the assessment is now required and not recorded', async () => {
+  tx.goalAssessment.findFirst.mockResolvedValue(null)
+  const result = await previewPlanImport(owner, command, JSON.stringify(initialResponseFixture()))
+  expect(result).toMatchObject({ valid: false, errors: [{ code: 'assessment_pending' }] })
+  expect(tx.planDraft.update).not.toHaveBeenCalled()
+})
+
+it('accepts an initial request when the athlete explicitly skipped the assessment', async () => {
+  const request = initialFixture(owner)
+  if (request.mode !== 'initial') throw new Error('Expected initial request')
+  request.assessmentChoice = 'skipped'
+  tx.planExchangeRequest.findFirst.mockResolvedValue({
+    id: request.requestId,
+    snapshot: request,
+    schemaVersion: request.schemaVersion,
+    draftVersion: 0,
+  })
+  tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
+    where.status?.in && !where.status.in.includes('SKIPPED')
+      ? null
+      : { status: 'SKIPPED', activityId: null, timezone: 'Asia/Tokyo' },
+  )
+  expect(
+    await previewPlanImport(owner, command, JSON.stringify(initialResponseFixture())),
+  ).toMatchObject({
+    valid: true,
+  })
+})
+
+it('rejects an initial request prepared before the recorded assessment existed', async () => {
+  const request = initialFixture(owner)
+  tx.planExchangeRequest.findFirst.mockResolvedValue({
+    id: request.requestId,
+    snapshot: request,
+    schemaVersion: request.schemaVersion,
+    draftVersion: 0,
+  })
+  const result = await previewPlanImport(owner, command, JSON.stringify(initialResponseFixture()))
+  expect(result).toMatchObject({
+    valid: false,
+    errors: [expect.objectContaining({ code: 'stale_request' })],
+  })
 })
 
 function setupRefresh() {

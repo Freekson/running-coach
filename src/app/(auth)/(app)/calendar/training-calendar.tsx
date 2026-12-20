@@ -56,8 +56,27 @@ export function TrainingCalendar({
   const [skipping, setSkipping] = useState<CalendarWorkout | null>(null)
   const [skipPending, setSkipPending] = useState(false)
   const [skipResult, setSkipResult] = useState<SkipWorkoutResult | null>(null)
+  const assessments = data.days.flatMap((day) =>
+    day.workouts.filter(
+      (workout) => workout.source === 'GOAL_ASSESSMENT' && workout.assessmentPlanningActive,
+    ),
+  )
+  const hasAssessment = !!data.assessmentStatus || assessments.length > 0
+  const assessmentRecorded =
+    data.assessmentStatus === 'recorded' ||
+    (!data.assessmentStatus &&
+      hasAssessment &&
+      assessments.every((item) => item.status === 'completed'))
   async function skip() {
-    if (!skipping || !onSkip || skipPending || refreshing) return
+    if (
+      !skipping ||
+      !skipping.planId ||
+      !skipping.revisionId ||
+      !onSkip ||
+      skipPending ||
+      refreshing
+    )
+      return
     setSkipPending(true)
     setSkipResult(null)
     try {
@@ -87,7 +106,15 @@ export function TrainingCalendar({
     }
   }
   async function save() {
-    if (!editing || !onReschedule || pending || refreshing) return
+    if (
+      !editing ||
+      !editing.planId ||
+      !editing.revisionId ||
+      !onReschedule ||
+      pending ||
+      refreshing
+    )
+      return
     if (
       !localDateSchema.safeParse(date).success ||
       date < editing.minDate ||
@@ -142,11 +169,23 @@ export function TrainingCalendar({
       {!data.hasPlan && (
         <Card>
           <EmptyState
-            title="No approved plan yet"
-            description="Your saved activities still appear below. Approve a training plan to see scheduled sessions and rest days."
+            title={
+              assessmentRecorded
+                ? 'Assessment recorded'
+                : hasAssessment
+                  ? 'Assessment in progress'
+                  : 'No active plan'
+            }
+            description={
+              assessmentRecorded
+                ? 'Your assessment is ready. Continue creating your training plan.'
+                : hasAssessment
+                  ? 'Complete and record your assessment to create your training plan.'
+                  : 'Your saved activities still appear below. Create a training plan to see scheduled sessions and rest days.'
+            }
             action={
-              <ButtonLink href="/goals" variant="secondary">
-                View goals
+              <ButtonLink href={hasAssessment ? '/plans' : '/goals'} variant="secondary">
+                {hasAssessment ? 'View plans' : 'View goals'}
               </ButtonLink>
             }
           />
@@ -165,8 +204,9 @@ export function TrainingCalendar({
           const moveAllowed = workout.editable && !!onReschedule
           const skipAllowed = workout.editable && !!onSkip && !workout.providerRecoveryRequired
           const reviewNeeded =
-            (workout.status === 'skipped' && workout.providerCancellationRequired) ||
-            workout.providerRecoveryRequired
+            !workout.goalArchived &&
+            ((workout.status === 'skipped' && workout.providerCancellationRequired) ||
+              workout.providerRecoveryRequired)
           if (
             !moveAllowed &&
             !skipAllowed &&
@@ -177,14 +217,29 @@ export function TrainingCalendar({
             return null
           return (
             <>
-              {workout.purpose === 'INITIAL_ASSESSMENT' && (
-                <ButtonLink
-                  variant="secondary"
-                  href={`/training/plan/${workout.planId}#initial-assessment`}
-                >
-                  Review assessment
-                </ButtonLink>
-              )}
+              {workout.purpose === 'INITIAL_ASSESSMENT' &&
+                workout.source === 'GOAL_ASSESSMENT' &&
+                workout.assessmentPlanningActive === false &&
+                workout.activity && (
+                  <ButtonLink variant="secondary" href={`/training/${workout.activity.id}`}>
+                    View recorded activity
+                  </ButtonLink>
+                )}
+              {workout.purpose === 'INITIAL_ASSESSMENT' &&
+                !workout.goalArchived &&
+                (workout.source !== 'GOAL_ASSESSMENT' ||
+                  workout.assessmentPlanningActive !== false) && (
+                  <ButtonLink
+                    variant="secondary"
+                    href={
+                      workout.source === 'GOAL_ASSESSMENT'
+                        ? `/goals/${workout.goalId}/assessment`
+                        : `/training/plan/${workout.planId}#initial-assessment`
+                    }
+                  >
+                    Review assessment
+                  </ButtonLink>
+                )}
               {workout.planOutcome && (
                 <p>
                   From a {workout.planOutcome.toLowerCase()} plan.{' '}
@@ -223,7 +278,14 @@ export function TrainingCalendar({
                 </Button>
               )}
               {reviewNeeded && (
-                <ButtonLink variant="secondary" href={`/training/plan/${workout.planId}`}>
+                <ButtonLink
+                  variant="secondary"
+                  href={
+                    workout.source === 'GOAL_ASSESSMENT'
+                      ? `/goals/${workout.goalId}/assessment`
+                      : `/training/plan/${workout.planId}`
+                  }
+                >
                   Review cancellation
                 </ButtonLink>
               )}
@@ -265,7 +327,7 @@ export function TrainingCalendar({
         {skipping?.providerCancellationRequired && (
           <p>
             Its published copy still needs a separate cancellation in Intervals.icu. After skipping,
-            review and confirm that cancellation. Check Garmin Connect and your watch afterward.
+            review and confirm that cancellation.
           </p>
         )}
         {skipResult && !skipResult.success && (

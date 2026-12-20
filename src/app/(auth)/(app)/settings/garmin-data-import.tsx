@@ -233,9 +233,11 @@ function retryDeadline(
 export function GarminDataImport({
   initial,
   preferenceKey,
+  headingLevel = 2,
 }: {
   initial: GarminImportStreamState[]
   preferenceKey?: string
+  headingLevel?: 2 | 3
 }) {
   const toast = useToast()
   const timezone = useAthleteTimezone()
@@ -607,7 +609,7 @@ export function GarminDataImport({
           icon={Download}
           id="garmin-data-import-heading"
           title="Garmin Data Import"
-          level={2}
+          level={headingLevel}
           subtitle={`Import each stream independently. Historical coverage spans ${GARMIN_HISTORY_YEARS} calendar years ending yesterday in your saved time zone.`}
         />
         <Button

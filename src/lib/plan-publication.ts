@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { planUuidSchema } from '@/schemas/plan-content.v1'
 import type { RefreshDiff } from './plan-import'
-import type { PublicationStatus } from './workout-publication'
+import type { PublicationStatus, PublicationUnavailableReason } from './workout-publication'
 import { intervalsPaceConsentSchema } from './intervals-pace-consent'
 
 export const revisionPublicationSchema = z.strictObject({
@@ -25,6 +25,7 @@ export type RevisionPublicationPreview = {
     status: PublicationStatus | null
     fromEarlierRevision: boolean
     errorCode: string | null
+    unavailableReason: PublicationUnavailableReason | null
   }[]
   changes: (RefreshDiff & {
     operation: 'CREATE' | 'UPDATE' | 'RESCHEDULE' | 'CANCEL'

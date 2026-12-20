@@ -8,6 +8,7 @@ export const planSnapshotSchema = planContentSchema.omit({ workouts: true }).ext
   goal: z.json(),
   skippedWorkoutIds: z.array(planUuidSchema).optional(),
   initialAssessment: assessmentMetadataSchema.optional(),
+  prePlanAssessmentId: planUuidSchema.optional(),
   calibration: calibrationProvenanceSchema.optional(),
 })
 

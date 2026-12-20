@@ -1,16 +1,18 @@
 'use client'
 
 import { useState } from 'react'
-import { ArrowUpRight, Mountain, Plus, Target, Trash2 } from 'lucide-react'
+import { Archive, Mountain, Pencil, Plus, RotateCcw, Target, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { ConfirmDialog } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
+import { ButtonLink } from '@/components/ui/Button'
 import { GoalForm, goalTypes } from './goal-form'
-import type { FeasibilityContext } from '@/lib/goal-feasibility'
+import { evaluateGoalFeasibility, type FeasibilityContext } from '@/lib/goal-feasibility'
 import type { GoalFields, GoalType, GoalView } from './goal-view'
 import { goalStatus, GoalProgressContent, statusLabels } from './goal-progress'
+import { goalInput } from './goal-view'
 import styles from './goals.module.scss'
 
 type GoalsScreenProps = {
@@ -24,6 +26,7 @@ type GoalsScreenProps = {
   onDelete?: (id: string) => Promise<void>
   onCreate?: () => void
   onEdit?: (id: string) => void
+  onStartAssessment?: (id: string) => Promise<void>
 }
 
 const tabs = ['Active', 'Achieved', 'Archived'] as const
@@ -39,6 +42,7 @@ export function GoalsScreen({
   onCreate,
   onEdit,
   feasibilityContext,
+  onStartAssessment,
 }: GoalsScreenProps) {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Active')
   const [filter, setFilter] = useState<'ALL' | GoalType>('ALL')
@@ -63,6 +67,23 @@ export function GoalsScreen({
     } catch {
       setError(
         `Your goal could not be ${goal.archived ? 'restored' : 'archived'}. Please try again.`,
+      )
+    } finally {
+      setPendingId(null)
+    }
+  }
+
+  async function startAssessment(goal: GoalView) {
+    if (pendingId || !onStartAssessment) return
+    setPendingId(goal.id)
+    setError('')
+    try {
+      await onStartAssessment(goal.id)
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'The assessment could not be started. Please try again.',
       )
     } finally {
       setPendingId(null)
@@ -143,6 +164,18 @@ export function GoalsScreen({
               const definition = goalTypes.find((type) => type.value === goal.type)!
               const Icon = definition.icon
               const status = goalStatus(goal)
+              let offersAssessment = false
+              if (feasibilityContext && !goal.archived && !goal.progress?.achieved) {
+                try {
+                  offersAssessment =
+                    evaluateGoalFeasibility(goalInput(goal), {
+                      ...feasibilityContext,
+                      constraints: undefined,
+                    }).assessmentRecommendation === 'optional_easy_session'
+                } catch {
+                  offersAssessment = false
+                }
+              }
               return (
                 <Card
                   as="article"
@@ -191,50 +224,70 @@ export function GoalsScreen({
                     )}
                   </div>
                   <footer className={styles.cardActions}>
-                    {onDelete && (
+                    {offersAssessment &&
+                      (onStartAssessment ? (
+                        <Button
+                          onClick={() => void startAssessment(goal)}
+                          variant="secondary"
+                          size="compact"
+                          className={`${styles.cardAction} ${styles.editAction}`}
+                          loading={pendingId === goal.id}
+                          disabled={!!pendingId}
+                        >
+                          Start with assessment
+                        </Button>
+                      ) : (
+                        <ButtonLink
+                          href={`/goals/${goal.id}/assessment`}
+                          variant="secondary"
+                          size="compact"
+                          className={`${styles.cardAction} ${styles.editAction}`}
+                        >
+                          Start with assessment
+                        </ButtonLink>
+                      ))}
+                    {!goal.archived && !goal.progress?.achieved && (
                       <Button
                         variant="secondary"
                         size="compact"
-                        className={`${styles.textAction} ${styles.deleteAction}`}
-                        onClick={() => setDeleting(goal)}
+                        className={`${styles.cardAction} ${styles.editAction}`}
                         disabled={pendingId !== null}
-                        aria-label={`Delete ${goal.name}`}
+                        onClick={() => (onEdit ? onEdit(goal.id) : setEditor(goal))}
+                        aria-label={`Edit ${goal.name}`}
                       >
-                        <Trash2 size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                        <Pencil size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                        Edit
                       </Button>
                     )}
                     <Button
                       variant="secondary"
                       size="compact"
-                      className={styles.textAction}
+                      className={`${styles.cardAction} ${styles.archiveAction}`}
                       disabled={pendingId !== null}
                       loading={pendingId === goal.id}
                       onClick={() => void archive(goal)}
                       aria-label={`${goal.archived ? 'Restore' : 'Archive'} ${goal.name}`}
                     >
+                      {goal.archived ? (
+                        <RotateCcw size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                      ) : (
+                        <Archive size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                      )}
                       {goal.archived ? 'Restore' : 'Archive'}
                     </Button>
-                    <Button
-                      variant="secondary"
-                      size="compact"
-                      className={`${styles.textAction} ${styles.editAction}`}
-                      disabled={pendingId !== null || goal.archived || goal.progress?.achieved}
-                      title={
-                        goal.archived || goal.progress?.achieved
-                          ? 'This goal is read-only'
-                          : undefined
-                      }
-                      onClick={() => (onEdit ? onEdit(goal.id) : setEditor(goal))}
-                      aria-label={`Edit ${goal.name}`}
-                    >
-                      Edit{' '}
-                      <ArrowUpRight
-                        size={16}
-                        strokeWidth={2}
-                        aria-hidden="true"
-                        focusable="false"
-                      />
-                    </Button>
+                    {onDelete && (
+                      <Button
+                        variant="secondary"
+                        size="compact"
+                        className={`${styles.cardAction} ${styles.deleteAction}`}
+                        onClick={() => setDeleting(goal)}
+                        disabled={pendingId !== null}
+                        aria-label={`Delete ${goal.name}`}
+                      >
+                        <Trash2 size={16} strokeWidth={2} aria-hidden="true" focusable="false" />
+                        Delete
+                      </Button>
+                    )}
                   </footer>
                 </Card>
               )

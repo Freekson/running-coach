@@ -18,14 +18,25 @@ import { wizardGoalStorageKey, wizardStorageKey } from './wizard-state'
 const args: PlanWizardProps = {
   ownerId: `storybook-${wizardOwner}`,
   goals: [wizardGoal],
+  onStartAssessment: async () => ({ success: true, value: null }),
   onOpen: async () => ({ success: true, value: wizardSetup }),
   onExport: async () => ({ success: true, value: wizardArtifact }),
+  onValidateExport: async ({ requestId }) => ({
+    success: true,
+    value:
+      requestId === wizardArtifact.requestId
+        ? wizardArtifact
+        : requestId === refreshSaved.exportState.result.requestId
+          ? refreshSaved.exportState.result
+          : null,
+  }),
   onSchedule: async (input) => ({
     success: true,
     value: { version: input.expectedVersion + 1, constraints: input.constraints },
   }),
   onCreateGoal: async () => wizardGoal,
   onPreview: async () => ({ success: true, value: wizardPreview }),
+  onRecover: async () => ({ success: true, value: null }),
   onApprove: async () => ({
     success: true,
     value: { approved: true, planId: 'story', revisionId: 'story', revisionNumber: 1 },
@@ -158,6 +169,28 @@ export const ExportFailure: Story = {
     onExport: async () => ({
       success: false,
       error: 'Your request could not be prepared. Please try again.',
+    }),
+  },
+}
+export const PastStartDate: Story = {
+  ...ChatGPTExchange,
+  args: {
+    ownerId: 'storybook-past-start-date',
+    onExport: async () => ({
+      success: false,
+      error:
+        'The workout start date is in the past in your plan timezone. Return to Goal & Schedule and choose today or a later date.',
+    }),
+  },
+}
+export const StaleSchedule: Story = {
+  ...ChatGPTExchange,
+  args: {
+    ownerId: 'storybook-stale-schedule',
+    onExport: async () => ({
+      success: false,
+      error: 'The draft or plan changed. Reopen the request and try again.',
+      recovery: 'schedule',
     }),
   },
 }
@@ -342,7 +375,6 @@ export const InitialAssessmentRecommendation: Story = {
       timezone="Asia/Tokyo"
       goalName={wizardGoal.name}
       sessionsPerWeek={3}
-      assessmentRecommendation="optional_easy_session"
     />
   ),
 }

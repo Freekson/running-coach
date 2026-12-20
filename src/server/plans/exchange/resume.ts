@@ -13,6 +13,7 @@ import {
   type OwnerContext,
 } from '@/server/authorization/ownership'
 import { constraintsFromDraft } from '../content'
+import { getPrismaClient } from '@/server/db/client'
 import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from '../transaction'
 
 const resumeSchema = z.strictObject({
@@ -21,6 +22,26 @@ const resumeSchema = z.strictObject({
   planId: planUuidSchema.nullable(),
   expectedRevisionId: planUuidSchema.nullable().optional(),
 })
+
+/** Locate the current initial draft for a goal without creating or changing it. */
+export async function findInitialDraftForGoal(owner: OwnerContext, rawGoalId: string) {
+  const userId = ownerId(owner)
+  const goalId = planUuidSchema.parse(rawGoalId)
+  const prisma = await getPrismaClient()
+  const draft = await prisma.planDraft.findFirst({
+    where: {
+      userId,
+      goalId,
+      planId: null,
+      baseRevisionId: null,
+      state: { not: 'APPROVED' },
+      goal: { archived: false },
+    },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+    select: { id: true },
+  })
+  return draft?.id ?? null
+}
 
 /** Read exactly the requested draft; never create or silently substitute another draft. */
 export async function readPlanDraftResume(

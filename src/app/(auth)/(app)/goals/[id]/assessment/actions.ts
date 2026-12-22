@@ -13,11 +13,15 @@ import {
   preparePrePlanAssessmentPublication,
   skipPrePlanAssessmentForGoal,
   startPrePlanAssessment,
-  updatePrePlanAssessmentSettings,
   PrePlanAssessmentUnavailableError,
+  PrePlanAssessmentDurationError,
 } from '@/server/plans/assessment/preplan'
 import { cancelPrePlanAssessmentPublication } from '@/server/plans/publication'
-import { AssessmentCancellationPendingError } from '@/server/plans/assessment/skipped-publication'
+import { ExistingApprovedPlanError } from '@/server/plans/transaction'
+import {
+  AssessmentCancellationPendingError,
+  AssessmentPendingError,
+} from '@/server/plans/assessment/skipped-publication'
 
 const goalIdSchema = z.uuid()
 
@@ -37,7 +41,7 @@ function assessmentPath(goalId: string, draftId?: string, error?: string) {
 export async function prepareAssessmentPublicationAction(input: unknown) {
   const parsed = z
     .strictObject({
-      goalId: goalIdSchema,
+      goalId: goalIdSchema.nullable(),
       assessmentId: goalIdSchema,
       selectedDate: z.iso.date(),
       expectedDate: z.iso.date(),
@@ -62,7 +66,7 @@ export async function prepareAssessmentPublicationAction(input: unknown) {
 export async function startAssessmentFromPlanningAction(input: unknown) {
   const parsed = z
     .strictObject({
-      goalId: goalIdSchema,
+      goalId: goalIdSchema.nullable(),
       draftId: goalIdSchema.optional(),
       createNewPlan: z.boolean().optional(),
       restartSkipped: z.boolean().optional(),
@@ -73,7 +77,9 @@ export async function startAssessmentFromPlanningAction(input: unknown) {
     const user = await getCurrentUser()
     if (!user) return { success: false as const, error: 'Sign in to start an assessment.' }
     const assessment = await startPrePlanAssessment(getOwnerContext(user), {
-      goalId: parsed.data.goalId,
+      ...(parsed.data.goalId
+        ? { goalId: parsed.data.goalId }
+        : { purpose: 'RUNNING_FITNESS' as const }),
       ...(parsed.data.draftId ? { draftId: parsed.data.draftId } : {}),
       ...(parsed.data.createNewPlan ? { createNewPlan: true } : {}),
       ...(parsed.data.restartSkipped ? { restartSkipped: true } : {}),
@@ -93,10 +99,12 @@ export async function startAssessmentFromPlanningAction(input: unknown) {
     revalidatePath('/plans')
     revalidatePath('/training/plan/new')
     revalidatePath('/goals')
-    return { success: true as const, value: null }
+    return { success: true as const, value: { assessmentId: assessment.id } }
   } catch (error) {
     if (error instanceof OwnedResourceNotFoundError)
       return { success: false as const, error: 'Goal not found. Choose one of your active goals.' }
+    if (error instanceof ExistingApprovedPlanError)
+      return { success: false as const, error: error.message }
     if (error instanceof AssessmentCancellationPendingError)
       return { success: false as const, error: error.message }
     if (error instanceof PrePlanAssessmentUnavailableError)
@@ -111,16 +119,6 @@ export async function startAssessmentFromPlanningAction(input: unknown) {
 export async function startAssessmentAction(formData: FormData) {
   const goalId = goalIdSchema.parse(formData.get('goalId'))
   const draftId = draftIdFromForm(formData)
-  const continuousRunning = z
-    .enum(['yes', 'no', 'unsure'])
-    .optional()
-    .parse(formData.get('continuousRunning') || undefined)
-  const maxSessionMinutes = z.coerce
-    .number()
-    .int()
-    .min(5)
-    .max(20)
-    .parse(formData.get('maxSessionMinutes'))
   const user = await getCurrentUser()
   if (!user) redirect('/sign-in')
   try {
@@ -128,8 +126,8 @@ export async function startAssessmentAction(formData: FormData) {
       goalId,
       restartSkipped: true,
       ...(draftId ? { draftId } : {}),
-      continuousRunning,
-      maxSessionMinutes,
+      continuousRunning: 'unsure',
+      maxSessionMinutes: 20,
       browserTimezone: await getBrowserTimezone(),
     })
   } catch (error) {
@@ -137,7 +135,11 @@ export async function startAssessmentAction(formData: FormData) {
       assessmentPath(
         goalId,
         draftId,
-        error instanceof AssessmentCancellationPendingError ? 'cancel' : 'start',
+        error instanceof AssessmentCancellationPendingError
+          ? 'cancel'
+          : error instanceof PrePlanAssessmentDurationError
+            ? 'duration'
+            : 'start',
       ),
     )
   }
@@ -166,31 +168,9 @@ export async function rescheduleAssessmentAction(formData: FormData) {
   redirect(`/goals/${goalId}/assessment?rescheduled=1${draftId ? `&draftId=${draftId}` : ''}`)
 }
 
-export async function updateAssessmentSettingsAction(formData: FormData) {
-  const goalId = goalIdSchema.parse(formData.get('goalId'))
-  const draftId = draftIdFromForm(formData)
-  const user = await getCurrentUser()
-  if (!user) redirect('/sign-in')
-  try {
-    await updatePrePlanAssessmentSettings(getOwnerContext(user), {
-      goalId,
-      assessmentId: formData.get('assessmentId'),
-      expectedUpdatedAt: formData.get('expectedUpdatedAt'),
-      continuousRunning: formData.get('continuousRunning'),
-      maxSessionMinutes: formData.get('maxSessionMinutes'),
-      ...(draftId ? { draftId } : {}),
-    })
-  } catch {
-    redirect(assessmentPath(goalId, draftId, 'settings'))
-  }
-  revalidatePath('/calendar')
-  revalidatePath('/plans')
-  redirect(assessmentPath(goalId, draftId))
-}
-
 export async function matchAssessmentAction(formData: FormData) {
   const assessmentId = goalIdSchema.parse(formData.get('assessmentId'))
-  const goalId = goalIdSchema.parse(formData.get('goalId'))
+  const goalId = goalIdSchema.optional().parse(formData.get('goalId') || undefined)
   const draftId = draftIdFromForm(formData)
   const activityId = goalIdSchema.parse(formData.get('activityId'))
   const effort = z
@@ -214,11 +194,16 @@ export async function matchAssessmentAction(formData: FormData) {
       ...(stoppedEarly ? { stoppedEarly: stoppedEarly === 'yes' } : {}),
     })
   } catch {
+    if (!goalId)
+      redirect(
+        `/training/assessment/${assessmentId}?error=record${draftId ? `&draftId=${draftId}` : ''}`,
+      )
     redirect(assessmentPath(goalId, draftId, 'record'))
   }
   revalidatePath('/calendar')
   revalidatePath('/plans')
-  redirect(assessmentPath(goalId, draftId))
+  revalidatePath('/training/plan/new')
+  redirect(`/training/assessment/${assessmentId}?recorded=1${draftId ? `&draftId=${draftId}` : ''}`)
 }
 
 export async function skipAndCreatePlanAction(formData: FormData) {
@@ -227,7 +212,14 @@ export async function skipAndCreatePlanAction(formData: FormData) {
   const user = await getCurrentUser()
   if (!user) redirect('/sign-in')
   const owner = getOwnerContext(user)
-  const assessment = await skipPrePlanAssessmentForGoal(owner, goalId, await getBrowserTimezone())
+  let assessment
+  try {
+    assessment = await skipPrePlanAssessmentForGoal(owner, goalId, await getBrowserTimezone())
+  } catch (error) {
+    if (error instanceof AssessmentPendingError)
+      redirect(assessmentPath(goalId, draftId, 'assessment-required'))
+    throw error
+  }
   try {
     await cancelPrePlanAssessmentPublication(owner, assessment.id)
   } catch {

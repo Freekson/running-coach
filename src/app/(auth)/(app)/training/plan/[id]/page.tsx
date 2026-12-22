@@ -5,7 +5,7 @@ import { planContentSchema } from '@/schemas/plan-content.v1'
 import { planSnapshotSchema } from '@/lib/plan-snapshot'
 import { getOwnerContext } from '@/server/authorization/ownership'
 import { getMeasurementSystem } from '@/server/athlete/profile'
-import { getTrainingPlan, getPlanRevision, listPlanRevisions } from '@/server/plans/revisions'
+import { getTrainingPlan, getPlanRevision } from '@/server/plans/revisions'
 import { calendarToday } from '@/lib/training-calendar'
 import { AccountUnavailable } from '../../../account-unavailable'
 import { getAppUser } from '../../../access'
@@ -20,8 +20,9 @@ import {
   previewRevisionPublication,
   readRevisionPublicationHistory,
 } from '@/server/plans/publication'
-import { publicationStatusLabels } from '@/lib/workout-publication'
+import { publicationStatusLabel } from '@/lib/workout-publication'
 import { getProviderConnectionStatus } from '@/server/provider/vault'
+import { PlanRenameRoute } from '../../../plans/plan-rename-route'
 
 async function load(
   owner: ReturnType<typeof getOwnerContext>,
@@ -29,7 +30,6 @@ async function load(
   revisionId: unknown,
 ): Promise<PlanHistoryData> {
   const plan = await getTrainingPlan(owner, id)
-  const revisions = await listPlanRevisions(owner, id)
   if (revisionId !== undefined && typeof revisionId !== 'string')
     throw new Error('Invalid version selection')
   const selectedId = revisionId ?? plan.currentRevisionId
@@ -37,6 +37,11 @@ async function load(
   const revision = await getPlanRevision(owner, id, selectedId)
   const snapshot = planSnapshotSchema.parse(revision.snapshot)
   const goal = z.object({ name: z.string() }).safeParse(snapshot.goal)
+  const defaultName = goal.success
+    ? goal.data.name
+    : plan.purpose === 'RUNNING_FITNESS'
+      ? 'Running fitness'
+      : 'Training plan'
   const prePlanResult = z
     .object({
       durationSeconds: z.number().positive().nullable().optional(),
@@ -58,14 +63,15 @@ async function load(
   return {
     planId: plan.id,
     currentRevisionId: plan.currentRevisionId,
-    canUpdate: plan.status === 'ACTIVE' && !plan.goal.archived,
+    name: plan.name ?? null,
+    defaultName,
+    canUpdate: plan.status === 'ACTIVE' && !plan.goal?.archived,
     outcome:
       plan.status === 'COMPLETED'
         ? 'Completed'
         : plan.status === 'CANCELED'
           ? 'Canceled'
           : undefined,
-    versions: revisions.map((version) => ({ id: version.id, number: version.revisionNumber })),
     ...(plan.goalAssessment
       ? {
           prePlanAssessment: {
@@ -81,7 +87,8 @@ async function load(
       id: revision.id,
       number: revision.revisionNumber,
       approvedAt: revision.approvedAt.toISOString(),
-      goalName: goal.success ? goal.data.name : 'Training plan',
+      goalName: plan.name ?? defaultName,
+      ongoing: plan.purpose === 'RUNNING_FITNESS',
       macroPlan: snapshot.macroPlan,
       detailWindow: snapshot.detailWindow,
       constraints: snapshot.constraints,
@@ -217,6 +224,15 @@ export default async function PlanHistoryPage({
       {data ? (
         <PlanHistoryRoute
           data={data}
+          rename={
+            data.revision.id === data.currentRevisionId ? (
+              <PlanRenameRoute
+                planId={data.planId}
+                name={data.name ?? null}
+                fallbackName={data.defaultName ?? data.revision.goalName}
+              />
+            ) : undefined
+          }
           assessment={
             prePlanAssessment ? (
               <>
@@ -257,7 +273,8 @@ export default async function PlanHistoryPage({
                 <ul>
                   {publicationHistory.map((entry) => (
                     <li key={entry.workoutId}>
-                      {entry.scheduledDate} · {entry.name} — {publicationStatusLabels[entry.status]}
+                      {entry.scheduledDate} · {entry.name} —{' '}
+                      {publicationStatusLabel(entry.status, entry.operation)}
                     </li>
                   ))}
                 </ul>
@@ -267,7 +284,7 @@ export default async function PlanHistoryPage({
         />
       ) : (
         <main className={styles.screen}>
-          <h1>Plan history</h1>
+          <h1>Training plan</h1>
           <Card className={styles.card}>
             <p role="alert">This plan or version is unavailable. Choose one of your saved plans.</p>
             <div className={styles.actions}>

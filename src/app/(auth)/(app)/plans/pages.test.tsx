@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   goal: vi.fn(),
   approved: vi.fn(),
   resume: vi.fn(),
+  provider: vi.fn(),
 }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: mocks.user,
@@ -30,11 +31,15 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/server/athlete/profile', () => ({ getMeasurementSystem: async () => 'METRIC' }))
 vi.mock('@/server/plans/overview', () => ({ getPlansOverview: mocks.overview }))
+vi.mock('@/server/provider/vault', () => ({ getProviderConnectionStatus: mocks.provider }))
 vi.mock('@/server/plans/assessment/preplan', async (original) => ({
   ...(await original<typeof import('@/server/plans/assessment/preplan')>()),
   listPrePlanAssessmentStates: async () => [],
 }))
-vi.mock('@/server/plans/refresh', () => ({ listApprovedPlans: mocks.approved }))
+vi.mock('@/server/plans/refresh', () => ({
+  listApprovedPlans: mocks.approved,
+  getActiveTrainingPlan: async () => null,
+}))
 vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.resume }))
 vi.mock('@/server/goals/goals', async (original) => ({
   ...(await original<typeof import('@/server/goals/goals')>()),
@@ -61,6 +66,7 @@ beforeEach(() => {
   mocks.goals.mockResolvedValue([wizardGoal])
   mocks.goal.mockResolvedValue(wizardGoal)
   mocks.approved.mockResolvedValue([])
+  mocks.provider.mockResolvedValue({ status: 'CONNECTED' })
 })
 const legacy = (id = wizardGoal.id) => LegacyPage({ params: Promise.resolve({ id }) })
 
@@ -81,6 +87,7 @@ it('shows current versions, linked goals, lifecycle actions and recoverable stal
             cleanup: 'kept',
             publication: 'unsent',
             nextSession: null,
+            progress: null,
             revisionNumber: 3,
             detailWindow: { startDate: '2026-12-07', endDate: '2027-01-03' },
           },
@@ -100,9 +107,9 @@ it('shows current versions, linked goals, lifecycle actions and recoverable stal
       }}
     />,
   )
-  expect(html).toContain('Latest version: 3')
+  expect(html).not.toContain('Latest version:')
   expect(html).toContain(`/goals/${wizardGoal.id}/edit`)
-  expect(html).toContain('/training/plan/saved-plan#plan-history')
+  expect(html).not.toContain('/training/plan/saved-plan#plan-history')
   expect(html).toContain('/training/plan/refresh?planId=saved-plan')
   expect(html).toContain('Dec 7, 2026')
   expect(html).toContain('Drafts')
@@ -120,6 +127,7 @@ it.each(['USER', 'ADMIN'])('loads the same owner-scoped overview for %s', async 
   mocks.user.mockResolvedValue({ id: 'different-owner', role, email: null })
   const page = await PlansPage()
   expect(mocks.overview).toHaveBeenCalledWith({ userId: 'different-owner' })
+  expect(mocks.provider).toHaveBeenCalledWith({ userId: 'different-owner' }, 'INTERVALS')
   expect(page.props.children.type).toBe(PlansRoute)
   const html = renderToStaticMarkup(page.props.children)
   expect(html).toContain('No active plans')

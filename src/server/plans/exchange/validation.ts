@@ -113,7 +113,7 @@ export function validatePlanResponse(
       ),
     )
   if (errors.length) return invalidImport(errors)
-  const load = reviewTrainingLoad(request, response, workouts, evaluatedOn)
+  const load = reviewTrainingLoad(response, workouts)
   // Mixed sports still obey duration/structure limits and appear in the uncertainty review.
   for (const workout of workouts) {
     const estimate = estimateWorkout(workout.definition)

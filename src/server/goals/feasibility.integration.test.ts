@@ -116,6 +116,89 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     })
     return getOwnerContext({ id: user.id, role: 'USER', email: null })
   }
+  it('uses only the owner’s recent activity of any sport before requiring a new assessment', async () => {
+    const owner = await athlete()
+    const other = await athlete()
+    const account = `synthetic-${randomUUID()}`
+    await prisma.integrationConnection.create({
+      data: {
+        userId: owner.userId,
+        provider: 'GARMIN',
+        authMethod: 'API_KEY',
+        status: 'CONNECTED',
+        externalAccountId: account,
+      },
+    })
+    const startedAt = new Date(Date.now() - 24 * 60 * 60 * 1000)
+    const activity = await prisma.activity.create({
+      data: {
+        userId: owner.userId,
+        sourceProvider: 'GARMIN',
+        garminAccountId: account,
+        sportType: 'CYCLING',
+        startedAt,
+        listStartedAt: startedAt,
+        totalMs: BigInt(1200000),
+      },
+    })
+    const current = await readGoalFeasibilityContext(owner)
+    expect(current.evidence.daysSinceLastRecordedActivity).toBe(1)
+    expect(evaluateGoalFeasibility({ ...goal, distanceMeters: 5000 }, current)).toMatchObject({
+      status: 'insufficient_evidence',
+      assessmentRecommendation: 'not_indicated',
+    })
+    const foreign = await readGoalFeasibilityContext(other)
+    expect(foreign.evidence.daysSinceLastRecordedActivity).toBeNull()
+    expect(
+      evaluateGoalFeasibility({ ...goal, distanceMeters: 5000 }, foreign).assessmentRecommendation,
+    ).toBe('optional_easy_session')
+    const saved = await saveGoal(owner, { ...goal, distanceMeters: 5000 })
+    const draft = await createPlanDraft(owner, { goalId: saved.id, constraints })
+    await expect(
+      issuePlanExport(owner, {
+        draftId: draft.id,
+        expectedVersion: draft.version,
+        allowedDetailWindow: { startDate: start, endDate: addHealthDays(today, 14) },
+        consent: defaultExportConsent,
+      }),
+    ).resolves.toMatchObject({ requestId: expect.any(String) })
+    const stale = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000)
+    await prisma.activity.update({
+      where: { id: activity.id },
+      data: { startedAt: stale, listStartedAt: stale },
+    })
+    const older = await readGoalFeasibilityContext(owner)
+    expect(older.evidence.daysSinceLastRecordedActivity).toBe(15)
+    expect(
+      evaluateGoalFeasibility({ ...goal, distanceMeters: 5000 }, older).assessmentRecommendation,
+    ).toBe('optional_easy_session')
+  })
+  it('creates a request for another goal after yesterday’s recorded assessment', async () => {
+    const owner = await athlete()
+    const firstGoal = await saveGoal(owner, { ...goal, name: 'First goal', distanceMeters: 5000 })
+    const prior = await seedRecordedAssessment(prisma, owner, firstGoal.id)
+    if (!prior.activityId) throw new Error('Expected a recorded assessment activity')
+    const startedAt = new Date(Date.now() - 24 * 60 * 60 * 1000)
+    await prisma.activity.update({
+      where: { id: prior.activityId },
+      data: { startedAt, listStartedAt: startedAt },
+    })
+    const secondGoal = await saveGoal(owner, { ...goal, name: 'Second goal', distanceMeters: 5000 })
+    const draft = await createPlanDraft(owner, { goalId: secondGoal.id, constraints })
+    await expect(
+      issuePlanExport(owner, {
+        draftId: draft.id,
+        expectedVersion: draft.version,
+        allowedDetailWindow: { startDate: start, endDate: addHealthDays(today, 14) },
+        consent: defaultExportConsent,
+      }),
+    ).resolves.toMatchObject({ requestId: expect.any(String) })
+    expect(
+      await prisma.goalAssessment.count({
+        where: { userId: owner.userId, setup: { goalId: secondGoal.id } },
+      }),
+    ).toBe(0)
+  })
   async function legacyGoal(owner: OwnerContext, horizon = 21) {
     return prisma.goal.create({
       data: {

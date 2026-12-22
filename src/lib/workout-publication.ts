@@ -1,14 +1,6 @@
 import { z } from 'zod'
 
-export const publicationStatusSchema = z.enum([
-  'QUEUED',
-  'RUNNING',
-  'PUBLISHED',
-  'CANCELLED',
-  'FAILED',
-  'UNCERTAIN',
-  'SUPERSEDED',
-])
+export const publicationStatusSchema = z.enum(['PENDING', 'RUNNING', 'SUCCESS', 'FAILED'])
 export type PublicationStatus = z.infer<typeof publicationStatusSchema>
 export type PublicationUnavailableReason = 'COMPLETED' | 'LOCKED' | 'PAST'
 
@@ -18,7 +10,7 @@ export function publicationStatusAt(
 ): PublicationStatus {
   return publicationStatusSchema.parse(
     row.status === 'RUNNING' && row.leaseExpiresAt && row.leaseExpiresAt <= now
-      ? 'UNCERTAIN'
+      ? 'FAILED'
       : row.status,
   )
 }
@@ -26,13 +18,23 @@ export function publicationStatusAt(
 // Browser-safe copy for the RUN-33/38 publication controls. Provider acceptance
 // and prescription verification never establish downstream watch receipt.
 export const publicationStatusLabels: Record<PublicationStatus, string> = {
-  QUEUED: 'Queued for publication',
+  PENDING: 'Pending publication',
   RUNNING: 'Publishing to Intervals.icu',
-  PUBLISHED: 'Published to Intervals.icu',
-  CANCELLED: 'Cancelled in Intervals.icu',
+  SUCCESS: 'Synced with Intervals.icu',
   FAILED: 'Publication failed · approved local workout preserved',
-  UNCERTAIN: 'Publication outcome uncertain · retry to reconcile',
-  SUPERSEDED: 'Publication intent superseded · review the current approved plan',
+}
+
+export function publicationStatusLabel(status: PublicationStatus, operation?: string) {
+  if (status === 'SUCCESS' && operation === 'CANCEL') return 'Removed from Intervals.icu'
+  if (status === 'SUCCESS' && operation) return 'Published to Intervals.icu'
+  return publicationStatusLabels[status]
+}
+
+export function isStalePublication(result: { status: string; errorCode: string | null }) {
+  return (
+    result.status === 'FAILED' &&
+    (result.errorCode === 'OBSOLETE_INTENT' || result.errorCode === 'OBSOLETE_BASELINE_VERIFIED')
+  )
 }
 
 export const publicationSummarySchema = z.strictObject({

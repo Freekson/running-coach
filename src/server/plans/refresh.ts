@@ -9,7 +9,7 @@ export async function listApprovedPlans(owner: OwnerContext): Promise<ApprovedPl
   const where = ownedWhere(owner, {
     status: 'ACTIVE' as const,
     currentRevisionId: { not: null },
-    goal: { archived: false },
+    OR: [{ goalId: null }, { goal: { archived: false } }],
   })
   await reconcileOwnerPlanCompletions(owner)
   const prisma = await getPrismaClient()
@@ -24,11 +24,29 @@ export async function listApprovedPlans(owner: OwnerContext): Promise<ApprovedPl
           {
             id: plan.id,
             goalId: plan.goalId,
-            goalName: plan.goal.name,
+            goalName: plan.name ?? plan.goal?.name ?? 'Running fitness',
             revisionId: plan.currentRevision.id,
             revisionNumber: plan.currentRevision.revisionNumber,
           },
         ]
       : [],
   )
+}
+
+export async function getActiveTrainingPlan(owner: OwnerContext) {
+  await reconcileOwnerPlanCompletions(owner)
+  const prisma = await getPrismaClient()
+  return prisma.trainingPlan.findFirst({
+    where: ownedWhere(owner, {
+      OR: [
+        { status: 'ACTIVE' as const },
+        {
+          status: 'CANCELED' as const,
+          remoteCleanupRequested: true,
+          remoteCleanupFinishedAt: null,
+        },
+      ],
+    }),
+    select: { id: true, status: true },
+  })
 }

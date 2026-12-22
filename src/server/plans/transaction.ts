@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client'
 import { getPrismaClient } from '@/server/db/client'
 import {
   ownedIdWhere,
+  ownedWhere,
   type OwnerContext,
   OwnedResourceNotFoundError,
 } from '@/server/authorization/ownership'
@@ -39,11 +40,30 @@ export function assertActivePlan(plan: { status: string }) {
 }
 
 export class ExistingApprovedPlanError extends Error {
-  constructor() {
+  constructor(cleanupPending = false) {
     super(
-      'This goal already has an approved plan. View or update it in Plans, or explicitly choose to create another plan.',
+      cleanupPending
+        ? 'Finish canceling your previous plan before creating another plan.'
+        : 'You already have an active plan. Cancel it before creating another plan.',
     )
   }
+}
+
+export async function assertNoActivePlan(tx: Prisma.TransactionClient, owner: OwnerContext) {
+  const existing = await tx.trainingPlan.findFirst({
+    where: ownedWhere(owner, {
+      OR: [
+        { status: 'ACTIVE' as const },
+        {
+          status: 'CANCELED' as const,
+          remoteCleanupRequested: true,
+          remoteCleanupFinishedAt: null,
+        },
+      ],
+    }),
+    select: { id: true, status: true },
+  })
+  if (existing) throw new ExistingApprovedPlanError(existing.status === 'CANCELED')
 }
 
 export async function planTransaction<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) {

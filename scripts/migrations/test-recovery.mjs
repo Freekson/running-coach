@@ -176,10 +176,11 @@ async function main() {
         approvedRevisionId: revision.id,
         publishRevision: 1,
         operation: 'CREATE',
-        status: 'UNCERTAIN',
+        status: 'FAILED',
         externalId: randomUUID(),
         payloadHash: 'a'.repeat(64),
         payload: { synthetic: true },
+        pendingWrite: { kind: 'LEGACY' },
         errorCode: 'RECOVERY_REQUIRED',
       },
     })
@@ -231,7 +232,9 @@ async function main() {
       (await restored.syncCursor.findFirstOrThrow()).cursorOrCheckpoint.nextDate,
       '2026-11-01',
     )
-    assert.equal((await restored.workoutPublication.findFirstOrThrow()).status, 'UNCERTAIN')
+    const restoredPublication = await restored.workoutPublication.findFirstOrThrow()
+    assert.equal(restoredPublication.status, 'FAILED')
+    assert.deepEqual(restoredPublication.pendingWrite, { kind: 'LEGACY' })
     assert.equal(await restored.bodyMeasurement.count(), 1)
     phase = 'verify historical encryption key and replay post-backup deletion'
     const encrypted = await restored.integrationCredential.findUniqueOrThrow({
@@ -265,7 +268,7 @@ async function main() {
     assert.equal(await restored.authUser.count({ where: { id: deletedAuth.id } }), 0)
     assert.equal(await restored.user.count({ where: { id: survivor.id } }), 1)
     console.info(
-      `Recovery drill passed: clean migration, dump/restore, ledger, snapshot, checkpoint, uncertain publication, key and deletion replay (${Math.ceil((Date.now() - started) / 1000)}s).`,
+      `Recovery drill passed: clean migration, dump/restore, ledger, snapshot, checkpoint, failed publication, key and deletion replay (${Math.ceil((Date.now() - started) / 1000)}s).`,
     )
   } catch {
     // Child process exceptions include arguments, environment and DB diagnostics.

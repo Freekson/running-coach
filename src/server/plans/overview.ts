@@ -10,6 +10,7 @@ import { constraintsFromDraft } from './content'
 import type { PlansOverview } from '@/lib/plans-overview'
 import { healthLocalDay } from '@/lib/health-history'
 import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
+import { estimateWorkout } from '@/lib/workout-estimate'
 import { activityReadScope } from '@/server/activity/visibility'
 import { activityDayBoundary } from '@/server/activity/history'
 import { readPrePlanObservation } from './assessment/preplan-observation'
@@ -47,11 +48,16 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
         }),
         tx.goalAssessment.findMany({
           where: ownedWhere(owner, {
-            status: { in: ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'] },
-            goal: { archived: false },
+            OR: [
+              {
+                status: { in: ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'] },
+                setup: { OR: [{ goalId: null }, { goal: { archived: false } }] },
+              },
+              { status: 'CANCELED', result: { path: ['deletionRequested'], equals: true } },
+            ],
             plan: { is: null },
           }),
-          include: { goal: { select: { name: true, type: true } } },
+          include: { setup: { include: { goal: { select: { name: true, type: true } } } } },
           orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
         }),
       ])
@@ -59,19 +65,22 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
         where: ownedWhere(owner, {
           provider: 'INTERVALS' as const,
           localWorkoutId: {
-            in: plans.flatMap(
-              (plan) => plan.currentRevision?.workouts.map((row) => row.workoutId) ?? [],
-            ),
+            in: [
+              ...plans.flatMap(
+                (plan) => plan.currentRevision?.workouts.map((row) => row.workoutId) ?? [],
+              ),
+              ...assessments.map((assessment) => assessment.id),
+            ],
           },
         }),
-        select: { localWorkoutId: true, approvedRevisionId: true, status: true },
+        select: { localWorkoutId: true, approvedRevisionId: true, status: true, operation: true },
       })
       const byWorkout = new Map(receipts.map((row) => [row.localWorkoutId, row]))
       const seen = new Set<string>()
       const draftEntries = drafts.map((draft) => {
         const key = `${draft.goalId}:${draft.planId ?? 'initial'}:${draft.baseRevisionId ?? ''}`
         const resumable =
-          !draft.goal.archived &&
+          !draft.goal?.archived &&
           !seen.has(key) &&
           (draft.planId
             ? draft.plan?.status === 'ACTIVE' &&
@@ -81,8 +90,8 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
         return {
           id: draft.id,
           goalId: draft.goalId,
-          goalName: draft.goal.name,
-          goalType: goalInputSchema.shape.type.safeParse(draft.goal.type).data,
+          goalName: draft.goal?.name ?? 'Running fitness',
+          goalType: goalInputSchema.shape.type.safeParse(draft.goal?.type).data,
           planId: draft.planId,
           state: draft.state,
           version: draft.version,
@@ -112,6 +121,11 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
       const assessmentEntries: PlansOverview['assessments'] = await Promise.all(
         assessments.map(async (assessment) => {
           const scheduledDate = assessment.scheduledDate.toISOString().slice(0, 10)
+          const definition = workoutDefinitionSchema.safeParse(assessment.definition)
+          const duration = definition.success
+            ? estimateWorkout(definition.data).durationSeconds
+            : null
+          const receipt = byWorkout.get(assessment.id)
           const datePassed = scheduledDate < healthLocalDay(now.toISOString(), assessment.timezone)
           const observation = ['READY_TO_PLAN', 'RECORDED'].includes(assessment.status)
             ? await readPrePlanObservation(tx, owner, assessment.activityId)
@@ -141,25 +155,44 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
                 })
               : null
           return {
-            goalId: assessment.goalId,
-            goalName: assessment.goal.name,
-            goalType: goalInputSchema.shape.type.safeParse(assessment.goal.type).data,
+            assessmentId: assessment.id,
+            goalId: assessment.setup.goalId,
+            goalName: assessment.setup.goal?.name ?? 'Running fitness',
+            goalType: goalInputSchema.shape.type.safeParse(assessment.setup.goal?.type).data,
             scheduledDate,
             datePassed,
+            durationSeconds:
+              duration && !duration.incomplete && duration.min === duration.max && duration.max > 0
+                ? duration.max
+                : null,
+            publication:
+              receipt?.status === 'FAILED'
+                ? 'attention'
+                : receipt?.status === 'PENDING' || receipt?.status === 'RUNNING'
+                  ? 'pending'
+                  : receipt?.status === 'SUCCESS' && receipt.operation !== 'CANCEL'
+                    ? 'published'
+                    : 'not_published',
             stage:
-              assessment.status === 'READY_TO_PLAN' && observation
-                ? 'ready'
-                : assessment.status === 'RECORDED' && (observation || availableActivity)
-                  ? 'record'
-                  : assessment.status !== 'PENDING'
-                    ? 'needs_attention'
-                    : availableActivity
-                      ? 'record'
-                      : 'scheduled',
-            draftId:
-              draftEntries.find(
-                (draft) => draft.goalId === assessment.goalId && !draft.planId && draft.resumable,
-              )?.id ?? null,
+              assessment.status === 'CANCELED'
+                ? 'deleting'
+                : assessment.status === 'READY_TO_PLAN' && observation
+                  ? 'ready'
+                  : assessment.status === 'RECORDED' && (observation || availableActivity)
+                    ? 'record'
+                    : assessment.status !== 'PENDING'
+                      ? 'needs_attention'
+                      : availableActivity
+                        ? 'record'
+                        : 'scheduled',
+            draftId: assessment.setup.draftId
+              ? (draftEntries.find(
+                  (draft) => draft.id === assessment.setup.draftId && draft.resumable,
+                )?.id ?? null)
+              : (draftEntries.find(
+                  (draft) =>
+                    draft.goalId === assessment.setup.goalId && !draft.planId && draft.resumable,
+                )?.id ?? null),
           }
         }),
       )
@@ -175,17 +208,25 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
               row.scheduledDate.toISOString().slice(0, 10) >=
                 healthLocalDay(new Date().toISOString(), row.timezone),
           )
+          const nextDefinition = next ? workoutDefinitionSchema.parse(next.definition) : null
           const publishable = plan.currentRevision?.workouts.filter((row) => !row.cancelled) ?? []
+          const progress = publishable.length
+            ? {
+                completed: publishable.filter((row) => !!row.workout.completedAt).length,
+                total: publishable.length,
+              }
+            : null
           const sent = publishable.filter((row) => {
             const receipt = byWorkout.get(row.workoutId)
             return (
-              receipt?.status === 'PUBLISHED' &&
+              receipt?.status === 'SUCCESS' &&
+              receipt.operation !== 'CANCEL' &&
               receipt.approvedRevisionId === plan.currentRevisionId
             )
           }).length
           const attention = publishable.some((row) => {
             const receipt = byWorkout.get(row.workoutId)
-            return receipt && ['FAILED', 'UNCERTAIN', 'SUPERSEDED'].includes(receipt.status)
+            return receipt && receipt.status === 'FAILED'
           })
           return {
             publication: attention
@@ -198,10 +239,11 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
                   ? 'partial'
                   : 'unsent',
             id: plan.id,
+            name: plan.name ?? null,
             goalId: plan.goalId,
-            goalName: plan.goal.name,
-            goalType: goalInputSchema.shape.type.safeParse(plan.goal.type).data,
-            archived: plan.goal.archived,
+            goalName: plan.goal?.name ?? 'Running fitness',
+            goalType: goalInputSchema.shape.type.safeParse(plan.goal?.type).data,
+            archived: plan.goal?.archived ?? false,
             status: plan.status,
             endedAt: plan.endedAt?.toISOString() ?? null,
             revisionId: plan.currentRevisionId,
@@ -210,12 +252,17 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
               : plan.remoteCleanupFinishedAt
                 ? 'finished'
                 : 'pending',
-            nextSession: next
-              ? {
-                  name: workoutDefinitionSchema.parse(next.definition).name,
-                  date: next.scheduledDate.toISOString().slice(0, 10),
-                }
-              : null,
+            nextSession:
+              next && nextDefinition
+                ? {
+                    id: next.workoutId,
+                    name: nextDefinition.name,
+                    date: next.scheduledDate.toISOString().slice(0, 10),
+                    timezone: next.timezone,
+                    definition: nextDefinition,
+                  }
+                : null,
+            progress,
             revisionNumber: plan.currentRevision?.revisionNumber ?? null,
             detailWindow: snapshot.success ? snapshot.data.detailWindow : null,
           }

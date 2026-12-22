@@ -49,7 +49,7 @@ export const refreshSaved = {
       requestId: request.requestId,
       sourceRevision: 'a'.repeat(64),
       json: JSON.stringify({
-        request: { ...request, consent: { ...request.consent, assessmentFeedback: false } },
+        request: { ...request, consent: { ...request.consent, assessmentFeedback: true } },
       }),
       prompt: 'Synthetic manual refresh request',
       bytes: JSON.stringify(request).length,

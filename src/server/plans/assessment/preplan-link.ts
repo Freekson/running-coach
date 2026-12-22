@@ -8,10 +8,12 @@ import { ownedWhere, type OwnerContext } from '@/server/authorization/ownership'
 export async function resolvePrePlanAssessmentId(
   tx: Prisma.TransactionClient,
   owner: OwnerContext,
-  input: { planId: string; goalId: string; snapshot: unknown; linkedId: string | null },
+  input: { planId: string; goalId: string | null; snapshot: unknown; linkedId: string | null },
 ) {
   const snapshotId = planSnapshotSchema.safeParse(input.snapshot).data?.prePlanAssessmentId
   if (snapshotId || input.linkedId) return snapshotId ?? input.linkedId
+  // Fitness plans have no legacy goal-scoped assessment to infer.
+  if (!input.goalId) return null
   const first = await tx.planRevision.findFirst({
     where: ownedWhere(owner, { planId: input.planId, goalId: input.goalId, revisionNumber: 1 }),
     select: { sourceDraftId: true, approvedAt: true },
@@ -31,7 +33,7 @@ export async function resolvePrePlanAssessmentId(
     return null
   const assessment = await tx.goalAssessment.findFirst({
     where: ownedWhere(owner, {
-      goalId: input.goalId,
+      setup: { goalId: input.goalId },
       status: 'PLAN_CREATED',
       createdAt: { lte: first.approvedAt },
     }),

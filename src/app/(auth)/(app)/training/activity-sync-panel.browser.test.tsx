@@ -196,7 +196,7 @@ it.each(['SUCCESS', 'PARTIAL', 'PARTIAL_FAILURE', 'PAUSED'] as const)(
   },
 )
 
-it('marks old saved history stale while disconnected without fetching the provider', async () => {
+it('shows the disconnected action without a persistent import message or provider request', async () => {
   const fetchMock = vi.fn()
   vi.stubGlobal('fetch', fetchMock)
   await act(async () =>
@@ -208,7 +208,7 @@ it('marks old saved history stale while disconnected without fetching the provid
     ),
   )
   expect(host.textContent).toContain('Garmin disconnected')
-  expect(host.textContent).toContain('Saved history may be out of date')
+  expect(host.textContent).not.toContain('Saved history may be out of date')
   expect(fetchMock).not.toHaveBeenCalled()
 })
 

@@ -179,7 +179,7 @@ async function readState(
     ? plan.goalAssessment?.id === assessmentId
       ? plan.goalAssessment
       : await tx.goalAssessment.findFirst({
-          where: ownedWhere(owner, { id: assessmentId, goalId: plan.goalId }),
+          where: ownedWhere(owner, { id: assessmentId, setup: { goalId: plan.goalId } }),
         })
     : null
   const assessment =
@@ -360,7 +360,7 @@ async function readState(
   const stage = first ? ('assessment' as const) : ('follow_up' as const)
   const ids = [...new Set(reliable.map((item) => item.activityId))].sort().slice(0, 200)
   const active =
-    plan.status === 'ACTIVE' && !plan.goal.archived && revision.id === plan.currentRevisionId
+    plan.status === 'ACTIVE' && !plan.goal?.archived && revision.id === plan.currentRevisionId
   const available =
     active &&
     ((first && feedback(result.workoutId, result.activityId)?.stoppedEarly !== true) ||
@@ -453,10 +453,10 @@ export async function listAvailablePlanRefinements(owner: OwnerContext) {
   const plans = await prisma.trainingPlan.findMany({
     where: ownedWhere(owner, {
       status: 'ACTIVE' as const,
-      goal: { archived: false },
+      AND: [{ OR: [{ goalId: null }, { goal: { archived: false } }] }],
       OR: [
         { goalAssessmentId: { not: null } },
-        { goal: { assessments: { some: { status: 'PLAN_CREATED' } } } },
+        { goal: { planSetups: { some: { assessments: { some: { status: 'PLAN_CREATED' } } } } } },
         {
           currentRevision: {
             is: {
@@ -474,7 +474,7 @@ export async function listAvailablePlanRefinements(owner: OwnerContext) {
   })
   const views = await Promise.all(
     plans.map(async (plan) => ({
-      name: plan.goal.name,
+      name: plan.goal?.name ?? 'Running fitness',
       view: await getPlanAssessment(owner, plan.id),
     })),
   )
@@ -586,7 +586,7 @@ async function lockActivePlan(
   })
   if (!plan) throw new OwnedResourceNotFoundError()
   assertActivePlan(plan)
-  if (plan.goal.archived) throw new PlanStateError()
+  if (plan.goal?.archived) throw new PlanStateError()
   if (plan.currentRevisionId !== revisionId) throw new PlanConflictError()
   return plan
 }
@@ -612,7 +612,7 @@ export async function saveWorkoutFeedback(owner: OwnerContext, input: unknown) {
             where: {
               userId,
               id: command.workoutId,
-              goalId: plan.goalId,
+              setup: { goalId: plan.goalId },
               activityId: command.activityId,
               status: 'PLAN_CREATED',
             },

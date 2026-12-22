@@ -13,6 +13,7 @@ export function RevisionPublicationRoute(props: {
   return (
     <RevisionPublication
       {...props}
+      primaryAction
       onPreview={previewRevisionPublicationAction}
       onSend={sendRevisionPublicationAction}
     />

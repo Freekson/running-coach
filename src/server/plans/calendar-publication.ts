@@ -6,6 +6,7 @@ export function calendarPublicationState(
     | Pick<
         WorkoutPublication,
         | 'status'
+        | 'operation'
         | 'remoteEventId'
         | 'publishedAt'
         | 'lastConfirmedPayload'
@@ -17,15 +18,13 @@ export function calendarPublicationState(
 ) {
   if (!receipt) return { cancellationRequired: false, recoveryRequired: false }
   const recoveryRequired =
-    !!receipt.pendingWrite ||
-    !!receipt.leaseToken ||
-    ['RUNNING', 'UNCERTAIN'].includes(receipt.status)
+    !!receipt.pendingWrite || !!receipt.leaseToken || receipt.status === 'RUNNING'
   const cancellationRequired =
     recoveryRequired ||
-    (receipt.status !== 'CANCELLED' &&
+    (!(receipt.status === 'SUCCESS' && receipt.operation === 'CANCEL') &&
       (receipt.remoteEventId != null ||
         !!receipt.publishedAt ||
         !!receipt.lastConfirmedPayload ||
-        receipt.status === 'PUBLISHED'))
+        (receipt.status === 'SUCCESS' && receipt.operation !== 'CANCEL')))
   return { cancellationRequired, recoveryRequired }
 }

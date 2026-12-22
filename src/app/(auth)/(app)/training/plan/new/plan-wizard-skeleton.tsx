@@ -1,6 +1,7 @@
 import { Skeleton, SkeletonFields, SkeletonRegion } from '@/components/ui/Skeleton'
 import { CalendarSkeleton } from '@/components/training/TrainingCalendar/calendar-skeleton'
 import { Card } from '@/components/ui/Card'
+import { LoadingState } from '@/components/ui/States'
 import wizard from './plan-wizard.module.scss'
 import styles from './plan-wizard-skeleton.module.scss'
 
@@ -39,64 +40,35 @@ export function PlanReviewSkeleton() {
   )
 }
 
-export function PlanWizardSkeleton() {
+export function PlanWizardSkeleton({ mode = 'create' }: { mode?: 'create' | 'update' }) {
+  const update = mode === 'update'
   return (
     <main className={`${wizard.screen} ${styles.page}`} data-plan-wizard-skeleton>
-      <SkeletonRegion label="Loading your plan draft…">
-        <div className={`${wizard.screen} ${styles.content}`} aria-hidden="true">
-          <div className={wizard.topbar}>
-            <span className={styles.shortLine} />
-            <span className={styles.shortLine} />
-          </div>
-          <div className={styles.heading}>
-            <span className={styles.title} />
-            <span className={styles.line} />
-          </div>
-          <div className={styles.progress}>
-            {Array.from({ length: 3 }, (_, index) => (
-              <div className={styles.heading} key={index}>
-                <span className={styles.bar} />
-                <span className={styles.shortLine} />
-              </div>
-            ))}
-          </div>
-          <Card className={wizard.stack}>
-            <span className={styles.sectionTitle} />
-            <span className={styles.goal} />
-          </Card>
-          <Card className={wizard.stack}>
-            <span className={styles.sectionTitle} />
-            <div className={styles.fields}>
-              {Array.from({ length: 4 }, (_, index) => (
-                <div className={styles.heading} key={index} data-skeleton-field>
-                  <span className={styles.shortLine} />
-                  <span className={styles.control} />
-                </div>
-              ))}
-            </div>
-            <div className={styles.days}>
-              <span className={styles.shortLine} />
-              <div className={styles.weekdays}>
-                {Array.from({ length: 7 }, (_, index) => (
-                  <span key={index} className={styles.control} data-skeleton-weekday />
-                ))}
-              </div>
-              <span className={styles.line} />
-            </div>
-          </Card>
-          <Card className={wizard.stack}>
-            <span className={styles.sectionTitle} />
-            <span className={styles.shortLine} />
-            <span className={styles.control} />
-          </Card>
-          <div className={wizard.setupFooter}>
-            <span className={styles.shortLine} />
-            <div className={wizard.actions}>
-              <span className={styles.action} />
-              <span className={styles.action} />
-            </div>
-          </div>
-        </div>
+      <div className={`${wizard.topbar} ${styles.topbar}`} aria-hidden="true">
+        <span className={styles.shortLine} />
+        <span className={styles.shortLine} />
+      </div>
+      <header>
+        <h1>{update ? 'Update training plan' : 'Create training plan'}</h1>
+        <p>
+          {update
+            ? 'Update the next weeks from saved training context while preserving completed workouts and old versions.'
+            : 'Choose your training focus and schedule to prepare a plan.'}
+        </p>
+      </header>
+      <ol className={wizard.steps} aria-label="Plan creation steps">
+        {[update ? 'Plan & window' : 'Focus & schedule', 'ChatGPT', 'Review & save'].map(
+          (label, index) => (
+            <li key={label}>
+              {index + 1}. {label}
+            </li>
+          ),
+        )}
+      </ol>
+      <SkeletonRegion label="Loading your plan draft...">
+        <Card className={`${wizard.stack} ${styles.loadingCard}`}>
+          <LoadingState label="Preparing your plan..." />
+        </Card>
       </SkeletonRegion>
     </main>
   )

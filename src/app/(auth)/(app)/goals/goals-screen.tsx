@@ -238,7 +238,7 @@ export function GoalsScreen({
                         </Button>
                       ) : (
                         <ButtonLink
-                          href={`/goals/${goal.id}/assessment`}
+                          href={`/training/plan/new?goalId=${goal.id}`}
                           variant="secondary"
                           size="compact"
                           className={`${styles.cardAction} ${styles.editAction}`}

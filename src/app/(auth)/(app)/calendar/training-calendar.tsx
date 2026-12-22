@@ -233,7 +233,7 @@ export function TrainingCalendar({
                     variant="secondary"
                     href={
                       workout.source === 'GOAL_ASSESSMENT'
-                        ? `/goals/${workout.goalId}/assessment`
+                        ? `/training/assessment/${workout.id}`
                         : `/training/plan/${workout.planId}#initial-assessment`
                     }
                   >
@@ -282,7 +282,7 @@ export function TrainingCalendar({
                   variant="secondary"
                   href={
                     workout.source === 'GOAL_ASSESSMENT'
-                      ? `/goals/${workout.goalId}/assessment`
+                      ? `/training/assessment/${workout.id}`
                       : `/training/plan/${workout.planId}`
                   }
                 >

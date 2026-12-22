@@ -32,10 +32,12 @@ const owner = getOwnerContext({ id: 'owner-a', role: 'USER', email: null })
 const other = getOwnerContext({ id: 'owner-b', role: 'ADMIN', email: null })
 const goalId = '00000000-0000-4000-8000-000000000001'
 const tx = {
+  $queryRaw: vi.fn(),
   trainingPlan: { findFirst: vi.fn() },
   goal: { findFirst: vi.fn() },
   athleteProfile: { findUnique: vi.fn() },
   goalAssessment: { findFirst: vi.fn() },
+  planSetup: { findFirst: vi.fn(), update: vi.fn() },
   planDraft: { findFirst: vi.fn(), create: vi.fn() },
 }
 beforeEach(() => {
@@ -59,7 +61,7 @@ beforeEach(() => {
   )
   tx.athleteProfile.findUnique.mockResolvedValue(null)
   tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
-    where.status?.in?.includes('PLAN_CREATED') && where.status.in.length === 3
+    where.status?.in?.includes('READY_TO_PLAN') && where.status.in.length === 2
       ? { activityId: goalId, timezone: 'UTC' }
       : null,
   )
@@ -117,17 +119,25 @@ it('rejects a different owner and invalid browser hints without creating a draft
   expect(tx.planDraft.create).not.toHaveBeenCalled()
 })
 
-it('prevents accidental duplicate creation, while allowing an explicit new-plan choice', async () => {
+it('prevents a second active plan even when the client requests a new plan', async () => {
   tx.trainingPlan.findFirst.mockResolvedValue({ id: 'existing' })
   await expect(
     openPlanExport(owner, { goalId }, { initialOnly: true, preventDuplicate: true }),
-  ).rejects.toThrow('already has an approved plan')
+  ).rejects.toThrow('already have an active plan')
   expect(tx.trainingPlan.findFirst).toHaveBeenCalledWith(
     expect.objectContaining({
-      where: { userId: owner.userId, goalId, status: 'ACTIVE', currentRevisionId: { not: null } },
+      where: {
+        userId: owner.userId,
+        OR: [
+          { status: 'ACTIVE' },
+          { status: 'CANCELED', remoteCleanupRequested: true, remoteCleanupFinishedAt: null },
+        ],
+      },
     }),
   )
   expect(tx.planDraft.create).not.toHaveBeenCalled()
-  await openPlanExport(owner, { goalId }, { initialOnly: true, preventDuplicate: false })
-  expect(tx.planDraft.create).toHaveBeenCalledOnce()
+  await expect(
+    openPlanExport(owner, { goalId }, { initialOnly: true, preventDuplicate: false }),
+  ).rejects.toThrow('already have an active plan')
+  expect(tx.planDraft.create).not.toHaveBeenCalled()
 })

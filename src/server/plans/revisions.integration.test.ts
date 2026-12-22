@@ -1,7 +1,7 @@
 ﻿import { randomUUID } from 'node:crypto'
 import { config } from 'dotenv'
 import type { PrismaClient } from '@prisma/client'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getPrismaClient } from '@/server/db/client'
 import {
   getOwnerContext,
@@ -41,6 +41,7 @@ import {
 } from './publication'
 import { publicationProviderFixture } from '@/server/intervals/publication.fixtures'
 import { saveProviderApiKey, disconnectProvider } from '@/server/provider/vault'
+import { seedRecordedAssessment } from './assessment/preplan.integration.fixtures'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -62,8 +63,12 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
   let goalId: string, otherGoalId: string
   beforeAll(async () => {
     prisma = await getPrismaClient()
-    const a = await prisma.user.create({ data: { authSubject: `${prefix}-a` } })
-    const b = await prisma.user.create({ data: { authSubject: `${prefix}-b`, role: 'ADMIN' } })
+  }, 30000)
+  beforeEach(async () => {
+    const a = await prisma.user.create({ data: { authSubject: `${prefix}-${randomUUID()}` } })
+    const b = await prisma.user.create({
+      data: { authSubject: `${prefix}-${randomUUID()}`, role: 'ADMIN' },
+    })
     owner = getOwnerContext({ id: a.id, role: 'USER', email: null })
     other = getOwnerContext({ id: b.id, role: 'ADMIN', email: null })
     for (const user of [a, b]) {
@@ -103,7 +108,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     })
     if (draft && !draft.baseRevisionId) {
       const existing = await prisma.goalAssessment.findFirst({
-        where: { userId: who.userId, goalId: draft.goalId },
+        where: { userId: who.userId, setup: { draftId: draft.id }, status: 'READY_TO_PLAN' },
       })
       if (!existing) {
         const activity = await prisma.activity.create({
@@ -121,7 +126,11 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
         await prisma.goalAssessment.create({
           data: {
             userId: who.userId,
-            goalId: draft.goalId,
+            setupId: (
+              await prisma.planSetup.create({
+                data: { userId: who.userId, goalId: draft.goalId, draftId: draft.id },
+              })
+            ).id,
             policyVersion: 'initial-assessment-v2',
             status: 'READY_TO_PLAN',
             scheduledDate: new Date(),
@@ -145,6 +154,23 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     })
   }
 
+  async function cancelAndClean(plan: { planId: string; id: string }, who = owner) {
+    await endTrainingPlan(who, {
+      planId: plan.planId,
+      expectedRevisionId: plan.id,
+      status: 'CANCELED',
+      removeRemoteWorkouts: true,
+      confirm: true,
+    })
+    expect(
+      await cleanupEndedPlan(who, {
+        planId: plan.planId,
+        expectedRevisionId: plan.id,
+        confirm: true,
+      }),
+    ).toEqual({ finished: true })
+  }
+
   it('does not approve an existing initial draft while a skipped assessment cancellation is unresolved', async () => {
     const goal = await prisma.goal.create({
       data: {
@@ -158,7 +184,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     })
     const draft = await initial(contentFixture(), owner, goal.id)
     const existingAssessment = await prisma.goalAssessment.findFirstOrThrow({
-      where: { userId: owner.userId, goalId: goal.id },
+      where: { userId: owner.userId, setup: { goalId: goal.id } },
       orderBy: { createdAt: 'desc' },
     })
     const assessment = await prisma.goalAssessment.update({
@@ -194,7 +220,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     ).toBe(0)
     await prisma.workoutPublication.update({
       where: { id: receipt.id },
-      data: { status: 'CANCELLED' },
+      data: { status: 'SUCCESS' },
     })
     await expect(approvePlanDraft(owner, command)).resolves.toHaveProperty('id')
   })
@@ -323,9 +349,9 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     })
     expect((await getGoal(owner, goalId)).legacyTargetDate).toBe('2090-03-31')
     expect(await getPlanRevision(owner, revision.planId, revision.id)).toEqual(before)
-    const another = await approved({ ...content, workouts: contentFixture().workouts })
-    expect(another.planId).not.toBe(revision.planId)
-    expect(another.goalId).toBe(goalId)
+    await expect(approved({ ...content, workouts: contentFixture().workouts })).rejects.toThrow(
+      /already have an active plan/i,
+    )
     expect((await getGoal(owner, goalId)).archived).toBe(false)
   })
 
@@ -376,6 +402,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     const c = contentFixture()
     c.workouts.push({ ...c.workouts[0], workoutId: c.workouts[0].workoutId.toUpperCase() })
     const draft = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
+    await seedRecordedAssessment(prisma, owner, goalId)
     const generated = await saveGeneratedPlan(owner, { draftId: draft.id, expectedVersion: 0 }, c)
     await expect(
       validateGeneratedPlan(owner, { draftId: draft.id, expectedVersion: generated.version }),
@@ -477,6 +504,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
 
   it('requires explicit approval after generation and validation', async () => {
     const draft = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
+    await seedRecordedAssessment(prisma, owner, goalId)
     const command = {
       draftId: draft.id,
       expectedVersion: 0,
@@ -695,7 +723,8 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     const c = contentFixture()
     const a = await approved(c),
       b = await approved(contentFixture(), other, otherGoalId)
-    const draft = await initial()
+    await cancelAndClean(b, other)
+    const draft = await createPlanRefreshDraft(owner, { planId: a.planId, baseRevisionId: a.id })
     const denied = [
       () => createPlanDraft(owner, { goalId: otherGoalId }),
       () => getPlanDraft(other, draft.id),
@@ -756,12 +785,15 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     ).rejects.toThrow()
     const stolen = contentFixture()
     stolen.workouts[0].workoutId = c.workouts[0].workoutId
+    const stolenDraft = await createPlanDraft(other, {
+      goalId: otherGoalId,
+      constraints: constraintsFixture,
+    })
+    await seedRecordedAssessment(prisma, other, otherGoalId)
     const generated = await saveGeneratedPlan(
       other,
       {
-        draftId: (
-          await createPlanDraft(other, { goalId: otherGoalId, constraints: constraintsFixture })
-        ).id,
+        draftId: stolenDraft.id,
         expectedVersion: 0,
       },
       stolen,
@@ -803,8 +835,9 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
   })
 
   it('rejects wrong-plan references even when both plans have the same owner and goal', async () => {
-    const a = await approved(),
-      b = await approved()
+    const b = await approved()
+    await cancelAndClean(b)
+    const a = await approved()
     const draft = await createPlanRefreshDraft(owner, { planId: a.planId, baseRevisionId: a.id })
     await expect(
       createPlanRefreshDraft(owner, { planId: a.planId, baseRevisionId: b.id }),
@@ -967,7 +1000,6 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     async (status) => {
       const content = contentFixture()
       const first = await approved(content)
-      const second = await approved()
       const draft = await createPlanRefreshDraft(owner, {
         planId: first.planId,
         baseRevisionId: first.id,
@@ -999,12 +1031,18 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       const ended = await getTrainingPlan(owner, first.planId)
       expect(ended.status).toBe(status)
       expect(ended.endedAt).toBeInstanceOf(Date)
-      expect(ended.remoteCleanupRequested).toBe(false)
+      expect(ended.remoteCleanupRequested).toBe(true)
       expect(await endTrainingPlan(owner, command)).toEqual({ changed: false })
       expect((await getTrainingPlan(owner, first.planId)).endedAt).toEqual(ended.endedAt)
       expect(await getPlanRevision(owner, first.planId, first.id)).toEqual(snapshotBefore)
       expect(await prisma.goal.findUniqueOrThrow({ where: { id: goalId } })).toEqual(goalBefore)
-      expect((await getTrainingPlan(owner, second.planId)).status).toBe('ACTIVE')
+      expect(
+        await cleanupEndedPlan(owner, {
+          planId: first.planId,
+          expectedRevisionId: first.id,
+          confirm: true,
+        }),
+      ).toEqual({ finished: true })
       expect((await listApprovedPlans(owner)).some((p) => p.id === first.planId)).toBe(false)
       const overview = await getPlansOverview(owner)
       expect(overview.plans.find((p) => p.id === first.planId)?.status).toBe(status)
@@ -1120,6 +1158,13 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
         removeRemoteWorkouts: true,
         confirm: true,
       })
+      expect(
+        await cleanupEndedPlan(owner, {
+          planId: plan.planId,
+          expectedRevisionId: plan.id,
+          confirm: true,
+        }),
+      ).toEqual({ finished: true })
       plans.push({ plan, workoutId: content.workouts[0].workoutId })
     }
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -1174,7 +1219,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
         })
         const separateGoal = await prisma.goal.create({
           data: {
-            userId: owner.userId,
+            userId: other.userId,
             name: 'Synthetic independent cleanup goal',
             type: 'COMPLETION',
             distanceMeters: 30000,
@@ -1182,12 +1227,16 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
           },
         })
         const first = await approved(content, owner, lifecycleGoal.id)
-        const second = await approved(contentFixture(), owner, separateGoal.id)
-        for (const plan of [first, second]) {
+        await saveProviderApiKey(other, 'INTERVALS', key)
+        const second = await approved(contentFixture(), other, separateGoal.id)
+        for (const [plan, planOwner] of [
+          [first, owner],
+          [second, other],
+        ] as const) {
           const input = { planId: plan.planId, expectedRevisionId: plan.id }
-          const preview = await previewRevisionPublication(owner, input)
+          const preview = await previewRevisionPublication(planOwner, input)
           for (const change of preview.changes)
-            await sendRevisionPublication(owner, {
+            await sendRevisionPublication(planOwner, {
               ...input,
               reviewToken: change.reviewToken,
               workoutId: change.workoutId,
@@ -1244,7 +1293,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
         expect(await cleanupEndedPlan(owner, command)).toEqual({ finished: true })
         expect(provider.calls.filter((c) => c.method === 'PUT')).toHaveLength(deletes)
         expect(await getPlanRevision(owner, first.planId, first.id)).toEqual(snapshotBefore)
-        expect((await getTrainingPlan(owner, second.planId)).status).toBe('ACTIVE')
+        expect((await getTrainingPlan(other, second.planId)).status).toBe('ACTIVE')
         await prisma.$transaction(async (tx) => {
           expect(await readApprovedPlanWorkout(tx, owner, content.workouts[0].workoutId)).toBeNull()
           expect(
@@ -1557,8 +1606,10 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       completed: true,
     })
     expect((await getTrainingPlan(owner, early.planId)).status).toBe('ACTIVE')
+    await cancelAndClean(early)
     const empty = await approved({ ...contentFixture(), workouts: [] })
     expect((await getTrainingPlan(owner, empty.planId)).status).toBe('ACTIVE')
+    await cancelAndClean(empty)
     const skipped = await finalPlan()
     await skipCalendarWorkout(owner, {
       planId: skipped.revision.planId,
@@ -1573,6 +1624,8 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       completed: true,
     })
     expect((await getTrainingPlan(owner, current.id)).status).toBe('ACTIVE')
+    if (!current.currentRevisionId) throw new Error('Missing active revision')
+    await cancelAndClean({ planId: current.id, id: current.currentRevisionId })
     const canceled = await finalPlan()
     await endTrainingPlan(owner, {
       planId: canceled.revision.planId,

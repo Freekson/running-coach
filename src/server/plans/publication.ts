@@ -4,7 +4,11 @@ import { reconcilePlanCompletion } from './automatic-completion'
 import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
-import { publicationStatusAt } from '@/lib/workout-publication'
+import {
+  isStalePublication,
+  publicationStatusAt,
+  publicationSummarySchema,
+} from '@/lib/workout-publication'
 import {
   revisionPublicationSchema,
   sendRevisionPublicationSchema,
@@ -24,6 +28,7 @@ import { publicationUnavailableReason } from '@/server/intervals/publication-pol
 import {
   confirmedPublicationPayload,
   hasSettledSupersededIntent,
+  needsPublicationRecovery,
   publicationOperation,
 } from '@/server/intervals/publication-baseline'
 import {
@@ -36,6 +41,7 @@ import {
 import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
 import { hasNoAssessmentPublicationEffect } from './assessment/skipped-publication'
 import { assessmentDraftLimitConflict } from './assessment/draft-limits'
+import { isAssessmentDeletionRequested } from './assessment/deletion-state'
 
 /** Lock the current-revision pointer for the outbox's supplied transaction. */
 async function readPlanWorkout(
@@ -99,11 +105,16 @@ async function readPrePlanAssessmentWorkout(
     where: {
       userId,
       id: planUuidSchema.parse(workoutId),
-      status: { in: ['PENDING', 'NO_DATA', 'SKIPPED'] },
-      goal: { archived: false },
+      status: { in: ['PENDING', 'NO_DATA', 'SKIPPED', 'CANCELED'] },
+      OR: [
+        { status: 'CANCELED' },
+        { setup: { OR: [{ goalId: null }, { goal: { archived: false } }] } },
+      ],
     },
   })
   if (!assessment) return null
+  if (assessment.status === 'CANCELED' && !isAssessmentDeletionRequested(assessment.result))
+    return null
   if (await assessmentDraftLimitConflict(tx, assessment)) return null
   const localDate = assessment.scheduledDate.toISOString().slice(0, 10)
   const unavailableReason = publicationUnavailableReason({
@@ -111,7 +122,7 @@ async function readPrePlanAssessmentWorkout(
     timeZone: assessment.timezone,
     completed: false,
     locked: false,
-    cancelled: assessment.status === 'SKIPPED',
+    cancelled: assessment.status === 'SKIPPED' || assessment.status === 'CANCELED',
     now: new Date(),
   })
   return approvedWorkoutSchema.parse({
@@ -121,7 +132,7 @@ async function readPrePlanAssessmentWorkout(
     // real Plan exists. It is not persisted as a PlanRevision.
     revisionId: assessment.id,
     approved: true,
-    cancelled: assessment.status === 'SKIPPED',
+    cancelled: assessment.status === 'SKIPPED' || assessment.status === 'CANCELED',
     locked: unavailableReason !== null,
     workout: assessment.definition,
     schedule: { localDate, timeZone: assessment.timezone },
@@ -186,6 +197,7 @@ async function inspect(
       scheduledDate: row.scheduledDate.toISOString().slice(0, 10),
       cancelled: row.cancelled,
       status: receipt ? publicationStatusAt(receipt) : null,
+      operation: receipt ? publicationSummarySchema.shape.operation.parse(receipt.operation) : null,
       fromEarlierRevision: !!receipt && receipt.approvedRevisionId !== input.expectedRevisionId,
       errorCode: receipt?.errorCode ?? null,
       unavailableReason,
@@ -195,7 +207,8 @@ async function inspect(
   for (const row of rows) {
     const receipt = prior.get(row.workoutId)
     const matchingSupersededIntent =
-      receipt?.status === 'SUPERSEDED' &&
+      !!receipt &&
+      isStalePublication(receipt) &&
       receipt.approvedRevisionId === input.expectedRevisionId &&
       !hasSettledSupersededIntent(receipt) &&
       receipt.payloadHash ===
@@ -214,13 +227,7 @@ async function inspect(
           }),
         )
     const needsRecovery =
-      !!receipt &&
-      !!(
-        receipt.status === 'UNCERTAIN' ||
-        receipt.pendingWrite ||
-        receipt.leaseToken ||
-        matchingSupersededIntent
-      )
+      !!receipt && !!(needsPublicationRecovery(receipt) || matchingSupersededIntent)
     const unavailableReason = publicationUnavailableReason({
       localDate: row.scheduledDate.toISOString().slice(0, 10),
       timeZone: row.timezone,
@@ -256,7 +263,7 @@ async function inspect(
       receipt &&
       !receipt.pendingWrite &&
       !receipt.leaseToken &&
-      ['PUBLISHED', 'CANCELLED'].includes(receipt.status)
+      receipt.status === 'SUCCESS'
     )
       continue
     const payload = publicationPayloadSchema.parse({
@@ -355,6 +362,7 @@ export async function readRevisionPublicationHistory(owner: OwnerContext, input:
             name: workoutDefinitionSchema.parse(row.definition).name,
             scheduledDate: row.scheduledDate.toISOString().slice(0, 10),
             status: publicationStatusAt(receipt),
+            operation: receipt.operation,
           },
         ]
       : []
@@ -406,7 +414,7 @@ export async function previewPrePlanAssessmentPublication(
       userId,
       id: command.assessmentId,
       status: { in: ['PENDING', 'NO_DATA'] },
-      goal: { archived: false },
+      setup: { OR: [{ goalId: null }, { goal: { archived: false } }] },
     },
   })
   if (!assessment) throw new OwnedResourceNotFoundError()
@@ -450,10 +458,8 @@ export async function previewPrePlanAssessmentPublication(
   const needsRecovery =
     !!prior &&
     !!(
-      prior.status === 'UNCERTAIN' ||
-      prior.pendingWrite ||
-      prior.leaseToken ||
-      (prior.status === 'SUPERSEDED' && !hasSettledSupersededIntent(prior))
+      needsPublicationRecovery(prior) ||
+      (isStalePublication(prior) && !hasSettledSupersededIntent(prior))
     )
   const same = JSON.stringify(before) === JSON.stringify(after)
   const status = prior ? publicationStatusAt(prior) : null
@@ -479,13 +485,7 @@ export async function previewPrePlanAssessmentPublication(
   const changed =
     needsRecovery ||
     (!unavailableReason &&
-      !(
-        same &&
-        prior &&
-        !prior.pendingWrite &&
-        !prior.leaseToken &&
-        ['PUBLISHED', 'CANCELLED'].includes(prior.status)
-      ))
+      !(same && prior && !prior.pendingWrite && !prior.leaseToken && prior.status === 'SUCCESS'))
   return {
     planId: assessment.id,
     revisionId: assessment.id,
@@ -496,6 +496,7 @@ export async function previewPrePlanAssessmentPublication(
         scheduledDate,
         cancelled: false,
         status,
+        operation: prior ? publicationSummarySchema.shape.operation.parse(prior.operation) : null,
         fromEarlierRevision: false,
         errorCode: prior?.errorCode ?? null,
         unavailableReason,
@@ -571,9 +572,11 @@ export async function cancelPrePlanAssessmentPublication(
   const id = planUuidSchema.parse(assessmentId)
   const prisma = await getPrismaClient()
   const assessment = await prisma.goalAssessment.findFirst({
-    where: { userId, id, status: 'SKIPPED' },
+    where: { userId, id, status: { in: ['SKIPPED', 'CANCELED'] } },
   })
   if (!assessment) throw new OwnedResourceNotFoundError()
+  if (assessment.status === 'CANCELED' && !isAssessmentDeletionRequested(assessment.result))
+    throw new OwnedResourceNotFoundError()
   let prior = await prisma.workoutPublication.findUnique({
     where: {
       userId_provider_localWorkoutId: { userId, provider: 'INTERVALS', localWorkoutId: id },
@@ -581,21 +584,22 @@ export async function cancelPrePlanAssessmentPublication(
   })
   if (!prior) return null
   if (hasNoAssessmentPublicationEffect(prior)) return null
-  if (prior.status === 'UNCERTAIN' || prior.pendingWrite || prior.leaseToken) {
+  if (needsPublicationRecovery(prior)) {
     const checked = await publication.dispatch(owner, {
       publicationId: prior.id,
       publishRevision: prior.publishRevision,
       reconcileOnly: true,
     })
     if (
-      !['PUBLISHED', 'CANCELLED', 'SUPERSEDED'].includes(checked.status) &&
+      checked.status !== 'SUCCESS' &&
+      !isStalePublication(checked) &&
       !(checked.status === 'FAILED' && checked.errorCode === 'RECOVERY_REQUIRED')
     )
       throw new PublicationError('RECOVERY_REQUIRED')
     prior = await prisma.workoutPublication.findUnique({ where: { id: prior.id } })
   }
   if (!prior) throw new PublicationError('RECOVERY_REQUIRED')
-  if (prior.status === 'CANCELLED') return null
+  if (prior.status === 'SUCCESS' && prior.operation === 'CANCEL') return null
   const receipt = await publication.queue(owner, {
     localWorkoutId: id,
     expectedRevisionId: id,
@@ -605,6 +609,7 @@ export async function cancelPrePlanAssessmentPublication(
     publicationId: receipt.id,
     publishRevision: receipt.publishRevision,
   })
-  if (result.status !== 'CANCELLED') throw new PublicationError('RECOVERY_REQUIRED')
+  if (result.status !== 'SUCCESS' || result.operation !== 'CANCEL')
+    throw new PublicationError('RECOVERY_REQUIRED')
   return result
 }

@@ -126,7 +126,7 @@ it('recognizes an assessment without claiming there are no scheduled sessions', 
   expect(host.textContent).not.toContain('Approve a training plan to see scheduled sessions')
   expect(host.querySelector('a[href="/plans"]')?.textContent).toContain('View plans')
   await click('button[aria-label="View Easy run details"]')
-  expect(host.querySelector('a[href="/goals/goal/assessment"]')?.textContent).toContain(
+  expect(host.querySelector(`a[href="/training/assessment/${workout.id}"]`)?.textContent).toContain(
     'Review assessment',
   )
 })
@@ -187,7 +187,7 @@ it('keeps an archived assessment read-only without linking to an unavailable goa
   expect(host.textContent).not.toContain('Assessment recorded')
   await click('button[aria-label="View Easy run details"]')
   const dialog = host.querySelector('dialog[open]')!
-  expect(dialog.querySelector('a[href="/goals/goal/assessment"]')).toBeNull()
+  expect(dialog.querySelector(`a[href="/training/assessment/${workout.id}"]`)).toBeNull()
   expect(dialog.textContent).not.toContain('Review cancellation')
 })
 
@@ -231,7 +231,7 @@ it('opens the actual recorded activity for a historical assessment', async () =>
   expect(host.querySelector('dialog[open] a[href="/training/old-run"]')?.textContent).toContain(
     'View recorded activity',
   )
-  expect(host.querySelector('a[href="/goals/goal/assessment"]')).toBeNull()
+  expect(host.querySelector(`a[href="/training/assessment/${workout.id}"]`)).toBeNull()
 })
 
 it('requires explicit confirmation to skip, keeps the workout in history and never calls move', async () => {

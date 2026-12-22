@@ -104,6 +104,7 @@ const tx = {
   planRevision: { count: vi.fn(), findFirst: vi.fn() },
   trainingPlan: { findFirst: vi.fn() },
   integrationConnection: { findUnique: vi.fn().mockResolvedValue(null) },
+  activity: { findFirst: vi.fn().mockResolvedValue(null) },
   goalAssessment: { findFirst: vi.fn() },
   workoutPublication: { findUnique: vi.fn() },
   planRevisionWorkout: { findMany: vi.fn() },
@@ -143,7 +144,7 @@ beforeEach(() => {
   tx.athleteProfile.findUnique.mockResolvedValue({ measurementSystem: 'IMPERIAL' })
   tx.planRevision.count.mockResolvedValue(0)
   tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
-    where.status?.in?.includes('PLAN_CREATED') && where.status.in.length === 3
+    where.status?.in?.includes('READY_TO_PLAN') && where.status.in.length === 2
       ? { activityId: fixtureId(701), timezone: 'Asia/Tokyo' }
       : null,
   )
@@ -181,8 +182,11 @@ it('rejects new requests that try to embed a provisional assessment', async () =
   expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
 })
 
-it('requires a recorded assessment before issuing an initial plan with limited evidence', async () => {
+it('requires a recorded assessment before issuing a plan without recent activity', async () => {
   tx.goalAssessment.findFirst.mockResolvedValue(null)
+  mocks.evidence.mockImplementation(async (context, options) =>
+    buildTrainingEvidence(context, [], options),
+  )
   await expect(issuePlanExport(owner, command)).rejects.toThrow(/complete your easy assessment/i)
   expect(tx.planExchangeRequest.create).not.toHaveBeenCalled()
 })
@@ -266,37 +270,42 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-it.each([false, true])('honors assessment feedback consent %s for refresh', async (selected) => {
-  const { base } = mockRefresh()
-  tx.goalAssessment.findFirst.mockResolvedValue({
-    status: 'READY_TO_PLAN',
-    activityId: fixtureId(700),
-    effort: 'hard',
-    discomfort: true,
-    stoppedEarly: true,
-    continuousRunning: null,
-  })
-  const exported = request(
-    await issuePlanExport(owner, {
-      ...command,
-      allowedDetailWindow: { startDate: '2026-11-17', endDate: '2026-12-14' },
-      consent: { ...defaultExportConsent, assessmentFeedback: selected },
-    }),
-  )
-  expect(exported.consent.assessmentFeedback).toBe(selected)
-  expect(exported.trainingContext.prePlanAssessment?.feedback).toEqual(
-    selected ? { effort: 'hard', discomfort: true, stoppedEarly: true } : undefined,
-  )
-  expect(tx.goalAssessment.findFirst).toHaveBeenCalledWith(
-    expect.objectContaining({
-      where: expect.objectContaining({
-        userId: owner.userId,
-        goalId: draft.goalId,
-        plan: { id: base.planId },
+it.each([false, true, undefined])(
+  'always includes assessment feedback for refresh even with legacy setting %s',
+  async (selected) => {
+    const { base } = mockRefresh()
+    tx.goalAssessment.findFirst.mockResolvedValue({
+      status: 'READY_TO_PLAN',
+      activityId: fixtureId(700),
+      effort: 'hard',
+      discomfort: true,
+      stoppedEarly: true,
+      continuousRunning: null,
+    })
+    const exported = request(
+      await issuePlanExport(owner, {
+        ...command,
+        allowedDetailWindow: { startDate: '2026-11-17', endDate: '2026-12-14' },
+        consent: { ...defaultExportConsent, assessmentFeedback: selected },
       }),
-    }),
-  )
-})
+    )
+    expect(exported.consent.assessmentFeedback).toBe(true)
+    expect(exported.trainingContext.prePlanAssessment?.feedback).toEqual({
+      effort: 'hard',
+      discomfort: true,
+      stoppedEarly: true,
+    })
+    expect(tx.goalAssessment.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: owner.userId,
+          setup: { goalId: draft.goalId },
+          plan: { id: base.planId },
+        }),
+      }),
+    )
+  },
+)
 
 describe('RUN-35 issued owner-bound request snapshots', () => {
   it.each(['INTERMEDIATE', 'ADVANCED'])(
@@ -709,7 +718,7 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
   )
 
   it.each(['initial', 'refresh'] as const)(
-    'RUN-89 requests a single formatted JSON file with text fallback for %s without changing the response contract',
+    'RUN-89 requests a formatted JSON file with a save-to-file fallback for %s without changing the response contract',
     (mode) => {
       const snapshot = mode === 'initial' ? initialFixture(owner) : refreshFixture(owner)
       const artifact = exportArtifact(snapshot)
@@ -720,7 +729,7 @@ describe('RUN-35 issued owner-bound request snapshots', () => {
         'pretty-print with 2-space indentation',
         'single JSON object',
         'introductory prose, Markdown fences, multiple fragments or commentary',
-        'cannot attach a file, return JSON only',
+        'cannot attach a file, return the same complete, pretty-printed JSON object',
         'requestId, mode and draftVersion',
         'recent workload',
         'explicit human review and approval',

@@ -83,6 +83,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('shows assessment under Plans when the mobile training menu opens', () => {
+  render('/training/assessment/owned')
+  expect(trigger().getAttribute('aria-expanded')).toBe('false')
+  act(() => trigger().click())
+  expect(trigger().getAttribute('aria-expanded')).toBe('true')
+  expect(host.querySelector('a[href="/plans"]')?.getAttribute('aria-current')).toBe('page')
+  expect(host.querySelector('a[href="/training"]')?.getAttribute('aria-current')).toBeNull()
+})
+
 it.each(['/goals', '/plans', '/calendar', '/training'])(
   'keeps the mobile menu closed after selecting %s and rendering the destination',
   (destination) => {

@@ -137,8 +137,9 @@ No publication or sync is triggered by feasibility checks.
 ### RUN-98 integration
 
 `assessmentRecommendation` offers an optional, short controlled easy run/run–walk
-when recent evidence is insufficient or a return/new-runner report warrants it.
-Adequate recent training does not request an assessment. Blocked targets instead
+when there is no recorded activity in the last 14 local calendar days. A recent
+activity of any sport avoids another assessment, while sparse running evidence
+still lowers confidence. Blocked targets instead
 return `revise_goal_first`: one short result cannot waive a deadline restriction
 or justify a sharp workload increase. The assessment is not an all-out test or
 proof of VO2max, thresholds or exact personal pace/HR zones. Every later plan

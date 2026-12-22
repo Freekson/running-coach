@@ -51,7 +51,13 @@ includes the complete RUN-34 response schema and generation instructions.
 The prompt and package request exactly one UTF-8, pretty-printed `training-plan.json`
 response file with a single schema-compatible object, without prose or Markdown
 fences. If the ChatGPT client cannot attach a file, JSON-only text remains the
-fallback. Both import paths retain validation, repair and explicit approval.
+fallback, which can be saved as a JSON file and uploaded. File import retains
+validation, repair and explicit approval.
+The instructions describe the current Intervals.icu adapter's supported running
+steps, optional cue names, whole-unit precision and rendered-step limit. They
+recommend omitting step names, while allowing ordinary workout titles. The
+adapter remains authoritative at publication: generated text is not guaranteed
+to follow the instructions, and existing approved workouts are never rewritten.
 
 Running evidence is derived from persisted owner/account-scoped activities: twelve
 weeks of frequency, distance, elapsed/moving duration and consistency, plus up to

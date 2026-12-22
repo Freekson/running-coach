@@ -294,18 +294,18 @@ describe.skipIf(!enabled)(
           })
         }
         await disconnectProvider(owner, 'INTERVALS')
-        expect((await publish()).status).not.toBe('PUBLISHED')
+        expect((await publish()).status).not.toBe('SUCCESS')
         expect(await getPlanRevision(owner, input.planId, input.expectedRevisionId)).toEqual(
           snapshot,
         )
         await saveProviderApiKey(owner, 'INTERVALS', key)
         provider.control.loseWriteResponse = true
-        expect((await publish()).status).toBe('UNCERTAIN')
+        expect((await publish()).status).toBe('FAILED')
         const writes = provider.calls.filter(
           (call) => call.method === 'POST' && call.athlete === key,
         ).length
         expect(await publish()).toMatchObject({
-          status: 'PUBLISHED',
+          status: 'SUCCESS',
           watch: 'UNVERIFIED',
           garminConnect: 'UNVERIFIED',
         })
@@ -313,7 +313,7 @@ describe.skipIf(!enabled)(
           provider.calls.some(
             (call) => call.athlete === key && call.path.endsWith('/download.fit'),
           ),
-        ).toBe(true)
+        ).toBe(false)
         expect(
           provider.calls.filter((call) => call.method === 'POST' && call.athlete === key),
         ).toHaveLength(writes)

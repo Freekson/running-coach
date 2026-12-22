@@ -23,10 +23,11 @@ export async function getPlanReminders(
       where: ownedWhere(owner, {
         status: 'ACTIVE' as const,
         currentRevisionId: { not: null },
-        goal: { archived: false },
+        OR: [{ goalId: null }, { goal: { archived: false } }],
       }),
       select: {
         id: true,
+        name: true,
         status: true,
         goal: { select: { name: true } },
         currentRevision: { select: { id: true, snapshot: true } },
@@ -38,7 +39,7 @@ export async function getPlanReminders(
       const event = planReminderEvent(
         {
           id: plan.id,
-          goalName: plan.goal.name,
+          goalName: plan.name ?? plan.goal?.name ?? 'Running fitness',
           goalTargetDate: null,
           revisionId: plan.currentRevision.id,
           snapshot: plan.currentRevision.snapshot,
@@ -74,6 +75,7 @@ export async function respondToPlanReminder(owner: OwnerContext, input: unknown,
       where: ownedIdWhere(owner, command.planId),
       select: {
         id: true,
+        name: true,
         status: true,
         goal: { select: { name: true, archived: true } },
         currentRevision: { select: { id: true, snapshot: true } },
@@ -81,11 +83,11 @@ export async function respondToPlanReminder(owner: OwnerContext, input: unknown,
     })
     if (!plan) throw new OwnedResourceNotFoundError()
     const event =
-      plan.status === 'ACTIVE' && !plan.goal.archived && plan.currentRevision
+      plan.status === 'ACTIVE' && !plan.goal?.archived && plan.currentRevision
         ? planReminderEvent(
             {
               id: plan.id,
-              goalName: plan.goal.name,
+              goalName: plan.name ?? plan.goal?.name ?? 'Running fitness',
               goalTargetDate: null,
               revisionId: plan.currentRevision.id,
               snapshot: plan.currentRevision.snapshot,

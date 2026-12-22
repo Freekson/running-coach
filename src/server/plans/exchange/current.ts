@@ -53,12 +53,13 @@ export function exchangeCompletionsAreCurrent(
 export async function latestInitialAssessment(
   tx: Prisma.TransactionClient,
   owner: OwnerContext,
-  goalId: string,
+  goalId: string | null,
+  draftId: string,
 ) {
   return tx.goalAssessment.findFirst({
     where: ownedWhere(owner, {
-      goalId,
-      status: { in: ['READY_TO_PLAN', 'PLAN_CREATED', 'SKIPPED'] },
+      setup: { goalId, draftId },
+      status: { in: ['READY_TO_PLAN', 'SKIPPED'] },
     }),
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   })

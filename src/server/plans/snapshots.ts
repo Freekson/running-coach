@@ -14,7 +14,7 @@ export async function appendApprovedRevision(
   owner: OwnerContext,
   input: {
     planId: string
-    goalId: string
+    goalId: string | null
     draftId: string
     parent: { id: string; revisionNumber: number } | null
     snapshot: Prisma.InputJsonValue

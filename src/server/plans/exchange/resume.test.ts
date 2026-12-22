@@ -74,6 +74,18 @@ it('reads the exact selected owner draft and retains generated recovery content 
     where: { id: draftId, userId: owner.userId },
   })
 })
+it('resumes an owned fitness draft without a goal and rejects another owner', async () => {
+  tx.planDraft.findFirst.mockImplementation(({ where }) =>
+    where.userId === owner.userId && where.id === draftId ? { ...draft, goalId: null } : null,
+  )
+  const result = await readPlanDraftResume(owner, { draftId, goalId: null, planId: null })
+  expect(result.goalId).toBeNull()
+  expect(result.setup.goalName).toBe('Running fitness')
+  expect(tx.goal.findFirst).not.toHaveBeenCalled()
+  await expect(
+    readPlanDraftResume(other, { draftId, goalId: null, planId: null }),
+  ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+})
 it('rejects forged contexts, another user including admins, wrong nested goals/plans and invalid IDs', async () => {
   await expect(
     readPlanDraftResume({ userId: owner.userId }, { draftId, goalId, planId: null }),

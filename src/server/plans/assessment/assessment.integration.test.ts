@@ -22,11 +22,12 @@ import { approvePlanImport } from '../exchange/approve'
 import { previewPlanImport } from '../exchange/import'
 import { linkActivity, unlinkActivity } from '@/server/activity/matching'
 import { exportAccount } from '@/server/account/export'
-import { endTrainingPlan } from '../lifecycle'
+import { cleanupEndedPlan, endTrainingPlan } from '../lifecycle'
 import { addHealthDays, healthLocalDay } from '@/lib/health-history'
 import { initialAssessmentPrescription } from './policy'
 import {
   getPrePlanAssessment,
+  skipPrePlanAssessmentForGoal,
   listPrePlanAssessmentStates,
   recordPrePlanAssessmentActivity,
   reschedulePrePlanAssessment,
@@ -159,7 +160,11 @@ describe.skipIf(!enabled)(
         await prisma.goalAssessment.create({
           data: {
             userId: owner.userId,
-            goalId,
+            setupId: (
+              await prisma.planSetup.create({
+                data: { userId: owner.userId, goalId, draftId: draft.id },
+              })
+            ).id,
             policyVersion: 'initial-assessment-v2',
             status: 'READY_TO_PLAN',
             scheduledDate: initial.startedAt,
@@ -218,6 +223,20 @@ describe.skipIf(!enabled)(
         workoutId: s.content.workouts[index].workoutId,
       })
       return a
+    }
+    async function cancelAndClean(s: Awaited<ReturnType<typeof scenario>>) {
+      const planId = s.revision.planId
+      const expectedRevisionId = s.revision.id
+      await endTrainingPlan(owner, {
+        planId,
+        expectedRevisionId,
+        status: 'CANCELED',
+        removeRemoteWorkouts: true,
+        confirm: true,
+      })
+      expect(await cleanupEndedPlan(owner, { planId, expectedRevisionId, confirm: true })).toEqual({
+        finished: true,
+      })
     }
     function saveCommand(s: Awaited<ReturnType<typeof scenario>>, activityId: string, index = 0) {
       return {
@@ -377,6 +396,7 @@ describe.skipIf(!enabled)(
         where: { userId: owner.userId, planId: first.revision.planId, activityId: run.id },
         data: { updatedAt: new Date('2025-01-01T00:00:00Z') },
       })
+      await cancelAndClean(first)
       const originalGoal = goalId
       goalId = (
         await prisma.goal.create({
@@ -474,6 +494,7 @@ describe.skipIf(!enabled)(
           activityId: run.id,
           expectedWorkoutId: first.content.workouts[0].workoutId,
         })
+        await cancelAndClean(first)
         await prisma.activity.deleteMany({ where: { userId: owner.userId, id: { not: run.id } } })
         await prisma.syncCursor.deleteMany({ where: { userId: owner.userId } })
         goalId = (
@@ -487,6 +508,11 @@ describe.skipIf(!enabled)(
             },
           })
         ).id
+        const previousRunDate = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000)
+        await prisma.activity.update({
+          where: { id: run.id },
+          data: { startedAt: previousRunDate, listStartedAt: previousRunDate },
+        })
         const assessment = await startPrePlanAssessment(owner, { goalId, browserTimezone: 'UTC' })
         await prisma.activity.update({
           where: { id: run.id },
@@ -515,7 +541,7 @@ describe.skipIf(!enabled)(
     it('keeps the recorded assessment in the calendar after the plan is approved', async () => {
       const saved = await scenario('preplan')
       const assessment = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
         include: { activity: true },
       })
       if (!assessment.activity) throw new Error('Assessment activity required')
@@ -582,7 +608,11 @@ describe.skipIf(!enabled)(
       const pending = await prisma.goalAssessment.create({
         data: {
           userId: owner.userId,
-          goalId: pendingGoal.id,
+          setupId: (
+            await prisma.planSetup.create({
+              data: { userId: owner.userId, goalId: pendingGoal.id },
+            })
+          ).id,
           policyVersion: 'initial-assessment-v2',
           status: 'PENDING',
           scheduledDate: new Date(`${date}T00:00:00Z`),
@@ -620,7 +650,7 @@ describe.skipIf(!enabled)(
     it('excludes a replaced Garmin account from assessment feedback in initial and refresh requests', async () => {
       const saved = await scenario('preplan')
       const assessment = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
       })
       const refresh = await createPlanRefreshDraft(owner, {
         planId: saved.revision.planId,
@@ -715,49 +745,15 @@ describe.skipIf(!enabled)(
           distanceMeters: 4000,
         })),
       })
-      const initial = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
-      const initialArtifact = await issuePlanExport(owner, {
-        draftId: initial.id,
-        expectedVersion: initial.version,
-        allowedDetailWindow: { startDate: '2090-01-01', endDate: '2090-01-28' },
-        consent: feedbackExportConsent,
-      })
-      const initialRequest = exchangeRequestSchema.parse(JSON.parse(initialArtifact.json).request)
-      if (!initialArtifact.sourceRevision) throw new Error('Source revision required')
-      const initialCheck = {
-        requestId: initialArtifact.requestId,
-        sourceRevision: initialArtifact.sourceRevision,
-      }
-      expect(
-        await validatePlanExportArtifact(owner, initialCheck, new Date('2090-01-01T12:00:00Z')),
-      ).toBeNull()
-      expect(
-        await validatePlanExportArtifact(owner, initialCheck, new Date('2090-01-02T00:00:00Z')),
-      ).toBeNull()
-      expect(initialRequest.trainingContext.prePlanAssessment?.feedback).toBeUndefined()
-      const content = contentFixture()
-      const response = {
-        schemaVersion: 2,
-        mode: 'initial',
-        requestId: initialRequest.requestId,
-        draftVersion: initialRequest.draft.version,
-        macroPlan: adaptiveMacroFixture(content.macroPlan.startDate),
-        detailWindow: content.detailWindow,
-        workouts: content.workouts.map((workout) => ({
-          workoutId: randomUUID(),
-          scheduledDate: workout.scheduledDate,
-          definition: workout.definition,
-        })),
-      }
-      expect(
-        (await previewPlanImport(owner, command(initialRequest), JSON.stringify(response))).valid,
-      ).toBe(true)
+      await expect(
+        createPlanDraft(owner, { goalId, constraints: constraintsFixture }),
+      ).rejects.toThrow(/active plan/i)
       await prisma.integrationConnection.update({
         where: { userId_provider: { userId: owner.userId, provider: 'GARMIN' } },
         data: { externalAccountId: `${prefix}-${owner.userId}` },
       })
       expect(
-        await previewPlanImport(owner, command(initialRequest), JSON.stringify(response)),
+        await previewPlanImport(owner, command(visible), JSON.stringify(refreshResponse)),
       ).toMatchObject({
         valid: false,
         errors: [expect.objectContaining({ code: 'stale_request' })],
@@ -839,7 +835,7 @@ describe.skipIf(!enabled)(
     it('requires a new assessment when the result for an earlier plan is no longer current', async () => {
       const saved = await scenario('preplan')
       const assessment = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
       })
       if (!assessment.activityId) throw new Error('Assessment activity required')
       const previousDay = new Date(Date.now() - 30 * 86400000)
@@ -853,14 +849,19 @@ describe.skipIf(!enabled)(
       await prisma.syncCursor.deleteMany({ where: { userId: owner.userId } })
       await expect(
         prisma.$transaction((tx) =>
-          assertRequiredAssessment(tx, owner, goalId, 'optional_easy_session'),
+          assertRequiredAssessment(
+            tx,
+            owner,
+            goalId,
+            'optional_easy_session',
+            saved.revision.sourceDraftId,
+          ),
         ),
       ).rejects.toThrow(/assessment/i)
-      expect(await listPrePlanAssessmentStates(owner)).toContainEqual({
-        goalId,
-        recorded: false,
-        pending: false,
-      })
+      expect(await listPrePlanAssessmentStates(owner)).not.toContainEqual(
+        expect.objectContaining({ goalId }),
+      )
+      await cancelAndClean(saved)
       const next = await startPrePlanAssessment(owner, { goalId, createNewPlan: true })
       expect(next.id).not.toBe(assessment.id)
       expect(next.status).toBe('PENDING')
@@ -889,7 +890,7 @@ describe.skipIf(!enabled)(
       const old = await prisma.goalAssessment.create({
         data: {
           userId: owner.userId,
-          goalId,
+          setupId: (await prisma.planSetup.create({ data: { userId: owner.userId, goalId } })).id,
           policyVersion: 'initial-assessment-v2',
           status: 'READY_TO_PLAN',
           scheduledDate: new Date(`${oldDay}T00:00:00Z`),
@@ -899,11 +900,13 @@ describe.skipIf(!enabled)(
           activityId: run.id,
         },
       })
-      expect(await listPrePlanAssessmentStates(owner)).toContainEqual({
-        goalId,
-        recorded: false,
-        pending: false,
-      })
+      expect(await listPrePlanAssessmentStates(owner)).toContainEqual(
+        expect.objectContaining({
+          goalId,
+          recorded: false,
+          pending: false,
+        }),
+      )
       const next = await startPrePlanAssessment(owner, { goalId })
       expect(next.id).not.toBe(old.id)
       expect(
@@ -1040,7 +1043,7 @@ describe.skipIf(!enabled)(
     it('shows a short recorded pre-plan assessment as completed with caution', async () => {
       const saved = await scenario('preplan')
       const assessment = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
       })
       if (!assessment.activityId) throw new Error('Assessment activity required')
       await prisma.activity.update({
@@ -1177,21 +1180,8 @@ describe.skipIf(!enabled)(
 
     it('uses the latest skipped assessment consistently for initial export and import', async () => {
       const saved = await scenario('preplan')
-      const old = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
-      })
-      await prisma.goalAssessment.create({
-        data: {
-          userId: owner.userId,
-          goalId,
-          policyVersion: old.policyVersion,
-          status: 'SKIPPED',
-          scheduledDate: old.scheduledDate,
-          timezone: old.timezone,
-          definition: old.definition!,
-          createdAt: new Date(old.createdAt.getTime() + 1000),
-        },
-      })
+      await cancelAndClean(saved)
+      await skipPrePlanAssessmentForGoal(owner, goalId)
       const draft = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
       const artifact = await issuePlanExport(owner, {
         draftId: draft.id,
@@ -1219,13 +1209,16 @@ describe.skipIf(!enabled)(
       ).toMatchObject({ valid: true })
     }, 30000)
 
-    it('invalidates a cached initial request when its assessment feedback changes', async () => {
+    it('invalidates a cached refresh request when its assessment feedback changes', async () => {
       const saved = await scenario('preplan')
       const assessment = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
       })
       if (!assessment.activityId) throw new Error('Assessment activity required')
-      const initial = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
+      const initial = await createPlanRefreshDraft(owner, {
+        planId: saved.revision.planId,
+        baseRevisionId: saved.revision.id,
+      })
       const artifact = await issuePlanExport(owner, {
         draftId: initial.id,
         expectedVersion: initial.version,
@@ -1253,13 +1246,16 @@ describe.skipIf(!enabled)(
       expect(await validatePlanExportArtifact(owner, check)).toBeNull()
     }, 30000)
 
-    it('excludes assessment feedback without consent and keeps the cached request valid when feedback changes', async () => {
+    it('includes assessment feedback even with legacy settings and invalidates cached requests when feedback changes', async () => {
       const saved = await scenario('preplan')
       const assessment = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
       })
       if (!assessment.activityId) throw new Error('Assessment activity required')
-      const initial = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
+      const initial = await createPlanRefreshDraft(owner, {
+        planId: saved.revision.planId,
+        baseRevisionId: saved.revision.id,
+      })
       const artifact = await issuePlanExport(owner, {
         draftId: initial.id,
         expectedVersion: initial.version,
@@ -1267,8 +1263,8 @@ describe.skipIf(!enabled)(
         consent: { ...feedbackExportConsent, assessmentFeedback: false },
       })
       const request = exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
-      expect(request.consent.assessmentFeedback).toBe(false)
-      expect(request.trainingContext.prePlanAssessment?.feedback).toBeUndefined()
+      expect(request.consent.assessmentFeedback).toBe(true)
+      expect(request.trainingContext.prePlanAssessment?.feedback).toBeDefined()
       if (!artifact.sourceRevision) throw new Error('Source revision required')
       const check = { requestId: artifact.requestId, sourceRevision: artifact.sourceRevision }
       await saveWorkoutFeedback(owner, {
@@ -1278,7 +1274,7 @@ describe.skipIf(!enabled)(
         activityId: assessment.activityId,
         feedback: { effort: 'comfortable', discomfort: false, stoppedEarly: false },
       })
-      expect(await validatePlanExportArtifact(owner, check)).toEqual(artifact)
+      expect(await validatePlanExportArtifact(owner, check)).toBeNull()
     }, 30000)
 
     it('retains partial workout feedback and rejects a request after the feedback changes', async () => {
@@ -1330,7 +1326,7 @@ describe.skipIf(!enabled)(
     it('stays conservative if the stored assessment activity has been deleted', async () => {
       const s = await scenario('preplan')
       await prisma.goalAssessment.updateMany({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
         data: { activityId: null, result: Prisma.DbNull },
       })
       expect(
@@ -1343,248 +1339,51 @@ describe.skipIf(!enabled)(
         result: null,
       })
     }, 30000)
-    it('keeps the assessment available for another plan and recovers earlier unlinked revisions', async () => {
-      const first = await scenario('preplan')
-      const assessment = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
-      })
-      const draft = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
-      const request = await issue(draft.id, draft.version)
-      if (request.mode !== 'initial') throw new Error('Initial request required')
-      const content = contentFixture()
-      const response = {
-        schemaVersion: 2,
-        mode: 'initial',
-        requestId: request.requestId,
-        draftVersion: request.draft.version,
-        macroPlan: adaptiveMacroFixture(content.macroPlan.startDate),
-        detailWindow: content.detailWindow,
-        workouts: content.workouts.map((workout) => ({
-          workoutId: randomUUID(),
-          scheduledDate: workout.scheduledDate,
-          definition: workout.definition,
-        })),
-      }
-      await prisma.activity.update({
-        where: { id: assessment.activityId! },
-        data: { distanceMeters: 3500 },
-      })
-      expect(
-        await previewPlanImport(owner, command(request), JSON.stringify(response)),
-      ).toMatchObject({
-        valid: false,
-        errors: [expect.objectContaining({ code: 'stale_request' })],
-      })
-      expect(
-        await approvePlanImport(
-          owner,
-          { ...command(request), approve: true, acknowledgedWarningIds: [] },
-          JSON.stringify(response),
-        ),
-      ).toMatchObject({ approved: false })
-      await prisma.activity.update({
-        where: { id: assessment.activityId! },
-        data: { distanceMeters: 4000 },
-      })
-      const feedbackCommand = {
-        planId: first.revision.planId,
-        expectedRevisionId: first.revision.id,
-        workoutId: assessment.id,
-        activityId: assessment.activityId!,
-        feedback: { effort: 'comfortable', discomfort: false, stoppedEarly: false },
-      }
-      await expect(saveWorkoutFeedback(other, feedbackCommand)).rejects.toThrow()
-      await saveWorkoutFeedback(owner, feedbackCommand)
-      expect(
-        await previewPlanImport(owner, command(request), JSON.stringify(response)),
-      ).toMatchObject({
-        valid: false,
-        errors: [expect.objectContaining({ code: 'stale_request' })],
-      })
-      expect(
-        await approvePlanImport(
-          owner,
-          { ...command(request), approve: true, acknowledgedWarningIds: [] },
-          JSON.stringify(response),
-        ),
-      ).toMatchObject({ approved: false })
-      await saveWorkoutFeedback(owner, {
-        ...feedbackCommand,
-        feedback: { effort: 'hard', discomfort: true, stoppedEarly: true },
-      })
-      const saved = await approve(request, response)
-      if (!saved.approved) throw new Error(JSON.stringify(saved.validation))
-      const revision = await prisma.planRevision.findUniqueOrThrow({
-        where: { id: saved.revisionId },
-      })
-      expect(planSnapshotSchema.parse(revision.snapshot).prePlanAssessmentId).toBe(assessment.id)
-      expect(await getPlanAssessment(owner, saved.planId)).toMatchObject({
-        result: { activityId: assessment.activityId },
-      })
-      expect(saved.planId).not.toBe(first.revision.planId)
-      const refresh = await createPlanRefreshDraft(owner, {
-        planId: saved.planId,
-        baseRevisionId: saved.revisionId,
-      })
-      const refreshedRequest = await issue(refresh.id, refresh.version)
-      expect(refreshedRequest.trainingContext.planCalibration?.feedback).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ activityId: assessment.activityId, effort: 'hard' }),
-        ]),
-      )
-      const legacyDraft = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
-      await issue(legacyDraft.id, legacyDraft.version)
-      const legacyContent = contentFixture()
-      legacyContent.workouts = legacyContent.workouts.map((workout) => ({
-        ...workout,
-        workoutId: randomUUID(),
-      }))
-      const validated = await ready(legacyDraft.id, legacyContent)
-      const legacy = await approvePlanDraft(owner, {
-        draftId: legacyDraft.id,
-        expectedVersion: validated.version,
-        expectedRevisionId: null,
-        approve: true,
-      })
-      expect(planSnapshotSchema.parse(legacy.snapshot).prePlanAssessmentId).toBeUndefined()
-      expect(await getPlanAssessment(owner, legacy.planId)).toMatchObject({
-        result: { activityId: assessment.activityId },
-      })
-      expect(
-        await prisma.$transaction((tx) =>
-          calibrationMustStayConservative(tx, owner, legacy.planId),
-        ),
-      ).toBe(true)
-      await expect(getPlanAssessment(other, legacy.planId)).rejects.toThrow()
-    }, 30000)
-    it('rejects an old initial request when shared running ability changes after a new assessment', async () => {
+    it('keeps the old assessment and revision when a new plan is started later', async () => {
       const first = await scenario('preplan')
       const original = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
       })
-      await prisma.goalAssessment.update({
-        where: { id: original.id },
-        data: { continuousRunning: 'yes' },
-      })
-      const draft = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
-      const consent = {
-        ...feedbackExportConsent,
-        recordedActivityMetrics: false,
-        athleteReport: true,
-      }
-      const issueInitial = async (chosenConsent: typeof consent) => {
-        const artifact = await issuePlanExport(owner, {
-          draftId: draft.id,
-          expectedVersion: draft.version,
-          allowedDetailWindow: { startDate: '2090-01-01', endDate: '2090-01-28' },
-          consent: chosenConsent,
-        })
-        return exchangeRequestSchema.parse(JSON.parse(artifact.json).request)
-      }
-      const responseFor = (request: ExchangeRequest) => {
-        const content = contentFixture()
-        return {
-          schemaVersion: 2,
-          mode: 'initial',
-          requestId: request.requestId,
-          draftVersion: request.draft.version,
-          macroPlan: adaptiveMacroFixture(content.macroPlan.startDate),
-          detailWindow: content.detailWindow,
-          workouts: content.workouts.map((workout) => ({
-            workoutId: randomUUID(),
-            scheduledDate: workout.scheduledDate,
-            definition: workout.definition,
-          })),
-        }
-      }
-      const request = await issueInitial(consent)
-      expect(request.trainingContext.prePlanAssessment).toMatchObject({
-        continuousRunning: 'yes',
-        feedback: { effort: 'hard', discomfort: true, stoppedEarly: true },
-      })
-      expect(request.trainingContext.prePlanAssessment?.observation).toBeUndefined()
-      const response = responseFor(request)
-      expect(
-        (await previewPlanImport(owner, command(request), JSON.stringify(response))).valid,
-      ).toBe(true)
+      const snapshot = first.revision.snapshot
+      await expect(
+        createPlanDraft(owner, { goalId, constraints: constraintsFixture }),
+      ).rejects.toThrow(/active plan/i)
+      await cancelAndClean(first)
       await deleteAllImportedGarminData(owner)
-      const next = await startPrePlanAssessment(owner, {
-        goalId,
-        draftId: draft.id,
-        createNewPlan: true,
-        browserTimezone: 'UTC',
-        continuousRunning: 'no',
-      })
-      await prisma.integrationConnection.create({
-        data: {
-          userId: owner.userId,
-          provider: 'GARMIN',
-          authMethod: 'API_KEY',
-          status: 'CONNECTED',
-          externalAccountId: `${prefix}-${owner.userId}`,
-        },
-      })
-      const run = await prisma.activity.create({
-        data: {
-          userId: owner.userId,
-          sourceProvider: 'GARMIN',
-          garminAccountId: `${prefix}-${owner.userId}`,
-          sportType: 'RUNNING',
-          startedAt: new Date(),
-          listStartedAt: new Date(),
-          totalMs: BigInt(1200000),
-          elapsedMs: BigInt(1200000),
-          distanceMeters: 2000,
-        },
-      })
-      await recordPrePlanAssessmentActivity(
-        owner,
-        next.id,
-        run.id,
-        { effort: 'hard', discomfort: true, stoppedEarly: true },
-        new Date(Date.now() + 1000),
-      )
+      await prisma.syncCursor.deleteMany({ where: { userId: owner.userId } })
+      const next = await startPrePlanAssessment(owner, { goalId })
+      expect(next.id).not.toBe(original.id)
       expect(
-        await previewPlanImport(owner, command(request), JSON.stringify(response)),
-      ).toMatchObject({
-        valid: false,
-        errors: [expect.objectContaining({ code: 'stale_request' })],
-      })
+        (await prisma.goalAssessment.findUniqueOrThrow({ where: { id: original.id } })).status,
+      ).toBe('PLAN_CREATED')
       expect(
-        await approvePlanImport(
-          owner,
-          { ...command(request), approve: true, acknowledgedWarningIds: [] },
-          JSON.stringify(response),
-        ),
-      ).toMatchObject({ approved: false })
-      expect((await prisma.planDraft.findUniqueOrThrow({ where: { id: draft.id } })).state).toBe(
-        'DRAFT',
+        (await prisma.planRevision.findUniqueOrThrow({ where: { id: first.revision.id } }))
+          .snapshot,
+      ).toEqual(snapshot)
+      await expect(getPrePlanAssessment(other, goalId)).resolves.toBeNull()
+    }, 30000)
+
+    it('does not allow a second assessment or draft while a plan is active', async () => {
+      const first = await scenario('preplan')
+      await expect(startPrePlanAssessment(owner, { goalId, createNewPlan: true })).rejects.toThrow(
+        /active plan/i,
       )
+      await expect(
+        createPlanDraft(owner, { goalId, constraints: constraintsFixture }),
+      ).rejects.toThrow(/active plan/i)
+      await expect(getPlanAssessment(other, first.revision.planId)).rejects.toThrow()
       expect(
         (await prisma.trainingPlan.findUniqueOrThrow({ where: { id: first.revision.planId } }))
           .currentRevisionId,
       ).toBe(first.revision.id)
-      const withheld = await issueInitial({ ...consent, athleteReport: false })
-      const withheldResponse = responseFor(withheld)
-      expect(withheld.trainingContext.prePlanAssessment?.continuousRunning).toBeUndefined()
-      expect(
-        (await previewPlanImport(owner, command(withheld), JSON.stringify(withheldResponse))).valid,
-      ).toBe(true)
-      await prisma.goalAssessment.update({
-        where: { id: next.id },
-        data: { continuousRunning: 'yes' },
-      })
-      expect(
-        (await previewPlanImport(owner, command(withheld), JSON.stringify(withheldResponse))).valid,
-      ).toBe(true)
     }, 30000)
-
     it('starts a new assessment after Garmin data deletion without rewriting the earlier plan', async () => {
       const first = await scenario('preplan')
       const original = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
       })
       const snapshot = first.revision.snapshot
+      await cancelAndClean(first)
       await deleteAllImportedGarminData(owner)
       await expect(startPrePlanAssessment(other, { goalId, createNewPlan: true })).rejects.toThrow()
       const [next, repeated] = await Promise.all([
@@ -1598,7 +1397,7 @@ describe.skipIf(!enabled)(
         prisma.goalAssessment.create({
           data: {
             userId: owner.userId,
-            goalId,
+            setupId: next.setupId,
             policyVersion: next.policyVersion,
             status: 'PENDING',
             scheduledDate: next.scheduledDate,
@@ -1608,12 +1407,16 @@ describe.skipIf(!enabled)(
         }),
       ).rejects.toThrow()
       expect((await getPrePlanAssessment(owner, goalId))?.id).toBe(next.id)
-      expect(await listPrePlanAssessmentStates(owner)).toContainEqual({
-        goalId,
-        recorded: false,
-        pending: true,
-      })
-      expect(await prisma.goalAssessment.count({ where: { userId: owner.userId, goalId } })).toBe(2)
+      expect(await listPrePlanAssessmentStates(owner)).toContainEqual(
+        expect.objectContaining({
+          goalId,
+          recorded: false,
+          pending: true,
+        }),
+      )
+      expect(
+        await prisma.goalAssessment.count({ where: { userId: owner.userId, setup: { goalId } } }),
+      ).toBe(2)
       expect(
         await prisma.goalAssessment.findUniqueOrThrow({ where: { id: original.id } }),
       ).toMatchObject({ status: 'PLAN_CREATED', activityId: null })
@@ -1658,11 +1461,13 @@ describe.skipIf(!enabled)(
         { effort: 'easy' },
         new Date(Date.now() + 1000),
       )
-      expect(await listPrePlanAssessmentStates(owner)).toContainEqual({
-        goalId,
-        recorded: true,
-        pending: false,
-      })
+      expect(await listPrePlanAssessmentStates(owner)).toContainEqual(
+        expect.objectContaining({
+          goalId,
+          recorded: true,
+          pending: false,
+        }),
+      )
       expect(await getPlanAssessment(owner, first.revision.planId)).toMatchObject({
         status: 'awaiting_match',
         result: null,
@@ -1698,7 +1503,7 @@ describe.skipIf(!enabled)(
     it('exports all 200 workout feedback records plus the separate assessment', async () => {
       const first = await scenario('preplan')
       const assessment = await prisma.goalAssessment.findFirstOrThrow({
-        where: { userId: owner.userId, goalId },
+        where: { userId: owner.userId, setup: { goalId } },
       })
       const existing = first.content.workouts.map((workout) => workout.workoutId)
       const items = Array.from({ length: 200 }, (_, index) => ({
@@ -1929,11 +1734,15 @@ describe.skipIf(!enabled)(
       })
     }, 30000)
 
-    it('starts a separate plan assessment when explicitly chosen for a goal with an active plan', async () => {
+    it('requires cancellation before starting another assessment', async () => {
       const s = await scenario('skipped')
       await prisma.activity.deleteMany({ where: { userId: owner.userId } })
       await prisma.syncCursor.deleteMany({ where: { userId: owner.userId } })
       await expect(startPrePlanAssessment(owner, { goalId })).rejects.toThrow(/active plan/i)
+      await expect(startPrePlanAssessment(owner, { goalId, createNewPlan: true })).rejects.toThrow(
+        /active plan/i,
+      )
+      await cancelAndClean(s)
       const assessment = await startPrePlanAssessment(owner, { goalId, createNewPlan: true })
       expect(assessment.status).toBe('PENDING')
       expect(
@@ -2040,17 +1849,18 @@ describe.skipIf(!enabled)(
         workoutId: request.initialAssessment.workoutId,
       })
       expect(await prisma.workoutPublication.count({ where: { userId: owner.userId } })).toBe(0)
-      const another = await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
+      await expect(
+        createPlanDraft(owner, { goalId, constraints: constraintsFixture }),
+      ).rejects.toThrow(/active plan/i)
       await expect(
         issuePlanExport(owner, {
-          draftId: another.id,
-          expectedVersion: another.version,
+          draftId: draft.id,
+          expectedVersion: draft.version,
           allowedDetailWindow: { startDate: '2090-01-01', endDate: '2090-01-28' },
           consent: feedbackExportConsent,
           initialAssessment: true,
         }),
       ).rejects.toThrow(/assessment separately/i)
-      expect((await issue(another.id, another.version, false)).mode).toBe('initial')
     }, 30000)
 
     it('requires manual matching; Keep is idempotent across edits, resync, timezone and FIT enrichment; two more sessions allow refinement', async () => {

@@ -59,7 +59,7 @@ function uncertainReceipt(workout: {
     localWorkoutId: workout.workoutId,
     approvedRevisionId: fixtureId(299),
     publishRevision: 1,
-    status: 'UNCERTAIN',
+    status: 'FAILED',
     operation: 'UPDATE',
     pendingWrite: { kind: 'UPSERT', token: fixtureId(801) },
     leaseToken: null,
@@ -101,8 +101,8 @@ beforeEach(() => {
     })),
   )
   tx.workoutPublication.findMany.mockResolvedValue([])
-  mocks.queue.mockResolvedValue({ id: fixtureId(800), publishRevision: 1, status: 'QUEUED' })
-  mocks.dispatch.mockResolvedValue({ id: fixtureId(800), publishRevision: 1, status: 'PUBLISHED' })
+  mocks.queue.mockResolvedValue({ id: fixtureId(800), publishRevision: 1, status: 'PENDING' })
+  mocks.dispatch.mockResolvedValue({ id: fixtureId(800), publishRevision: 1, status: 'SUCCESS' })
 })
 
 it('requires a current owner-scoped review and passes a payload guard for assessment publication', async () => {
@@ -174,8 +174,9 @@ it('offers reconciliation for an older superseded assessment without confirmed r
     id: fixtureId(800),
     localWorkoutId: assessment.id,
     publishRevision: 1,
-    status: 'SUPERSEDED',
+    status: 'FAILED',
     operation: 'CREATE',
+    errorCode: 'OBSOLETE_INTENT',
     leaseExpiresAt: null,
     leaseToken: null,
     pendingWrite: null,
@@ -241,7 +242,7 @@ it('returns only owner-scoped current publication outcomes for saved revisions',
       findMany: vi
         .fn()
         .mockResolvedValue([
-          { localWorkoutId: workout.workoutId, status: 'PUBLISHED', leaseExpiresAt: null },
+          { localWorkoutId: workout.workoutId, status: 'SUCCESS', leaseExpiresAt: null },
         ]),
     },
   }
@@ -254,7 +255,7 @@ it('returns only owner-scoped current publication outcomes for saved revisions',
     readRevisionPublicationHistory({ userId: owner.userId }, input),
   ).rejects.toBeInstanceOf(InvalidOwnerContextError)
   await expect(readRevisionPublicationHistory(owner, input)).resolves.toMatchObject([
-    { workoutId: workout.workoutId, status: 'PUBLISHED' },
+    { workoutId: workout.workoutId, status: 'SUCCESS' },
   ])
   expect(client.workoutPublication.findMany).toHaveBeenCalledWith(
     expect.objectContaining({ where: expect.objectContaining({ userId: owner.userId }) }),
@@ -279,16 +280,16 @@ it('retries a failed assessment cancellation and rejects unresolved outcomes', a
     workoutPublication: { findUnique: vi.fn().mockResolvedValue(prior) },
   }
   mocks.client.mockResolvedValue(client)
-  mocks.queue.mockResolvedValue({ id: prior.id, publishRevision: 3, status: 'QUEUED' })
+  mocks.queue.mockResolvedValue({ id: prior.id, publishRevision: 3, status: 'PENDING' })
   mocks.dispatch
-    .mockResolvedValueOnce({ status: 'UNCERTAIN' })
-    .mockResolvedValueOnce({ status: 'CANCELLED' })
+    .mockResolvedValueOnce({ status: 'FAILED' })
+    .mockResolvedValueOnce({ status: 'SUCCESS', operation: 'CANCEL' })
   await expect(cancelPrePlanAssessmentPublication(other, assessmentId)).rejects.toThrow()
   await expect(cancelPrePlanAssessmentPublication(owner, assessmentId)).rejects.toMatchObject({
     code: 'RECOVERY_REQUIRED',
   })
   await expect(cancelPrePlanAssessmentPublication(owner, assessmentId)).resolves.toMatchObject({
-    status: 'CANCELLED',
+    status: 'SUCCESS',
   })
   expect(mocks.queue).toHaveBeenCalledTimes(2)
 })
@@ -301,12 +302,12 @@ it('does not queue a cancellation while an earlier assessment write remains unce
       findUnique: vi.fn().mockResolvedValue({
         id: fixtureId(800),
         publishRevision: 2,
-        status: 'UNCERTAIN',
+        status: 'FAILED',
         pendingWrite: { kind: 'LEGACY' },
       }),
     },
   })
-  mocks.dispatch.mockResolvedValue({ status: 'UNCERTAIN' })
+  mocks.dispatch.mockResolvedValue({ status: 'FAILED' })
   await expect(cancelPrePlanAssessmentPublication(owner, assessmentId)).rejects.toMatchObject({
     code: 'RECOVERY_REQUIRED',
   })
@@ -518,7 +519,7 @@ it('retains saved publication statuses after settled workouts leave the pending 
   tx.workoutPublication.findMany.mockResolvedValue([
     {
       ...receipt,
-      status: 'PUBLISHED',
+      status: 'SUCCESS',
       pendingWrite: null,
       errorCode: null,
       remoteAthleteId: 'private-provider-binding',
@@ -528,14 +529,14 @@ it('retains saved publication statuses after settled workouts leave the pending 
   expect(result.changes.some((change) => change.workoutId === workout.workoutId)).toBe(false)
   expect(result.workouts.find((entry) => entry.workoutId === workout.workoutId)).toMatchObject({
     name: workout.definition.name,
-    status: 'PUBLISHED',
+    status: 'SUCCESS',
     fromEarlierRevision: true,
   })
   expect(JSON.stringify(result)).not.toContain('private-provider-binding')
   expect(mocks.queue).not.toHaveBeenCalled()
   expect(mocks.dispatch).not.toHaveBeenCalled()
 })
-it.each(['QUEUED', 'FAILED', 'RUNNING'] as const)(
+it.each(['PENDING', 'FAILED', 'RUNNING'] as const)(
   'restores %s receipts without dispatching and presents expired leases as uncertain',
   async (status) => {
     const workout = (await tx.planRevisionWorkout.findMany())[0]
@@ -550,7 +551,7 @@ it.each(['QUEUED', 'FAILED', 'RUNNING'] as const)(
       },
     ])
     const result = await previewRevisionPublication(owner, input)
-    const expected = status === 'RUNNING' ? 'UNCERTAIN' : status
+    const expected = status === 'RUNNING' ? 'FAILED' : status
     expect(result.workouts[0]).toMatchObject({ status: expected })
     expect(result.changes[0]).toMatchObject({ status: expected })
     expect(mocks.queue).not.toHaveBeenCalled()
@@ -679,7 +680,7 @@ it('reconciles an uncertain earlier intent before queuing changes from a newer r
   const preview = await previewRevisionPublication(owner, input)
   const change = preview.changes[0]
   expect(change.recovery).toEqual({ publicationId: fixtureId(800), publishRevision: 1 })
-  mocks.dispatch.mockResolvedValue({ id: fixtureId(800), status: 'SUPERSEDED' })
+  mocks.dispatch.mockResolvedValue({ id: fixtureId(800), status: 'FAILED' })
   expect(
     await sendRevisionPublication(owner, {
       ...input,
@@ -687,7 +688,7 @@ it('reconciles an uncertain earlier intent before queuing changes from a newer r
       reviewToken: change.reviewToken,
       confirm: true,
     }),
-  ).toMatchObject({ status: 'SUPERSEDED' })
+  ).toMatchObject({ status: 'FAILED' })
   expect(mocks.queue).not.toHaveBeenCalled()
   expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(owner, {
     ...change.recovery,
@@ -711,7 +712,8 @@ it('offers readback before retrying a matching but unverified superseded plan wo
   const receipt = {
     ...uncertainReceipt(workout),
     approvedRevisionId: input.expectedRevisionId,
-    status: 'SUPERSEDED',
+    status: 'FAILED',
+    errorCode: 'OBSOLETE_INTENT',
     pendingWrite: null,
     leaseExpiresAt: null,
     lastConfirmedPayload: null,
@@ -749,7 +751,8 @@ it('offers a fresh publish when the matching superseded plan workout was confirm
     {
       ...uncertainReceipt(workout),
       approvedRevisionId: input.expectedRevisionId,
-      status: 'SUPERSEDED',
+      status: 'FAILED',
+      errorCode: 'OBSOLETE_INTENT',
       pendingWrite: null,
       leaseExpiresAt: null,
       lastConfirmedPayload: { ...payload, cancelled: true },
@@ -761,7 +764,7 @@ it('offers a fresh publish when the matching superseded plan workout was confirm
   const change = preview.changes.find((entry) => entry.workoutId === workout.workoutId)!
   expect(change).toMatchObject({ operation: 'CREATE', remoteStateUncertain: false })
   expect(change.recovery).toBeUndefined()
-  mocks.queue.mockResolvedValueOnce({ id: fixtureId(800), publishRevision: 2, status: 'QUEUED' })
+  mocks.queue.mockResolvedValueOnce({ id: fixtureId(800), publishRevision: 2, status: 'PENDING' })
   await sendRevisionPublication(owner, {
     ...input,
     workoutId: change.workoutId,
@@ -770,7 +773,7 @@ it('offers a fresh publish when the matching superseded plan workout was confirm
   })
   expect(mocks.queue).toHaveBeenCalledWith(
     owner,
-    expect.objectContaining({ expectedStatus: 'SUPERSEDED', expectedPublishRevision: 1 }),
+    expect.objectContaining({ expectedStatus: 'FAILED', expectedPublishRevision: 1 }),
   )
   expect(mocks.dispatch).toHaveBeenCalledWith(owner, {
     publicationId: fixtureId(800),
@@ -793,7 +796,7 @@ it.each(['locked', 'completed', 'past'] as const)(
       recoveryOnly: true,
       recovery: { publicationId: receipt.id, publishRevision: 1 },
     })
-    mocks.dispatch.mockResolvedValue({ id: receipt.id, status: 'SUPERSEDED' })
+    mocks.dispatch.mockResolvedValue({ id: receipt.id, status: 'FAILED' })
     await expect(
       sendRevisionPublication(other, {
         ...input,
@@ -814,7 +817,7 @@ it.each(['locked', 'completed', 'past'] as const)(
       reconcileOnly: true,
     })
     tx.workoutPublication.findMany.mockResolvedValue([
-      { ...receipt, status: 'SUPERSEDED', pendingWrite: null },
+      { ...receipt, status: 'FAILED', pendingWrite: null },
     ])
     expect(
       (await previewRevisionPublication(owner, input)).changes.some(
@@ -835,7 +838,7 @@ it('permits explicit cancellation today and eligible ordinary publication while 
   const current = { ...workout, scheduledDate: new Date(`${date}T00:00:00Z`), cancelled: true }
   const receipt = {
     ...uncertainReceipt(current),
-    status: 'PUBLISHED',
+    status: 'SUCCESS',
     pendingWrite: null,
     leaseToken: null,
   }
@@ -863,7 +866,7 @@ it('permits explicit cancellation today and eligible ordinary publication while 
   expect(mocks.dispatch).not.toHaveBeenCalled()
 })
 
-it.each(['PUBLISHED', 'FAILED'])(
+it.each(['SUCCESS', 'FAILED'])(
   'keeps a %s cancellation review actionable across local midnight and later retries',
   async (status) => {
     const workout = (await tx.planRevisionWorkout.findMany())[0]
@@ -920,7 +923,7 @@ it.each(['active', 'completed', 'locked'])(
     }
     tx.planRevisionWorkout.findMany.mockResolvedValue([current])
     tx.workoutPublication.findMany.mockResolvedValue([
-      { ...uncertainReceipt(current), status: 'PUBLISHED', pendingWrite: null },
+      { ...uncertainReceipt(current), status: 'SUCCESS', pendingWrite: null },
     ])
     const preview = await previewRevisionPublication(owner, input)
     expect(preview.changes).toEqual([])

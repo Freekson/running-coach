@@ -10,6 +10,8 @@ import {
 import { cleanupEndedPlan, deletePlanDraft, endTrainingPlan } from '@/server/plans/lifecycle'
 import { PlanConflictError, PlanStateError } from '@/server/plans/transaction'
 import { endPlanSchema, type LifecycleResult } from '@/lib/plan-lifecycle'
+import { deleteAssessmentSetup } from '@/server/plans/assessment/delete-setup'
+import { renameTrainingPlan } from '@/server/plans/name'
 
 async function run(operation: (owner: OwnerContext) => Promise<unknown>): Promise<LifecycleResult> {
   try {
@@ -42,18 +44,43 @@ async function run(operation: (owner: OwnerContext) => Promise<unknown>): Promis
 export async function deleteDraftAction(input: unknown) {
   return run((owner) => deletePlanDraft(owner, input))
 }
+export async function renamePlanAction(input: unknown) {
+  return run((owner) => renameTrainingPlan(owner, input))
+}
+export async function deleteAssessmentAction(input: unknown) {
+  let draftId: string | null = null
+  const result = await run(async (owner) => {
+    const deleted = await deleteAssessmentSetup(owner, input)
+    draftId = deleted.draftId
+  })
+  if (!result.success) {
+    revalidatePath('/plans', 'layout')
+    return result
+  }
+  return { success: true as const, draftId }
+}
 export async function endPlanAction(input: unknown) {
   return run(async (owner) => {
     const command = endPlanSchema.parse(input)
-    const result = await endTrainingPlan(owner, command)
-    if (result.changed && command.removeRemoteWorkouts)
-      await cleanupEndedPlan(owner, {
-        planId: command.planId,
-        expectedRevisionId: command.expectedRevisionId,
-        confirm: true,
-      })
+    await endTrainingPlan(owner, command)
+    const cleanup = await cleanupEndedPlan(owner, {
+      planId: command.planId,
+      expectedRevisionId: command.expectedRevisionId,
+      confirm: true,
+    })
+    if (!cleanup.finished) {
+      revalidatePath('/plans', 'layout')
+      revalidatePath('/calendar', 'layout')
+      throw new PlanStateError(
+        'The plan was canceled, but some workouts could not be removed from Intervals.icu. Retry cancellation.',
+      )
+    }
   })
 }
 export async function retryPlanCleanupAction(input: unknown) {
-  return run((owner) => cleanupEndedPlan(owner, input))
+  return run(async (owner) => {
+    const cleanup = await cleanupEndedPlan(owner, input)
+    if (!cleanup.finished)
+      throw new PlanStateError('Workouts could not be removed from Intervals.icu. Please retry.')
+  })
 }

@@ -17,6 +17,15 @@ const goal: GoalRecord = {
   archived: false,
 }
 
+it.each([false, true])(
+  'does not automatically complete a plan without a goal, achievement=%s',
+  (achieved) => {
+    expect(planCompletionReached(null, achieved, '2026-01-01', 'UTC', new Date('2035-01-01'))).toBe(
+      false,
+    )
+  },
+)
+
 it.each(['COMPLETION', 'PERFORMANCE', 'VOLUME'] as const)(
   'completes %s only when activity evidence establishes Goal achievement',
   (type) => {

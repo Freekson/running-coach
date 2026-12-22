@@ -35,6 +35,7 @@ it('keeps a missed assessment on its saved date until the user selects another',
     ),
   )
   expect(host.querySelector('#assessment-date')?.textContent).toContain('Dec 15, 2026')
+  expect(host.textContent).toContain('The day you plan to complete the assessment.')
   expect(new FormData(host.querySelector('form')!).get('scheduledDate')).toBe('2026-12-15')
   expect(host.querySelector('button[type="submit"]')).toBeNull()
   expect(host.querySelector('[role="status"]')?.textContent).toContain('Missed')

@@ -15,6 +15,10 @@ const redirectNotices = {
     message: 'Plan updated',
     key: 'plan-creation-error',
   },
+  'assessment-recorded': {
+    tone: 'success',
+    message: 'Assessment recorded',
+  },
 } as const satisfies Record<string, { tone: ToastTone; message: string; key?: string }>
 
 /** Only known codes become messages; URL values are never displayed as text. */

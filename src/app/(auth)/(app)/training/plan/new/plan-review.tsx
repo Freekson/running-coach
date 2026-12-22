@@ -22,19 +22,6 @@ import detailStyles from '../plan-detail.module.scss'
 import { TrainingPhases } from '../training-phases'
 
 type Preview = Extract<PlanImportResult, { valid: true }>['preview']
-const trainingNotes: Record<string, string> = {
-  limited_history:
-    'Recent running history is limited. Start conservatively and review how the first sessions feel.',
-  recorded_break: 'Recent records may not reflect your current training. Build back gradually.',
-  limited_intensity_evidence:
-    'Available records do not establish precise effort targets. Keep the starting sessions comfortable.',
-  interval_evidence_limited:
-    'Check that the repeated efforts and recoveries are comfortable for your current ability.',
-  pace_comparability: 'Adjust prescribed pace for terrain, weather and how the session feels.',
-  duration_unknown:
-    'Some session durations cannot be estimated from their steps. Check those sessions against your available time.',
-}
-
 export function PlanReview({
   preview,
   timezone,
@@ -43,6 +30,7 @@ export function PlanReview({
   measurementSystem = 'METRIC',
   goalAssessment,
   eventDate,
+  ongoing = false,
 }: {
   preview: Preview
   timezone: string
@@ -51,6 +39,7 @@ export function PlanReview({
   measurementSystem?: MeasurementSystem
   goalAssessment?: GoalFeasibility
   eventDate?: string | null
+  ongoing?: boolean
 }) {
   const locale = useBrowserLocale()
   const response = preview.response
@@ -101,6 +90,8 @@ export function PlanReview({
             : new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value)
     const proposed = warning.evidence.proposed,
       observed = warning.evidence.observed
+    if (warning.code === 'duration_unknown')
+      return observed === null ? null : `Session limit: ${format(observed)}`
     return proposed !== null && observed !== null
       ? `Planned ${format(proposed)} · recent recorded ${format(observed)}`
       : null
@@ -123,13 +114,21 @@ export function PlanReview({
         {goalAssessment?.status === 'caution' && <p role="status">{goalAssessment.message}</p>}
         <dl className={reviewStyles.overview}>
           <div>
-            <dt>{'endDate' in macro ? 'Legacy strategy period' : 'Estimated horizon'}</dt>
+            <dt>
+              {ongoing
+                ? 'Plan duration'
+                : 'endDate' in macro
+                  ? 'Legacy strategy period'
+                  : 'Estimated horizon'}
+            </dt>
             <dd>
-              {'endDate' in macro
-                ? `${date(macro.startDate)} – ${date(macro.endDate)} (legacy strategy)`
-                : macro.estimatedHorizon
-                  ? `Estimated ${macro.estimatedHorizon.minWeeks}–${macro.estimatedHorizon.maxWeeks} weeks · ${macro.confidence} confidence`
-                  : 'Estimate unavailable'}
+              {ongoing
+                ? 'Ongoing'
+                : 'endDate' in macro
+                  ? `${date(macro.startDate)} – ${date(macro.endDate)} (legacy strategy)`
+                  : macro.estimatedHorizon
+                    ? `Estimated ${macro.estimatedHorizon.minWeeks}–${macro.estimatedHorizon.maxWeeks} weeks · ${macro.confidence} confidence`
+                    : 'Estimate unavailable'}
             </dd>
           </div>
           <div>
@@ -270,28 +269,6 @@ export function PlanReview({
           today={calendarToday(timezone)}
           proposed
         />
-        {(checks.information.length > 0 || !!response.warnings?.length) && (
-          <details className={reviewStyles.prose}>
-            <summary>Additional training notes</summary>
-            {checks.information.length > 0 && (
-              <ul>
-                {[...new Set(checks.information.map((w) => w.code))].map((code) => (
-                  <li key={code}>{trainingNotes[code]}</li>
-                ))}
-              </ul>
-            )}
-            {!!response.warnings?.length && (
-              <details>
-                <summary>Notes from ChatGPT</summary>
-                <ul>
-                  {response.warnings.map((note, index) => (
-                    <li key={index}>{note}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-          </details>
-        )}
       </Card>
     </div>
   )

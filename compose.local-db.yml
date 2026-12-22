@@ -10,7 +10,7 @@ services:
       POSTGRES_USER: running_coach_local
       POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env.local-db}
     ports:
-      - '127.0.0.1:55432:5432'
+      - '127.0.0.1:5544:5432'
     volumes:
       - running_coach_pgdata:/var/lib/postgresql
     healthcheck:

@@ -162,7 +162,7 @@ it('allows a past uncertain publication to be checked even after choosing an uns
       changes: [
         {
           ...change,
-          status: 'UNCERTAIN',
+          status: 'FAILED',
           recovery: { publicationId: 'receipt', publishRevision: 1 },
           recoveryOnly: true,
         },
@@ -172,7 +172,7 @@ it('allows a past uncertain publication to be checked even after choosing an uns
           ...publicationPreviewFixture.workouts[0],
           workoutId: assessmentId,
           scheduledDate: '2026-12-15',
-          status: 'UNCERTAIN',
+          status: 'FAILED',
           unavailableReason: 'PAST',
         },
       ],
@@ -180,7 +180,7 @@ it('allows a past uncertain publication to be checked even after choosing an uns
   })
   mocks.send.mockResolvedValue({
     success: true,
-    value: { id: 'receipt', localWorkoutId: assessmentId, status: 'SUPERSEDED', errorCode: null },
+    value: { id: 'receipt', localWorkoutId: assessmentId, status: 'FAILED', errorCode: null },
   })
   await act(async () =>
     root.render(
@@ -228,11 +228,11 @@ it('requires the chosen date to be saved before retrying publication after a sta
         changes: [
           {
             ...change,
-            status: 'UNCERTAIN',
+            status: 'FAILED',
             recovery: { publicationId: 'receipt', publishRevision: 1 },
           },
         ],
-        workouts: [{ ...workout, status: 'UNCERTAIN' }],
+        workouts: [{ ...workout, status: 'FAILED' }],
       },
     })
     .mockResolvedValue({
@@ -299,15 +299,16 @@ it('does not show the old published status after a new date is saved', async () 
         ...publicationPreviewFixture.workouts[0],
         workoutId: assessmentId,
         scheduledDate: '2026-12-16',
-        status: 'PUBLISHED' as const,
+        status: 'SUCCESS' as const,
         cancelled: false,
+        fromEarlierRevision: false,
         unavailableReason: null,
       },
     ],
   }
   const changed = {
     ...preview,
-    changes: [{ ...change, operation: 'RESCHEDULE' as const, status: 'PUBLISHED' as const }],
+    changes: [{ ...change, operation: 'RESCHEDULE' as const, status: 'SUCCESS' as const }],
     workouts: [{ ...published.workouts[0], scheduledDate: '2026-12-17' }],
   }
   mocks.prepare.mockResolvedValue({
@@ -380,7 +381,8 @@ it('publishes only after confirmation and reports Intervals status accurately', 
           ...publicationPreviewFixture.workouts[0],
           workoutId: assessmentId,
           scheduledDate: '2026-12-16',
-          status: 'PUBLISHED',
+          status: 'SUCCESS',
+          fromEarlierRevision: false,
           unavailableReason: null,
         },
       ],
@@ -391,7 +393,7 @@ it('publishes only after confirmation and reports Intervals status accurately', 
     value: {
       id: 'receipt',
       localWorkoutId: assessmentId,
-      status: 'PUBLISHED',
+      status: 'SUCCESS',
       errorCode: null,
     },
   })
@@ -441,8 +443,9 @@ it('shows one publication status after reload for an earlier unavailable FIT dow
         ...publicationPreviewFixture.workouts[0],
         workoutId: assessmentId,
         scheduledDate: '2026-12-16',
-        status: 'PUBLISHED' as const,
+        status: 'SUCCESS' as const,
         cancelled: false,
+        fromEarlierRevision: false,
         errorCode: 'EXPORT_UNVERIFIED',
         unavailableReason: null,
       },

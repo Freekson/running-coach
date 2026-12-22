@@ -6,6 +6,7 @@ import { assessmentMetadataSchema, calibrationProvenanceSchema } from './plan-as
 export const planSnapshotSchema = planContentSchema.omit({ workouts: true }).extend({
   constraints: planConstraintsSchema,
   goal: z.json(),
+  purpose: z.literal('RUNNING_FITNESS').optional(),
   skippedWorkoutIds: z.array(planUuidSchema).optional(),
   initialAssessment: assessmentMetadataSchema.optional(),
   prePlanAssessmentId: planUuidSchema.optional(),

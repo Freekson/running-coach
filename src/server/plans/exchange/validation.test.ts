@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Prisma } from '@prisma/client'
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
 import { getOwnerContext } from '@/server/authorization/ownership'
@@ -15,7 +14,6 @@ import {
   fixtureId,
   initialFixture,
   initialResponseFixture,
-  runFixture,
   validRequestFixtures,
   refreshFixture,
   refreshResponseFixture,
@@ -81,108 +79,32 @@ describe('RUN-36 shared contract and workload validation', () => {
     'returning-long-break',
     'no-garmin-account',
     'partial-import-failed',
-  ])('keeps %s reviewable, with no fabricated load baseline', (key) => {
+    'empty-covered-history',
+    'regular-full-history',
+  ])('keeps %s reviewable without speculative workload warnings', (key) => {
     const value = preview(requests()[key], excessiveResponse())
-    const uncertainty = value.warnings.find((w) => w.code === 'limited_history')!
-    expect(uncertainty.confidence).toBe('low')
-    expect(uncertainty.evidence.observed).toBeNull()
-    expect(value.review.approved).toBe(false)
-    expect(value.review.requiresExplicitApproval).toBe(true)
-    expect(value.review.readyForExplicitApproval).toBe(false)
-    expect(value.warnings.some((w) => w.code === 'pace_comparability')).toBe(true)
+    expect(value.warnings).toEqual([])
+    expect(value.review).toMatchObject({
+      readyForExplicitApproval: true,
+      requiresExplicitApproval: true,
+      approved: false,
+      published: false,
+    })
   })
-  it('compares regular runner volume and longest run using recent evidence, not an old long run', () => {
+
+  it('retains actual proposed weekly totals without comparing them to recent activity', () => {
     const request = requests()['regular-full-history']
     request.draft.constraints.maxSessionMinutes = 90
-    const modest = preview(request)
-    expect(modest.warnings.map((w) => w.code)).not.toContain('duration_jump')
-    const high = preview(request, excessiveResponse(5400))
-    for (const code of ['duration_jump', 'distance_jump', 'long_distance', 'long_duration']) {
-      const warning = high.warnings.find((w) => w.code === code)!
-      expect(warning).toBeDefined()
-      expect(warning.workoutIds.length).toBeGreaterThan(0)
-      expect(warning.evidence.proposed).toBeGreaterThan(warning.evidence.observed!)
-    }
-    expect(high.warnings.find((w) => w.code === 'long_distance')?.evidence.observed).toBe(5000)
-    expect(high.weeks[0]).toMatchObject({
+    const value = preview(request, excessiveResponse(5400))
+    expect(value.warnings).toEqual([])
+    expect(value.weeks[0]).toMatchObject({
       sessions: 3,
       durationSeconds: 16200,
       distanceMeters: 45000,
     })
   })
-  it('reports a clear frequency jump against complete recorded weeks with session IDs', () => {
-    const request = initialFixture(
-      owner,
-      Array.from({ length: 4 }, (_, i) =>
-        runFixture(owner.userId, i + 1, {
-          startedAt: new Date(addHealthDays('2026-11-14', -i * 7) + 'T00:00:00Z'),
-        }),
-      ),
-      'sufficient',
-    )
-    const value = preview(request, excessiveResponse())
-    expect(value.warnings.find((w) => w.code === 'frequency_jump')).toMatchObject({
-      confidence: 'moderate',
-      workoutIds: excessiveResponse().workouts.map((w) => w.workoutId),
-      evidence: { proposed: 3, observed: 1, unit: 'sessions' },
-    })
-  })
-  it('never uses many old PBs or stale history as current fitness', () => {
-    const request = requests()['returning-long-break']
-    const before = preview(request, excessiveResponse())
-    request.trainingContext.athleteReport!.raceOrTestResults = Array.from(
-      { length: 5 },
-      () => request.trainingContext.athleteReport!.raceOrTestResults![0],
-    )
-    const after = preview(request, excessiveResponse())
-    expect(before.warnings.map((w) => [w.code, w.evidence])).toEqual(
-      after.warnings.map((w) => [w.code, w.evidence]),
-    )
-    expect(after.warnings.some((w) => ['duration_jump', 'distance_jump'].includes(w.code))).toBe(
-      false,
-    )
-  })
-  it('distinguishes verified empty history from unknown history without assigning first-ever status', () => {
-    const value = preview(requests()['empty-covered-history'], excessiveResponse())
-    expect(value.warnings.find((w) => w.code === 'frequency_jump')?.evidence.observed).toBe(0)
-    expect(value.warnings.find((w) => w.code === 'distance_jump')?.evidence.observed).toBe(0)
-    expect(value.warnings.some((w) => w.code === 'limited_history')).toBe(true)
-  })
-  it('ages issued evidence at preview time and invalidates earlier acknowledgements', () => {
-    const request = requests()['regular-full-history']
-    const response = excessiveResponse()
-    const prior = preview(request, response)
-    const result = validatePlanResponse(
-      request,
-      JSON.stringify(response),
-      { acknowledgedWarningIds: prior.warnings.map((w) => w.id) },
-      '2026-12-01',
-    )
-    expect(result.valid).toBe(true)
-    if (result.valid) {
-      expect(result.preview.warnings.find((w) => w.code === 'limited_history')?.confidence).toBe(
-        'low',
-      )
-      expect(result.preview.review.readyForExplicitApproval).toBe(false)
-    }
-  })
-  it('does not compare hill/flat pace or missing HR as equivalent effort', () => {
-    for (const patch of [
-      { elevationGainMeters: new Prisma.Decimal(500), surfaceType: 'TRAIL' },
-      { avgHrBpm: null, maxHrBpm: null },
-      { laps: [], lapCount: 0 },
-    ]) {
-      const request = initialFixture(owner, [runFixture(owner.userId, 1, patch)], 'sufficient')
-      request.goal.surface = 'ROAD'
-      const value = preview(request, excessiveResponse())
-      expect(value.warnings.find((w) => w.code === 'pace_comparability')).toMatchObject({
-        confidence: 'low',
-        evidence: { observed: null },
-      })
-      expect(value.warnings.some((w) => w.code === 'unsafe_pace')).toBe(false)
-    }
-  })
-  it('reports dense targeted intervals and recovery spacing without inventing a hard-effort baseline', () => {
+
+  it('does not label repeated steps as hard effort or insufficient recovery', () => {
     const response = excessiveResponse()
     response.workouts.forEach((w, i) => {
       w.scheduledDate = addHealthDays('2026-11-16', i)
@@ -201,34 +123,37 @@ describe('RUN-36 shared contract and workload validation', () => {
       ]
     })
     const value = preview(requests()['regular-full-history'], response)
-    expect(value.warnings.map((w) => w.code)).toEqual(
-      expect.arrayContaining(['dense_intervals', 'interval_spacing', 'interval_evidence_limited']),
-    )
+    expect(value.warnings).toEqual([])
     expect(value.weeks[0].intervalSeconds).toBe(2160)
-    expect(
-      value.warnings.find((w) => w.code === 'interval_evidence_limited')?.evidence.observed,
-    ).toBeNull()
   })
-  it('requires fresh, explicit acknowledgement of every warning and never interprets it as approval', () => {
+
+  it('requires fresh acknowledgement of an uncheckable time limit and never treats it as approval', () => {
     const request = initialFixture(owner)
-    const response = excessiveResponse()
+    const response = initialResponseFixture()
+    response.workouts[0].definition.steps = [
+      { type: 'step', termination: { type: 'lap' }, target: { type: 'free' } },
+    ]
     const original = preview(request, response)
+    expect(original.warnings.map((w) => w.code)).toEqual(['duration_unknown'])
+    expect(original.review.readyForExplicitApproval).toBe(false)
     const ids = original.warnings.map((w) => w.id)
     const reviewed = validatePlanResponse(request, JSON.stringify(response), {
       acknowledgedWarningIds: ids,
-      warningRationale: 'Athlete reviewed the uncertainty.',
+      warningRationale: 'Athlete reviewed the uncheckable duration.',
     })
     expect(reviewed.valid && reviewed.preview.review).toMatchObject({
       readyForExplicitApproval: true,
       approved: false,
       published: false,
-      warningRationale: 'Athlete reviewed the uncertainty.',
+      warningRationale: 'Athlete reviewed the uncheckable duration.',
     })
-    response.workouts[0].definition.steps[0] = {
-      type: 'step',
-      termination: { type: 'time', durationSeconds: 3000 },
-      target: { type: 'free' },
-    }
+    response.workouts[0].definition.steps = [
+      {
+        type: 'step',
+        termination: { type: 'distance', distanceMeters: 1000 },
+        target: { type: 'free' },
+      },
+    ]
     const changed = validatePlanResponse(request, JSON.stringify(response), {
       acknowledgedWarningIds: ids,
     })

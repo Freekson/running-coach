@@ -28,7 +28,7 @@ const receipt = {
   localWorkoutId: source.localWorkoutId,
   approvedRevisionId: source.revisionId,
   publishRevision: 1,
-  status: 'SUPERSEDED',
+  status: 'FAILED',
   operation: 'CREATE',
   externalId: `running-coach:${userId}:${source.localWorkoutId}`,
   remoteEventId: null,
@@ -39,7 +39,7 @@ const receipt = {
   leaseToken: null,
   leaseExpiresAt: null,
   attemptCount: 2,
-  errorCode: 'STALE_REVISION',
+  errorCode: 'OBSOLETE_INTENT',
   publishedAt: null,
 }
 let current = { ...receipt }
@@ -74,14 +74,14 @@ beforeEach(() => {
 describe('republishing a superseded intent', () => {
   it('queues a fresh revision for the same approved workout and deduplicates repeat clicks', async () => {
     const first = await service.queue(owner, command)
-    expect(first).toMatchObject({ status: 'QUEUED', publishRevision: 2, operation: 'CREATE' })
+    expect(first).toMatchObject({ status: 'PENDING', publishRevision: 2, operation: 'CREATE' })
     expect(current.lastConfirmedPayload).toEqual({ ...payload, cancelled: true })
     expect(await service.queue(owner, command)).toEqual(first)
     expect(tx.workoutPublication.update).toHaveBeenCalledTimes(1)
   })
 
   it('rejects a stale explicit review after another request queued the workout', async () => {
-    const reviewed = { ...command, expectedStatus: 'SUPERSEDED', expectedPayloadHash: payloadHash }
+    const reviewed = { ...command, expectedStatus: 'FAILED', expectedPayloadHash: payloadHash }
     await service.queue(owner, reviewed)
     await expect(service.queue(owner, reviewed)).rejects.toMatchObject({ code: 'STALE_REVISION' })
     expect(tx.workoutPublication.update).toHaveBeenCalledTimes(1)
@@ -98,9 +98,9 @@ describe('republishing a superseded intent', () => {
   })
 
   it('keeps a published matching receipt unchanged', async () => {
-    Object.assign(current, { status: 'PUBLISHED', lastConfirmedPayload: payload })
+    Object.assign(current, { status: 'SUCCESS', lastConfirmedPayload: payload })
     await expect(service.queue(owner, command)).resolves.toMatchObject({
-      status: 'PUBLISHED',
+      status: 'SUCCESS',
       publishRevision: 1,
     })
     expect(tx.workoutPublication.update).not.toHaveBeenCalled()

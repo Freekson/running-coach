@@ -6,7 +6,7 @@ Issue: [RUN-38](https://linear.app/fr-running-coach/issue/RUN-38/build-plan-refr
 
 ## Athlete workflow
 
-Open **Update plan** from Plans or plan history (`/training/plan/refresh`). Choose
+Open **Update plan** from Plans or the training plan (`/training/plan/refresh`). Choose
 one of your current approved plans, then use the existing three-step wizard:
 
 1. Open the refresh draft for that exact plan/revision and choose a future 14, 21
@@ -16,7 +16,7 @@ one of your current approved plans, then use the existing three-step wizard:
    fixed. Reopening a draft with divergent constraints starts a new refresh draft
    from the approved snapshot and retains the older draft for recovery.
 2. Choose the existing privacy opt-ins, inspect the request, copy/download it for
-   manual ChatGPT generation, and upload/paste the response. All activity/health
+   manual ChatGPT generation, and upload the response file. All activity/health
    observations come from persisted manual syncs. No provider sync or OpenAI API
    request is triggered. RUN-35's narrative-withholding policy remains in place:
    exported approved macro/workout text uses structural projections, while the
@@ -90,7 +90,7 @@ intent. Queueing, failed reads and rejected/lost responses never replace the
 confirmed before-state. A retry therefore retains the original A-to-B reschedule
 diff and operation. Confirmation advances only after successful provider readback
 and verification, or reconciliation that proves an older superseded effect.
-Uncertain outcomes are labeled explicitly; their baseline is a historical
+Failed outcomes with unresolved writes require a status check; their baseline is a historical
 reference, not a claim about current remote state. Legacy receipts without a
 reconstructable baseline show **previous confirmed schedule unknown**, rather
 than displaying their pending intent as an unchanged remote workout.
@@ -100,7 +100,7 @@ baseline. It rechecks that review before calling RUN-41's queue/dispatch methods
 `readApprovedPlanWorkout` locks the plan pointer in the supplied transaction and
 reads the current approved membership with owner scoping. Past/completed/locked
 workouts cannot be sent. The outbox retains stable remote identity, retries,
-credential/account checks, remote reconciliation and FIT verification.
+credential/account checks and remote reconciliation.
 
 An uncertain prior intent is explicitly reconciled first, with a separate recovery
 confirmation. RUN-41 refuses to replay obsolete prescriptions. The user reviews
@@ -117,7 +117,7 @@ prescription; resolved protected entries then leave the pending list.
 
 Apply `20261116020000_publication_confirmed_baseline` before deploying this code.
 It adds nullable JSONB `workout_publications.last_confirmed_payload` and backfills
-only settled PUBLISHED/CANCELLED receipts without a lease or pending write.
+only settled successful receipts without a lease or pending write.
 Existing uncertain/failed/superseded intents remain unknown. The additive ALTER
 takes a brief table lock; the backfill updates settled rows without deleting data.
 Pause manual publication and let in-flight requests finish during rollout so the

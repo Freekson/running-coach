@@ -26,6 +26,7 @@ export function PlanWizardRoute(props: {
   ownerId: string
   goals: GoalRecord[]
   initialGoalId?: string
+  initialPurpose?: 'RUNNING_FITNESS'
   resume?: PlanDraftResume
   approvedPlans?: ApprovedPlanChoice[]
   refresh?: ApprovedPlanChoice
@@ -33,7 +34,13 @@ export function PlanWizardRoute(props: {
   assessmentAlreadyRecorded?: boolean
   assessmentWasSkipped?: boolean
   assessmentPending?: boolean
-  assessmentStates?: { goalId: string; recorded: boolean; pending: boolean; skipped?: boolean }[]
+  assessmentStates?: {
+    goalId: string | null
+    assessmentId?: string
+    recorded: boolean
+    pending: boolean
+    skipped?: boolean
+  }[]
   returningFromAssessment?: boolean
 }) {
   const locale = useBrowserLocale()

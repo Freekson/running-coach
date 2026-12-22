@@ -18,6 +18,7 @@ import {
 } from './transaction'
 import { createIntervalsPublicationService } from '@/server/intervals/publication'
 import { readTerminalCleanupWorkout } from './publication'
+import { isStalePublication } from '@/lib/workout-publication'
 
 export async function deletePlanDraft(owner: OwnerContext, input: unknown) {
   ownerId(owner)
@@ -27,6 +28,21 @@ export async function deletePlanDraft(owner: OwnerContext, input: unknown) {
     if (!draft) throw new OwnedResourceNotFoundError()
     if (draft.state === 'APPROVED') throw new PlanStateError()
     if (draft.version !== command.expectedVersion) throw new PlanConflictError()
+    const assessment = await tx.goalAssessment.findFirst({
+      where: ownedWhere(owner, {
+        setup: { draftId: draft.id },
+        status: { in: ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'] },
+      }),
+      select: { id: true },
+    })
+    if (assessment)
+      throw new PlanStateError(
+        'Complete the assessment and create your plan before deleting this draft.',
+      )
+    await tx.planSetup.updateMany({
+      where: ownedWhere(owner, { draftId: draft.id }),
+      data: { draftId: null },
+    })
     const deleted = await tx.planDraft.deleteMany({
       where: ownedWhere(owner, {
         id: draft.id,
@@ -59,7 +75,7 @@ export async function endTrainingPlan(owner: OwnerContext, input: unknown, now =
         status: 'CANCELED',
         completionSource: null,
         endedAt: now,
-        remoteCleanupRequested: command.removeRemoteWorkouts,
+        remoteCleanupRequested: true,
       },
     })
     if (changed.count !== 1) throw new PlanConflictError()
@@ -102,16 +118,12 @@ export async function cleanupEndedPlan(owner: OwnerContext, input: unknown, now 
         },
       })
       if (!receipt) continue
-      if (
-        receipt.pendingWrite ||
-        receipt.leaseToken ||
-        ['UNCERTAIN', 'RUNNING'].includes(receipt.status)
-      ) {
+      if (receipt.pendingWrite || receipt.leaseToken || receipt.status === 'RUNNING') {
         const recovered = await cleanupPublication.dispatch(owner, {
           publicationId: receipt.id,
           publishRevision: receipt.publishRevision,
         })
-        if (!['PUBLISHED', 'CANCELLED', 'SUPERSEDED'].includes(recovered.status)) {
+        if (recovered.status !== 'SUCCESS' && !isStalePublication(recovered)) {
           errorCode = recovered.errorCode ?? 'RECOVERY_REQUIRED'
           continue
         }
@@ -135,7 +147,8 @@ export async function cleanupEndedPlan(owner: OwnerContext, input: unknown, now 
         publicationId: queued.id,
         publishRevision: queued.publishRevision,
       })
-      if (result.status !== 'CANCELLED') errorCode = result.errorCode ?? 'RECOVERY_REQUIRED'
+      if (result.status !== 'SUCCESS' || result.operation !== 'CANCEL')
+        errorCode = result.errorCode ?? 'RECOVERY_REQUIRED'
     } catch {
       errorCode = 'RECOVERY_REQUIRED'
     }

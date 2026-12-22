@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { config } from 'dotenv'
 import { Prisma, type PrismaClient } from '@prisma/client'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getPrismaClient } from '@/server/db/client'
 import { getOwnerContext, type OwnerContext } from '@/server/authorization/ownership'
 import { getGoal } from '@/server/goals/goals'
@@ -29,6 +29,8 @@ import { getTrainingCalendar } from '@/server/plans/calendar'
 import { workoutDefinitionSchema } from '@/schemas/workout-definition.v1'
 import { estimateWorkout } from '@/lib/workout-estimate'
 import { createPlanDraft, updatePlanDraftConstraints } from '@/server/plans/drafts'
+import { deletePlanDraft } from '@/server/plans/lifecycle'
+import { deleteAssessmentSetup } from './delete-setup'
 import { constraintsFromDraft } from '@/server/plans/content'
 import { getPlansOverview } from '@/server/plans/overview'
 import { findInitialDraftForGoal } from '@/server/plans/exchange/resume'
@@ -61,13 +63,16 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
   let owner: OwnerContext
   let other: OwnerContext
   let goalId: string
-  const accountId = `assessment-${randomUUID()}`
+  let accountId: string
   const prefix = `run110-${randomUUID()}`
 
   beforeAll(async () => {
     prisma = await getPrismaClient()
-    const first = await prisma.user.create({ data: { authSubject: `${prefix}-a` } })
-    const second = await prisma.user.create({ data: { authSubject: `${prefix}-b` } })
+  }, 30000)
+  beforeEach(async () => {
+    accountId = `assessment-${randomUUID()}`
+    const first = await prisma.user.create({ data: { authSubject: `${prefix}-${randomUUID()}` } })
+    const second = await prisma.user.create({ data: { authSubject: `${prefix}-${randomUUID()}` } })
     owner = getOwnerContext({ id: first.id, role: 'USER', email: null })
     other = getOwnerContext({ id: second.id, role: 'USER', email: null })
     await prisma.integrationConnection.create({
@@ -109,15 +114,17 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     expect(await prisma.planRevision.count({ where: { userId: owner.userId, goalId } })).toBe(0)
     await expect(getPrePlanAssessment(other, goalId)).resolves.toBeNull()
     await expect(getPrePlanAssessment(owner, goalId)).resolves.toMatchObject({ id: first.id })
-    expect(await listPrePlanAssessmentStates(owner)).toContainEqual({
-      goalId,
-      recorded: false,
-      pending: true,
-    })
+    expect(await listPrePlanAssessmentStates(owner)).toContainEqual(
+      expect.objectContaining({
+        goalId,
+        recorded: false,
+        pending: true,
+      }),
+    )
     expect(await listPrePlanAssessmentStates(other)).toEqual([])
   })
 
-  it('uses the owner-scoped draft schedule and rejects another athlete’s draft', async () => {
+  it('uses the owner-scoped draft schedule and rejects another owner draft', async () => {
     const goal = await prisma.goal.create({
       data: {
         userId: owner.userId,
@@ -135,15 +142,93 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     await expect(
       startPrePlanAssessment(other, { goalId: goal.id, draftId: draft.id }),
     ).rejects.toThrow()
+    await expect(
+      startPrePlanAssessment(owner, { goalId: goal.id, draftId: draft.id }),
+    ).rejects.toThrow(/at least 20 minutes/)
+    await prisma.planDraft.update({ where: { id: draft.id }, data: { maxSessionMinutes: 20 } })
     const assessment = await startPrePlanAssessment(owner, {
       goalId: goal.id,
       draftId: draft.id,
-      maxSessionMinutes: 20,
+      maxSessionMinutes: 5,
     })
     expect(assessment.scheduledDate.getUTCDay()).toBe(1)
     expect(
       estimateWorkout(workoutDefinitionSchema.parse(assessment.definition)).durationSeconds.max,
-    ).toBeLessThanOrEqual(600)
+    ).toBe(1200)
+  })
+
+  it('does not discard a chosen assessment when its draft is deleted', async () => {
+    const draft = await createPlanDraft(owner, { goalId })
+    const assessment = await startPrePlanAssessment(owner, { goalId, draftId: draft.id })
+    const command = { draftId: draft.id, expectedVersion: draft.version, confirm: true }
+    await expect(deletePlanDraft(other, command)).rejects.toThrow()
+    await expect(deletePlanDraft(owner, command)).rejects.toThrow(/complete the assessment/i)
+    expect(await prisma.goalAssessment.findUnique({ where: { id: assessment.id } })).not.toBeNull()
+  })
+
+  it('deletes an unfinished assessment and its draft without deleting the goal or activity', async () => {
+    const draft = await createPlanDraft(owner, { goalId })
+    const assessment = await startPrePlanAssessment(owner, { goalId, draftId: draft.id })
+    const activity = await prisma.activity.create({
+      data: {
+        userId: owner.userId,
+        sourceProvider: 'GARMIN',
+        garminAccountId: accountId,
+        sportType: 'RUNNING',
+        startedAt: new Date(),
+        listStartedAt: new Date(),
+        totalMs: BigInt(120000),
+        distanceMeters: 300,
+      },
+    })
+    await prisma.goalAssessment.update({
+      where: { id: assessment.id },
+      data: { status: 'READY_TO_PLAN', activityId: activity.id },
+    })
+    const command = { assessmentId: assessment.id, draftId: draft.id, confirm: true }
+    await expect(deleteAssessmentSetup(other, command)).rejects.toThrow()
+    await expect(deleteAssessmentSetup(owner, { ...command, confirm: false })).rejects.toThrow()
+    await expect(deleteAssessmentSetup(owner, command)).resolves.toEqual({ draftId: draft.id })
+    expect(await prisma.goalAssessment.findUnique({ where: { id: assessment.id } })).toBeNull()
+    expect(await prisma.planDraft.findUnique({ where: { id: draft.id } })).toBeNull()
+    expect(await prisma.goal.findUnique({ where: { id: goalId } })).not.toBeNull()
+    expect(await prisma.activity.findUnique({ where: { id: activity.id } })).not.toBeNull()
+    expect((await getPlansOverview(owner)).assessments).toEqual([])
+  })
+
+  it('deletes the displayed older draft even when it was not bound to the assessment', async () => {
+    const assessment = await startPrePlanAssessment(owner, { goalId })
+    const foreignGoal = await prisma.goal.create({
+      data: {
+        userId: other.userId,
+        name: 'Foreign goal',
+        type: 'COMPLETION',
+        distanceMeters: 5000,
+        surface: 'ANY',
+      },
+    })
+    const foreignDraft = await createPlanDraft(other, { goalId: foreignGoal.id })
+    await expect(
+      deleteAssessmentSetup(owner, {
+        assessmentId: assessment.id,
+        draftId: foreignDraft.id,
+        confirm: true,
+      }),
+    ).rejects.toThrow()
+    expect(await prisma.goalAssessment.findUnique({ where: { id: assessment.id } })).not.toBeNull()
+    expect(await prisma.planDraft.findUnique({ where: { id: foreignDraft.id } })).not.toBeNull()
+    const draft = await createPlanDraft(owner, { goalId })
+    expect((await getPlansOverview(owner)).assessments).toContainEqual(
+      expect.objectContaining({ assessmentId: assessment.id, draftId: draft.id }),
+    )
+    await expect(
+      deleteAssessmentSetup(owner, {
+        assessmentId: assessment.id,
+        draftId: draft.id,
+        confirm: true,
+      }),
+    ).resolves.toEqual({ draftId: draft.id })
+    expect(await prisma.planDraft.findUnique({ where: { id: draft.id } })).toBeNull()
   })
 
   it('keeps a concurrent assessment start within the saved draft limit', async () => {
@@ -171,18 +256,24 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
         draft.version,
       ),
     ])
-    expect(started.status).toBe('fulfilled')
-    if (updated.status === 'rejected') expect(String(updated.reason)).toMatch(/shorten or skip/i)
+    if (started.status === 'rejected') {
+      expect(String(started.reason)).toMatch(/at least 20 minutes/i)
+      expect(updated.status).toBe('fulfilled')
+      return
+    }
+    expect(updated.status).toBe('rejected')
+    if (updated.status === 'rejected')
+      expect(String(updated.reason)).toMatch(/complete the pending assessment/i)
     const savedDraft = await prisma.planDraft.findUniqueOrThrow({ where: { id: draft.id } })
     const assessment = await prisma.goalAssessment.findFirstOrThrow({
-      where: { userId: owner.userId, goalId: goal.id, status: 'PENDING' },
+      where: { userId: owner.userId, setup: { goalId: goal.id }, status: 'PENDING' },
     })
     expect(
       estimateWorkout(workoutDefinitionSchema.parse(assessment.definition)).durationSeconds.max,
     ).toBeLessThanOrEqual((savedDraft.maxSessionMinutes ?? 20) * 60)
   })
 
-  it('preserves recorded activity when skipping and requires an explicit restart', async () => {
+  it('does not skip an assessment after recording and preserves the recorded activity', async () => {
     const goal = await prisma.goal.create({
       data: {
         userId: owner.userId,
@@ -209,26 +300,18 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
       data: { status: 'RECORDED', activityId: activity.id },
     })
     await expect(skipPrePlanAssessmentForGoal(other, goal.id)).rejects.toThrow()
-    await expect(skipPrePlanAssessmentForGoal(owner, goal.id)).resolves.toMatchObject({
-      status: 'SKIPPED',
-      activityId: activity.id,
-    })
-    await expect(startPrePlanAssessment(owner, { goalId: goal.id })).resolves.toMatchObject({
-      id: assessment.id,
-      status: 'SKIPPED',
-    })
-    const restarted = await startPrePlanAssessment(owner, { goalId: goal.id, restartSkipped: true })
-    expect(restarted).toMatchObject({ status: 'PENDING', activityId: null })
-    expect(restarted.id).not.toBe(assessment.id)
+    await expect(skipPrePlanAssessmentForGoal(owner, goal.id)).rejects.toThrow(
+      /complete your easy assessment/i,
+    )
     expect(
       await prisma.goalAssessment.findUniqueOrThrow({ where: { id: assessment.id } }),
     ).toMatchObject({
-      status: 'SKIPPED',
+      status: 'RECORDED',
       activityId: activity.id,
     })
   })
 
-  it('reconciles an unfinished assessment with a different owned draft without widening its limit', async () => {
+  it('does not shorten an unfinished assessment for a different owned draft', async () => {
     const goal = await prisma.goal.create({
       data: {
         userId: owner.userId,
@@ -250,29 +333,21 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     await expect(
       startPrePlanAssessment(other, { goalId: goal.id, draftId: second.id }),
     ).rejects.toThrow()
-    const resumed = await startPrePlanAssessment(owner, { goalId: goal.id, draftId: second.id })
-    expect(resumed.id).toBe(started.id)
-    expect(resumed.scheduledDate).toEqual(started.scheduledDate)
-    expect(resumed.continuousRunning).toBe('yes')
-    expect(
-      estimateWorkout(workoutDefinitionSchema.parse(resumed.definition)).durationSeconds.max,
-    ).toBeLessThanOrEqual(600)
-    expect(resumed.result).toMatchObject({
-      assessmentSetup: { draftId: second.id, maxSessionMinutes: 10 },
-    })
-    const adjusted = await updatePrePlanAssessmentSettings(owner, {
-      assessmentId: resumed.id,
-      goalId: goal.id,
-      draftId: second.id,
-      expectedUpdatedAt: resumed.updatedAt.toISOString(),
-      continuousRunning: 'yes',
-      maxSessionMinutes: 10,
-    })
-    expect(adjusted.id).toBe(started.id)
+    await expect(
+      startPrePlanAssessment(owner, { goalId: goal.id, draftId: second.id }),
+    ).rejects.toThrow(/at least 20 minutes/)
+    await prisma.planDraft.update({ where: { id: second.id }, data: { maxSessionMinutes: 20 } })
+    await expect(
+      startPrePlanAssessment(owner, { goalId: goal.id, draftId: second.id }),
+    ).rejects.toThrow()
     const returned = await startPrePlanAssessment(owner, { goalId: goal.id, draftId: first.id })
+    expect(returned.id).toBe(started.id)
+    expect(returned.result).toMatchObject({
+      assessmentSetup: { draftId: first.id, maxSessionMinutes: 20 },
+    })
     expect(
       estimateWorkout(workoutDefinitionSchema.parse(returned.definition)).durationSeconds.max,
-    ).toBeLessThanOrEqual(600)
+    ).toBe(1200)
   })
 
   it('retains the original draft cap when editing without a draft link', async () => {
@@ -286,12 +361,27 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
       },
     })
     const draft = await createPlanDraft(owner, { goalId: goal.id })
-    await prisma.planDraft.update({ where: { id: draft.id }, data: { maxSessionMinutes: 10 } })
+    await prisma.planDraft.update({ where: { id: draft.id }, data: { maxSessionMinutes: 20 } })
     const assessment = await startPrePlanAssessment(owner, { goalId: goal.id, draftId: draft.id })
-    const input = {
+    await updatePrePlanAssessmentSettings(owner, {
       assessmentId: assessment.id,
       goalId: goal.id,
       expectedUpdatedAt: assessment.updatedAt.toISOString(),
+      continuousRunning: 'unsure',
+      maxSessionMinutes: 10,
+    })
+    await prisma.goalAssessment.update({
+      where: { id: assessment.id },
+      data: { result: { assessmentSetup: { draftId: draft.id, maxSessionMinutes: 10 } } },
+    })
+    await prisma.planDraft.update({ where: { id: draft.id }, data: { maxSessionMinutes: 10 } })
+    const shortened = await prisma.goalAssessment.findUniqueOrThrow({
+      where: { id: assessment.id },
+    })
+    const input = {
+      assessmentId: assessment.id,
+      goalId: goal.id,
+      expectedUpdatedAt: shortened.updatedAt.toISOString(),
       continuousRunning: 'unsure',
       maxSessionMinutes: 20,
     }
@@ -387,7 +477,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
         approvedRevisionId: assessment.id,
         publishRevision: 1,
         operation: 'CREATE',
-        status: 'PUBLISHED',
+        status: 'SUCCESS',
         externalId: `synthetic-${randomUUID()}`,
         remoteEventId: 42,
         payloadHash: 'a'.repeat(64),
@@ -521,7 +611,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
         approvedRevisionId: assessment.id,
         publishRevision: 1,
         operation: 'CREATE',
-        status: 'PUBLISHED',
+        status: 'SUCCESS',
         externalId: `synthetic-${randomUUID()}`,
         remoteEventId: 123,
         payloadHash: publicationPayloadHash(payload),
@@ -585,11 +675,16 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
       await prisma.workoutPublication.findFirst({
         where: { userId: owner.userId, localWorkoutId: assessment.id },
       }),
-    ).toMatchObject({ status: 'PUBLISHED', remoteEventId: 123 })
-    await skipPrePlanAssessmentForGoal(owner, goal.id)
-    await startPrePlanAssessment(owner, { goalId: goal.id, restartSkipped: true })
-    const afterRestart = await getTrainingCalendar(owner, { date: '2090-01-01', view: 'week' }, now)
-    expect(afterRestart.days.flatMap((day) => day.workouts)).toContainEqual(
+    ).toMatchObject({ status: 'SUCCESS', remoteEventId: 123 })
+    await expect(skipPrePlanAssessmentForGoal(owner, goal.id)).rejects.toThrow(
+      /complete your easy assessment/i,
+    )
+    const afterRejectedSkip = await getTrainingCalendar(
+      owner,
+      { date: '2090-01-01', view: 'week' },
+      now,
+    )
+    expect(afterRejectedSkip.days.flatMap((day) => day.workouts)).toContainEqual(
       expect.objectContaining({ id: assessment.id, date: '2090-01-01', status: 'missed' }),
     )
   })
@@ -606,12 +701,14 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     })
     const skipped = await skipPrePlanAssessmentForGoal(owner, goal.id)
     expect(skipped.status).toBe('SKIPPED')
-    expect(await listPrePlanAssessmentStates(owner)).toContainEqual({
-      goalId: goal.id,
-      recorded: false,
-      pending: false,
-      skipped: true,
-    })
+    expect(await listPrePlanAssessmentStates(owner)).toContainEqual(
+      expect.objectContaining({
+        goalId: goal.id,
+        recorded: false,
+        pending: false,
+        skipped: true,
+      }),
+    )
     const setup = await openPlanExport(owner, { goalId: goal.id })
     const today = healthLocalDay(new Date().toISOString(), setup.constraints.timezone)
     const artifact = await issuePlanExport(owner, {
@@ -632,7 +729,9 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     const resumed = await startPrePlanAssessment(owner, { goalId: goal.id })
     expect(resumed.id).toBe(started.id)
     expect(
-      await prisma.goalAssessment.count({ where: { userId: owner.userId, goalId: goal.id } }),
+      await prisma.goalAssessment.count({
+        where: { userId: owner.userId, setup: { goalId: goal.id } },
+      }),
     ).toBe(1)
     expect(
       await prisma.workoutPublication.count({
@@ -682,11 +781,13 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
       },
     })
     await recordPrePlanAssessmentActivity(owner, assessment.id, activity.id)
-    expect(await listPrePlanAssessmentStates(owner)).toContainEqual({
-      goalId: goal.id,
-      recorded: true,
-      pending: false,
-    })
+    expect(await listPrePlanAssessmentStates(owner)).toContainEqual(
+      expect.objectContaining({
+        goalId: goal.id,
+        recorded: true,
+        pending: false,
+      }),
+    )
     const setup = await openPlanExport(owner, { goalId: goal.id })
     expect(setup.draftId).toBe(draft.id)
     await issuePlanExport(owner, selection)
@@ -746,6 +847,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
   })
 
   it('requires an owner-scoped current review before sending an assessment', async () => {
+    await startPrePlanAssessment(owner, { goalId })
     const assessment = await getPrePlanAssessment(owner, goalId)
     expect(assessment).not.toBeNull()
     if (!assessment) throw new Error('Assessment missing')
@@ -790,7 +892,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
   it('uses a run-walk alternative only for explicit beginner or continuous-running limits', async () => {
     const goal = await getGoal(owner, goalId)
     expect(goal.id).toBe(goalId)
-    await prisma.goalAssessment.deleteMany({ where: { userId: owner.userId, goalId } })
+    await prisma.goalAssessment.deleteMany({ where: { userId: owner.userId, setup: { goalId } } })
     await prisma.athleteProfile.upsert({
       where: { userId: owner.userId },
       create: { userId: owner.userId, runningBackground: 'new_runner' },
@@ -891,7 +993,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     expect(
       (await getIssuedPlanExport(owner, legacySettings.requestId)).trainingContext.prePlanAssessment
         ?.feedback,
-    ).toBeUndefined()
+    ).toMatchObject({ effort: 'hard', discomfort: true, stoppedEarly: true })
   })
 
   it('keeps contradictory activity data pending and allows a partial observation on retry', async () => {
@@ -1046,7 +1148,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     ).toBe(true)
   })
 
-  it('serializes concurrent recording and skipping of an assessment', async () => {
+  it('records a started assessment while rejecting a concurrent skip', async () => {
     const goal = await prisma.goal.create({
       data: {
         userId: owner.userId,
@@ -1076,10 +1178,62 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1)
     const saved = await getPrePlanAssessment(owner, goal.id)
-    expect(['READY_TO_PLAN', 'SKIPPED']).toContain(saved?.status)
-    expect(saved?.status === 'READY_TO_PLAN' ? saved.activityId : saved?.activityId === null).toBe(
-      saved?.status === 'READY_TO_PLAN' ? activity.id : true,
+    expect(saved).toMatchObject({ status: 'READY_TO_PLAN', activityId: activity.id })
+  })
+
+  it('retries unfinished plan deletion until Intervals removes its workout', async () => {
+    const provider = await publicationProviderFixture()
+    const nativeFetch = globalThis.fetch
+    vi.stubEnv('CREDENTIAL_ENCRYPTION_ACTIVE_VERSION', '1')
+    vi.stubEnv('CREDENTIAL_ENCRYPTION_KEY_V1', Buffer.alloc(32, 11).toString('base64'))
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith('https://intervals.icu/')
+        ? provider.fetcher(input, init)
+        : nativeFetch(input, init),
     )
+    try {
+      const key = `assessment-${randomUUID()}`
+      await saveProviderApiKey(owner, 'INTERVALS', key)
+      const draft = await createPlanDraft(owner, { goalId })
+      const assessment = await startPrePlanAssessment(owner, { goalId, draftId: draft.id })
+      const preview = await previewPrePlanAssessmentPublication(owner, {
+        assessmentId: assessment.id,
+      })
+      await sendPrePlanAssessmentPublication(owner, {
+        planId: assessment.id,
+        expectedRevisionId: assessment.id,
+        workoutId: assessment.id,
+        reviewToken: preview.changes[0].reviewToken,
+        confirm: true,
+      })
+      expect(provider.events.get(key)?.size).toBe(1)
+      await prisma.goalAssessment.update({
+        where: { id: assessment.id },
+        data: { scheduledDate: new Date('2020-01-01T00:00:00Z') },
+      })
+      const command = { assessmentId: assessment.id, draftId: draft.id, confirm: true }
+      provider.control.rejectNextWrite = true
+      await expect(deleteAssessmentSetup(owner, command)).rejects.toThrow(/retry deleting/i)
+      expect(provider.events.get(key)?.size).toBe(1)
+      expect((await getPlansOverview(owner)).assessments).toContainEqual(
+        expect.objectContaining({ assessmentId: assessment.id, stage: 'deleting' }),
+      )
+      await expect(startPrePlanAssessment(owner, { goalId })).rejects.toThrow(/finish deleting/i)
+      await expect(createPlanDraft(owner, { goalId })).rejects.toThrow(/finish deleting/i)
+      await expect(deleteAssessmentSetup(other, command)).rejects.toThrow()
+      await prisma.goal.update({ where: { id: goalId }, data: { archived: true } })
+      expect((await getPlansOverview(owner)).assessments).toContainEqual(
+        expect.objectContaining({ assessmentId: assessment.id, stage: 'deleting' }),
+      )
+      await expect(deleteAssessmentSetup(owner, command)).resolves.toEqual({ draftId: draft.id })
+      expect(provider.events.get(key)?.size).toBe(0)
+      expect(await prisma.goalAssessment.findUnique({ where: { id: assessment.id } })).toBeNull()
+      expect(await prisma.planDraft.findUnique({ where: { id: draft.id } })).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+      await provider.close()
+    }
   })
 
   it('keeps a rejected remote cancellation actionable until Intervals confirms it', async () => {
@@ -1129,8 +1283,8 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
         reviewToken: change.reviewToken,
         confirm: true,
       })
-      expect(sent.status).toBe('PUBLISHED')
-      expect(provider.calls.some((call) => call.path.endsWith('/download.fit'))).toBe(true)
+      expect(sent.status).toBe('SUCCESS')
+      expect(provider.calls.some((call) => call.path.endsWith('/download.fit'))).toBe(false)
       expect(provider.events.get(key)?.size).toBe(1)
       const tomorrow = addHealthDays(assessment.scheduledDate.toISOString().slice(0, 10), 1)
       await reschedulePrePlanAssessment(athlete, assessment.id, tomorrow)
@@ -1145,8 +1299,15 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
         reviewToken: updatePreview.changes[0].reviewToken,
         confirm: true,
       })
-      expect(failedUpdate.status).toBe('UNCERTAIN')
-      await skipPrePlanAssessmentForGoal(athlete, goal.id)
+      expect(failedUpdate.status).toBe('FAILED')
+      await expect(skipPrePlanAssessmentForGoal(athlete, goal.id)).rejects.toThrow(
+        /complete your easy assessment/i,
+      )
+      // Exercise recovery of a skip saved by an older application version.
+      await prisma.goalAssessment.update({
+        where: { id: assessment.id },
+        data: { status: 'SKIPPED' },
+      })
       provider.control.rejectNextWrite = true
       await expect(
         cancelPrePlanAssessmentPublication(athlete, assessment.id),
@@ -1163,7 +1324,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
       ).rejects.toThrow('assessment cancellation is not confirmed')
       await expect(
         cancelPrePlanAssessmentPublication(athlete, assessment.id),
-      ).resolves.toMatchObject({ status: 'CANCELLED' })
+      ).resolves.toMatchObject({ status: 'SUCCESS' })
       expect(provider.events.get(key)?.size).toBe(0)
       await expect(issuePlanExport(athlete, exportCommand)).resolves.toMatchObject({
         requestId: expect.any(String),
@@ -1174,7 +1335,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
       await provider.close()
     }
   })
-  it('reschedules and shortens a missed assessment after reconciling its superseded write', async () => {
+  it('reschedules a missed assessment after reconciling its superseded write without shortening it', async () => {
     const user = await prisma.user.create({ data: { authSubject: `${prefix}-reconciled` } })
     const athlete = getOwnerContext({ id: user.id, role: 'USER', email: null })
     const goal = await prisma.goal.create({
@@ -1219,7 +1380,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
         reviewToken: preview.changes[0].reviewToken,
         confirm: true,
       })
-      expect(uncertain.status).toBe('UNCERTAIN')
+      expect(uncertain.status).toBe('FAILED')
       await prisma.planDraft.update({ where: { id: draft.id }, data: { maxSessionMinutes: 10 } })
       const recovery = await previewPrePlanAssessmentPublication(athlete, {
         assessmentId: assessment.id,
@@ -1232,7 +1393,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
         reviewToken: recovery.changes[0].reviewToken,
         confirm: true,
       })
-      expect(reconciled.status).toBe('SUPERSEDED')
+      expect(reconciled.status).toBe('FAILED')
       const receipt = await prisma.workoutPublication.findUniqueOrThrow({
         where: {
           userId_provider_localWorkoutId: {
@@ -1258,15 +1419,15 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
       }
       await expect(preparePrePlanAssessmentPublication(other, command, now)).rejects.toThrow()
       const saved = await preparePrePlanAssessmentPublication(athlete, command, now)
-      const updated = await startPrePlanAssessment(
-        athlete,
-        { goalId: goal.id, draftId: draft.id },
-        now,
-      )
-      expect(updated.id).toBe(saved.assessmentId)
+      await expect(
+        startPrePlanAssessment(athlete, { goalId: goal.id, draftId: draft.id }, now),
+      ).rejects.toThrow(/at least 20 minutes/)
+      const updated = await prisma.goalAssessment.findUniqueOrThrow({
+        where: { id: saved.assessmentId },
+      })
       expect(
         estimateWorkout(workoutDefinitionSchema.parse(updated.definition)).durationSeconds.max,
-      ).toBeLessThanOrEqual(600)
+      ).toBe(1200)
       expect(updated.result).toMatchObject({
         missedSessions: [expect.objectContaining({ id: assessment.id, date: originalDate })],
       })
@@ -1280,7 +1441,7 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
     }
   })
 
-  it('allows skipping after a first publication failure before any remote write', async () => {
+  it('keeps the assessment required after a publication failure before any remote write', async () => {
     const user = await prisma.user.create({ data: { authSubject: `${prefix}-offline` } })
     const athlete = getOwnerContext({ id: user.id, role: 'USER', email: null })
     const goal = await prisma.goal.create({
@@ -1304,11 +1465,13 @@ describe.skipIf(!enabled)('RUN-110 pre-plan assessment ownership and lifecycle',
       confirm: true,
     })
     expect(sent.status).toBe('FAILED')
-    await skipPrePlanAssessmentForGoal(athlete, goal.id)
-    await expect(cancelPrePlanAssessmentPublication(athlete, assessment.id)).resolves.toBeNull()
-    await expect(openPlanExport(athlete, { goalId: goal.id })).resolves.toMatchObject({
-      mode: 'initial',
-    })
+    await expect(skipPrePlanAssessmentForGoal(athlete, goal.id)).rejects.toThrow(
+      /complete your easy assessment/i,
+    )
+    await expect(cancelPrePlanAssessmentPublication(athlete, assessment.id)).rejects.toThrow()
+    await expect(openPlanExport(athlete, { goalId: goal.id })).rejects.toThrow(
+      /complete your easy assessment/i,
+    )
     expect(
       (await startPrePlanAssessment(athlete, { goalId: goal.id, restartSkipped: true })).status,
     ).toBe('PENDING')

@@ -1,6 +1,7 @@
 'use client'
 
 import { Button } from '@/components/ui/Button'
+import { Download } from 'lucide-react'
 
 export function RevisionSnapshot({
   json,
@@ -24,7 +25,8 @@ export function RevisionSnapshot({
         setTimeout(() => URL.revokeObjectURL(url), 1000)
       }}
     >
-      Download plan version
+      <Download size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
+      Download plan
     </Button>
   )
 }

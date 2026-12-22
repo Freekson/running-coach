@@ -291,7 +291,7 @@ it('does not add an assessment workout to a newly prepared full plan', async () 
 })
 
 it.each(['initial', 'refresh'] as const)(
-  'requires an explicit feedback opt-in for %s plans, including restored older settings',
+  'always includes feedback for %s plans, including restored older settings',
   async (mode) => {
     await act(async () =>
       root.render(
@@ -314,10 +314,10 @@ it.each(['initial', 'refresh'] as const)(
         />,
       ),
     )
-    expect(checkbox('Include saved workout effort').checked).toBe(false)
-    await preview()
-    expect(onPreview.mock.calls.at(-1)![0].consent.assessmentFeedback).toBe(false)
-    await click(checkbox('Include saved workout effort'))
+    expect(container.textContent).not.toContain('Include saved workout effort')
+    expect(container.textContent).toContain(
+      'saved workout effort, discomfort and stopped-early feedback',
+    )
     await preview()
     expect(onPreview.mock.calls.at(-1)![0].consent.assessmentFeedback).toBe(true)
   },
@@ -732,7 +732,7 @@ it('prepares and copies in one click while keeping technical data out of the def
   ]) {
     expect(container.querySelector(`[id="${id}"]`)).toBeNull()
   }
-  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(3)
+  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(2)
   expect(onPreview).not.toHaveBeenCalled()
   expect(container.querySelector('pre')).toBeNull()
   expect(container.querySelector('textarea')).toBeNull()

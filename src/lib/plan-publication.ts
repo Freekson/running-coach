@@ -23,6 +23,7 @@ export type RevisionPublicationPreview = {
     scheduledDate: string
     cancelled: boolean
     status: PublicationStatus | null
+    operation?: 'CREATE' | 'UPDATE' | 'RESCHEDULE' | 'CANCEL' | null
     fromEarlierRevision: boolean
     errorCode: string | null
     unavailableReason: PublicationUnavailableReason | null

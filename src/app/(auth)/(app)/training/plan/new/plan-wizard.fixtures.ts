@@ -4,10 +4,10 @@ import type { GoalRecord } from '@/lib/goals'
 import { defaultExportConsent, type ExportSetup } from '@/lib/plan-export'
 import type { PlanImportResult } from '@/lib/plan-import'
 import { estimateWorkout } from '@/lib/workout-estimate'
-import { exchangeRequestSchema, exchangeResponseSchema } from '@/schemas/plan-exchange.v1'
+import { exchangeRequestV2Schema, exchangeResponseSchema } from '@/schemas/plan-exchange.v1'
 import type { WizardState } from './wizard-state'
 
-const request = exchangeRequestSchema.parse(packet.request)
+const request = exchangeRequestV2Schema.parse(packet.request)
 const response = exchangeResponseSchema.parse(responseJson)
 export const wizardOwner = '00000000-0000-4000-8000-000000000900'
 export const wizardGoal: GoalRecord = {
@@ -32,10 +32,10 @@ export const wizardArtifact = {
     ...packet,
     request: {
       ...packet.request,
-      consent: { ...packet.request.consent, assessmentFeedback: false },
+      consent: { ...packet.request.consent, assessmentFeedback: true },
     },
   }),
-  prompt: `Follow this request package and return JSON: ${JSON.stringify({ ...packet, request: { ...packet.request, consent: { ...packet.request.consent, assessmentFeedback: false } } })}`,
+  prompt: `Follow this request package and return JSON: ${JSON.stringify({ ...packet, request: { ...packet.request, consent: { ...packet.request.consent, assessmentFeedback: true } } })}`,
   bytes: JSON.stringify(packet).length,
 }
 export const wizardSaved: WizardState = {
@@ -80,12 +80,12 @@ export const wizardPreview: Extract<PlanImportResult, { valid: true }> = {
       {
         id: 'abcdef012345abcdef012345',
         severity: 'warning',
-        code: 'limited_history',
+        code: 'duration_unknown',
         confidence: 'low',
         path: [],
         workoutIds: [],
-        message: 'Recorded history is incomplete. Review the proposed training load.',
-        evidence: { proposed: 1, observed: null, unit: 'sessions', window: response.detailWindow },
+        message: 'The selected session duration cannot be determined.',
+        evidence: { proposed: 0, observed: 3600, unit: 's', window: response.detailWindow },
       },
     ],
     review: {

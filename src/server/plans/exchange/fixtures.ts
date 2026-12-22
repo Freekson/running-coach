@@ -214,7 +214,6 @@ export function initialResponseFixture(): Omit<
         definition: structuredClone(definition),
       },
     ],
-    warnings: ['Recorded history may be incomplete. Explicit review is required.'],
   }
 }
 export function refreshFixture(
@@ -287,7 +286,6 @@ export function refreshResponseFixture(): Omit<
     draftVersion: response.draftVersion,
     macroPlan: response.macroPlan,
     detailWindow: response.detailWindow,
-    warnings: response.warnings,
     mode: 'refresh',
     baseRevisionId: fixtureId(301),
     baseRevisionNumber: 1,

@@ -11,6 +11,10 @@ import {
 } from './training-calendar'
 
 describe('date-only calendar arithmetic', () => {
+  it('defaults to month while preserving an explicitly selected week', () => {
+    expect(calendarQuerySchema.parse({}).view).toBe('month')
+    expect(calendarQuerySchema.parse({ view: 'week' }).view).toBe('week')
+  })
   it.each(['0000-01-01', '0099-01-15', '1899-12-31', '9999-12-31'])(
     'rejects unsupported calendar date %s before expanding a range',
     (date) => {

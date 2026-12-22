@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PlansOverview } from '@/lib/plans-overview'
 import type { LifecycleActions } from '@/lib/plan-lifecycle'
+import { calendarDefinition } from '@/components/training/TrainingCalendar/TrainingCalendar.fixtures'
+import type { PublicationActions } from '../training/plan/revision-publication'
+import { publicationPreviewFixture } from '../training/plan/revision-publication.fixtures'
 import { PlansScreen } from './plans-screen'
 import { PlanCard } from './plan-card'
 import { AthleteTimezoneProvider } from '@/lib/use-athlete-timezone'
@@ -26,6 +29,8 @@ let host: HTMLDivElement, root: Root
 const onDelete = vi.fn<LifecycleActions['onDelete']>()
 const onEnd = vi.fn<LifecycleActions['onEnd']>()
 const onCleanup = vi.fn<LifecycleActions['onCleanup']>()
+const onDeleteAssessment = vi.fn<LifecycleActions['onDeleteAssessment']>()
+const onRename = vi.fn<NonNullable<LifecycleActions['onRename']>>()
 const refresh = vi.fn()
 const plan: PlansOverview['plans'][number] = {
   id: 'plan',
@@ -37,7 +42,14 @@ const plan: PlansOverview['plans'][number] = {
   revisionId: 'revision',
   cleanup: 'kept',
   publication: 'unsent',
-  nextSession: { name: 'Easy run', date: '2027-01-02' },
+  nextSession: {
+    id: 'next-workout',
+    name: 'Easy run',
+    date: '2027-01-02',
+    timezone: 'UTC',
+    definition: { ...calendarDefinition, name: 'Easy run' },
+  },
+  progress: { completed: 2, total: 8 },
   revisionNumber: 2,
   detailWindow: { startDate: '2027-01-01', endDate: '2027-01-28' },
 }
@@ -66,6 +78,8 @@ beforeEach(() => {
   onDelete.mockReset().mockResolvedValue({ success: true })
   onEnd.mockReset().mockResolvedValue({ success: true })
   onCleanup.mockReset().mockResolvedValue({ success: true })
+  onDeleteAssessment.mockReset().mockResolvedValue({ success: true, draftId: draft.id })
+  onRename.mockReset().mockResolvedValue({ success: true })
   refresh.mockReset()
   notify.mockReset()
 })
@@ -81,21 +95,140 @@ async function render(
     plans: [plan],
     drafts: [draft],
   },
+  publicationActions?: PublicationActions,
+  publicationDisconnected = false,
 ) {
   await act(async () =>
     root.render(
       <PlansScreen
         data={{ assessments: [], ...data }}
         ownerId="owner"
-        actions={{ onDelete, onEnd, onCleanup }}
+        actions={{ onDelete, onEnd, onCleanup, onDeleteAssessment, onRename }}
         onChanged={refresh}
+        publicationActions={publicationActions}
+        publicationDisconnected={publicationDisconnected}
       />,
     ),
   )
 }
+
+it('renames a plan without changing its revision and permits restoring the default name', async () => {
+  await render({ plans: [{ ...plan, name: 'My plan' }], drafts: [] })
+  expect(host.querySelector('a[href="/training/plan/plan"]')?.textContent).toContain('My plan')
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Rename plan My plan"]')!.click(),
+  )
+  const dialog = host.querySelector('dialog[open]')!
+  const input = dialog.querySelector<HTMLInputElement>('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await button('Save name', dialog)
+  expect(onRename).toHaveBeenCalledWith({ planId: plan.id, name: '' })
+  expect(refresh).toHaveBeenCalled()
+})
+
+it('reviews the active plan publication and sends only after confirmation', async () => {
+  const change = {
+    ...publicationPreviewFixture.changes[0],
+    operation: 'CREATE' as const,
+    status: null,
+  }
+  const preview = {
+    ...publicationPreviewFixture,
+    planId: plan.id,
+    revisionId: plan.revisionId!,
+    workouts: [{ ...publicationPreviewFixture.workouts[0], status: null, unavailableReason: null }],
+    changes: [change],
+  }
+  const onPreview = vi
+    .fn()
+    .mockResolvedValueOnce({ success: true, value: preview })
+    .mockResolvedValue({
+      success: true,
+      value: {
+        ...preview,
+        workouts: [
+          {
+            ...preview.workouts[0],
+            status: 'SUCCESS',
+            operation: 'CREATE',
+            fromEarlierRevision: false,
+            cancelled: false,
+          },
+        ],
+        changes: [],
+      },
+    })
+  const onSend = vi.fn().mockResolvedValue({
+    success: true,
+    value: {
+      id: 'receipt',
+      localWorkoutId: change.workoutId,
+      approvedRevisionId: plan.revisionId,
+      publishRevision: 1,
+      operation: 'CREATE',
+      status: 'SUCCESS',
+      remoteEventId: 1,
+      attemptCount: 1,
+      errorCode: null,
+      publishedAt: null,
+      garminConnect: 'UNVERIFIED',
+      watch: 'UNVERIFIED',
+    },
+  })
+  await render({ plans: [plan], drafts: [] }, { onPreview, onSend })
+  const badge = host.querySelector('[role="status"].badge')!
+  expect(badge.textContent).toContain('Not published')
+  expect(badge.closest('footer')).toBeNull()
+  await button('Publish workouts')
+  expect(onPreview).toHaveBeenCalledWith({ planId: plan.id, expectedRevisionId: plan.revisionId })
+  expect(onSend).not.toHaveBeenCalled()
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('Review publication')
+  await button('Confirm and publish 1 change', dialog)
+  expect(onSend).toHaveBeenCalledWith(
+    expect.objectContaining({
+      planId: plan.id,
+      expectedRevisionId: plan.revisionId,
+      workoutId: change.workoutId,
+      confirm: true,
+    }),
+  )
+  expect(refresh).toHaveBeenCalled()
+  expect(badge.textContent).toContain('Published to Intervals.icu')
+})
+
+it('offers connection settings instead of publication when Intervals.icu is disconnected', async () => {
+  const actions = { onPreview: vi.fn(), onSend: vi.fn() }
+  await render({ plans: [plan], drafts: [] }, actions, true)
+  expect(host.querySelector('a[href="/settings#connections-heading"]')?.textContent).toContain(
+    'Connect Intervals.icu',
+  )
+  expect(actions.onSend).not.toHaveBeenCalled()
+})
+
+it('does not offer publication for an archived plan', async () => {
+  const actions = { onPreview: vi.fn(), onSend: vi.fn() }
+  await render({ plans: [{ ...plan, archived: true }], drafts: [] }, actions)
+  expect(host.textContent).not.toContain('Publish workouts')
+})
+
+it('shows a review action for a plan already sent to Intervals.icu', async () => {
+  const actions = { onPreview: vi.fn(), onSend: vi.fn() }
+  await render({ plans: [{ ...plan, publication: 'sent' }], drafts: [] }, actions)
+  expect(host.querySelector('[role="status"].badge')?.textContent).toContain(
+    'Published to Intervals.icu',
+  )
+  expect(host.textContent).toContain('Review changes')
+  expect(actions.onSend).not.toHaveBeenCalled()
+})
 async function button(name: string, scope: ParentNode = host) {
   const target = Array.from(scope.querySelectorAll<HTMLButtonElement>('button')).find(
-    (b) => b.textContent === name || b.getAttribute('aria-label') === name + ' for Synthetic goal',
+    (b) =>
+      b.textContent?.trim() === name ||
+      b.getAttribute('aria-label') === name + ' for Synthetic goal',
   )
   expect(target).toBeDefined()
   await act(async () => target!.click())
@@ -124,13 +257,55 @@ function browserCopy() {
 }
 
 const assessment: PlansOverview['assessments'][number] = {
+  assessmentId: 'assessment',
   goalId: 'goal',
   goalName: 'Synthetic goal',
   scheduledDate: '2027-01-02',
   datePassed: false,
+  durationSeconds: 1200,
+  publication: 'not_published',
   stage: 'scheduled',
   draftId: draft.id,
 }
+
+it('confirms and deletes an unfinished plan and its linked browser draft', async () => {
+  const raw = browserCopy()
+  localStorage.setItem(wizardDraftStorageKey('owner', draft.id, draft.version), raw)
+  await render({ plans: [], drafts: [draft], assessments: [assessment] })
+  await button('Delete plan')
+  const dialog = host.querySelector('dialog')!
+  expect(dialog.textContent).toContain('removed from Intervals.icu')
+  expect(dialog.textContent).toContain('Your goal and recorded activities will remain')
+  expect(onDeleteAssessment).not.toHaveBeenCalled()
+  await button('Delete plan', dialog)
+  expect(onDeleteAssessment).toHaveBeenCalledWith({
+    assessmentId: 'assessment',
+    draftId: draft.id,
+    confirm: true,
+  })
+  expect(host.textContent).not.toContain('Assessment scheduled')
+  expect(localStorage.getItem(wizardDraftStorageKey('owner', draft.id, draft.version))).toBeNull()
+  expect(localStorage.getItem(deletedDraftKey('owner', draft.id))).toBe('deleted')
+  expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('keeps the plan available for retry when deleting the remote workout fails', async () => {
+  onDeleteAssessment.mockResolvedValueOnce({ success: false, error: 'Retry deleting the plan.' })
+  await render({ plans: [], drafts: [draft], assessments: [assessment] })
+  await button('Delete plan')
+  await button('Delete plan', host.querySelector('dialog')!)
+  expect(host.textContent).toContain('Assessment scheduled')
+  expect(notify).toHaveBeenCalledWith('error', 'Retry deleting the plan.')
+  expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('offers a retry for a plan whose deletion is pending', async () => {
+  await render({ plans: [], drafts: [draft], assessments: [{ ...assessment, stage: 'deleting' }] })
+  expect(host.textContent).toContain('Deletion needs attention')
+  expect(host.textContent).not.toContain('Continue assessment')
+  await button('Retry deletion')
+  expect(host.querySelector('dialog')?.textContent).toContain('Delete plan')
+})
 
 it('shows one in-progress assessment and keeps its linked draft and browser data recoverable', async () => {
   const raw = browserCopy()
@@ -138,11 +313,16 @@ it('shows one in-progress assessment and keeps its linked draft and browser data
   localStorage.setItem(wizardGoalStorageKey('owner', 'goal'), raw)
   localStorage.setItem(wizardDraftStorageKey('owner', draft.id, draft.version), raw)
   await render({ plans: [], drafts: [draft], assessments: [assessment] })
-  expect(host.textContent).toContain('Plans in progress')
+  expect(host.textContent).toContain('Current plan')
+  expect(host.textContent).toContain('Workout: 20 min')
+  expect(host.textContent).toContain('Not published')
+  expect(host.querySelector('section[aria-label="Next step"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="1 plans"]')).toBeNull()
+  expect(host.querySelector('a[href="/training/plan/new"]')).toBeNull()
   expect(host.textContent).toContain('Assessment scheduled')
   expect(host.textContent).not.toContain('No active plans')
   expect(
-    host.querySelector('a[href="/goals/goal/assessment?draftId=' + draft.id + '"]'),
+    host.querySelector('a[href="/training/assessment/assessment?draftId=' + draft.id + '"]'),
   ).not.toBeNull()
   await button('Drafts')
   expect(host.textContent).toContain('No drafts')
@@ -151,12 +331,61 @@ it('shows one in-progress assessment and keeps its linked draft and browser data
   expect(onDelete).not.toHaveBeenCalled()
 })
 
+it('shows the next workout and progress for a single current plan', async () => {
+  await render({ plans: [plan], drafts: [], assessments: [] })
+  expect(host.textContent).toContain('Current plan')
+  expect(host.querySelector('[aria-label="1 plans"]')).toBeNull()
+  const next = host.querySelector('section[aria-label="Next workout"]')!
+  expect(next.textContent).toContain('Easy run')
+  expect(next.textContent).toContain('Workouts completed')
+  expect(next.textContent).toContain('2 / 8')
+  const progress = next.querySelector<HTMLProgressElement>(
+    'progress[aria-label="Workouts completed in this schedule"]',
+  )!
+  expect(progress.value).toBe(2)
+  expect(progress.max).toBe(8)
+  expect(host.querySelector('a[aria-label="Cancel plan for Synthetic goal"]')).toBeNull()
+  expect(host.querySelector('button[aria-label="Cancel plan for Synthetic goal"]')).not.toBeNull()
+  expect(host.querySelector('h3 a[href="/training/plan/plan"]')?.textContent).toBe('Synthetic goal')
+  const trigger = next.querySelector<HTMLButtonElement>(
+    'button[aria-label="View Easy run details"]',
+  )!
+  expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+  await act(async () => trigger.click())
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('Easy run')
+  expect(dialog.textContent).toContain('Workout steps')
+  expect(dialog.textContent).toContain('Warm up')
+  expect(dialog.textContent).toContain('Jan 2, 2027')
+  await act(async () =>
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="Close dialog"]')!.click(),
+  )
+  expect(host.querySelector('dialog[open]')).toBeNull()
+})
+
+it('handles an empty upcoming schedule without inventing progress', async () => {
+  await render({ plans: [{ ...plan, nextSession: null, progress: null }], drafts: [] })
+  const next = host.querySelector('section[aria-label="Next workout"]')!
+  expect(next.textContent).toContain('No upcoming workout is available')
+  expect(next.querySelector('progress')).toBeNull()
+})
+
+it('keeps multiple older in-progress entries visible and counted', async () => {
+  await render({
+    plans: [],
+    drafts: [],
+    assessments: [assessment, { ...assessment, assessmentId: 'older' }],
+  })
+  expect(host.querySelectorAll('article')).toHaveLength(2)
+  expect(host.querySelector('[aria-label="2 plans"]')).not.toBeNull()
+})
+
 it('labels an overdue assessment as missed without prompting a move', async () => {
   await render({ plans: [], drafts: [], assessments: [{ ...assessment, datePassed: true }] })
   expect(host.textContent).toContain('Assessment missed')
   expect(host.textContent).not.toContain('Assessment scheduled')
   expect(host.textContent).not.toMatch(/reschedule|change the date/i)
-  expect(host.querySelector('a[href^="/goals/goal/assessment"]')).not.toBeNull()
+  expect(host.querySelector('a[href^="/training/assessment/assessment"]')).not.toBeNull()
 })
 
 it('keeps a goal-only browser draft available through the same assessment process', async () => {
@@ -186,6 +415,22 @@ it('offers recovery for a different goal-only browser copy instead of opening th
   expect(localStorage.getItem(wizardGoalStorageKey('owner', 'goal'))).toBe(older)
 })
 
+it('does not offer a separate fitness draft while its assessment is pending', async () => {
+  const current = JSON.stringify({ ...emptyWizard, purpose: 'RUNNING_FITNESS', text: 'current' })
+  const older = JSON.stringify({ ...emptyWizard, purpose: 'RUNNING_FITNESS', text: 'older' })
+  localStorage.setItem(wizardStorageKey('owner'), current)
+  localStorage.setItem(wizardGoalStorageKey('owner', ''), older)
+  await render({
+    plans: [],
+    drafts: [],
+    assessments: [{ ...assessment, goalId: null, draftId: null }],
+  })
+  await button('Drafts')
+  expect(host.textContent).toContain('Download draft')
+  expect(host.textContent).not.toContain('Continue draft')
+  expect(localStorage.getItem(wizardStorageKey('owner'))).toBe(current)
+})
+
 it.each([
   ['record', 'Record assessment', 'Record assessment'],
   ['needs_attention', 'Assessment needs attention', 'Review assessment'],
@@ -199,7 +444,7 @@ it.each([
   expect(link.getAttribute('href')).toBe(
     stage === 'ready'
       ? `/training/plan/new?goalId=goal&draftId=${draft.id}`
-      : `/goals/goal/assessment?draftId=${draft.id}`,
+      : `/training/assessment/assessment?draftId=${draft.id}`,
   )
 })
 
@@ -228,35 +473,32 @@ it('replaces the assessment card with the saved plan after approval', async () =
   expect(host.querySelector('a[href="/training/plan/plan"]')).not.toBeNull()
 })
 
-it('offers view, update, history and confirmed cancellation, with remote removal unchecked', async () => {
+it('offers confirmed cancellation with automatic remote removal', async () => {
   await render()
   expect(host.querySelector('[aria-label*="Complete plan"]')).toBeNull()
   expect(host.querySelector('a[aria-label="Update plan for Synthetic goal"]')).not.toBeNull()
-  expect(host.querySelector('a[aria-label="Plan history for Synthetic goal"]')).not.toBeNull()
+  expect(host.querySelector('a[aria-label="Plan history for Synthetic goal"]')).toBeNull()
   await button('Cancel plan')
   expect(onEnd).not.toHaveBeenCalled()
   const dialog = host.querySelector('dialog[open]')!
-  expect(dialog.textContent).toContain('Recorded activities and saved versions stay intact')
-  const checkbox = dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!
-  expect(checkbox.checked).toBe(false)
+  expect(dialog.textContent).toContain('published future workouts removed from Intervals.icu')
+  expect(dialog.querySelector('input[type=checkbox]')).toBeNull()
   await button('Cancel plan', dialog)
   expect(onEnd).toHaveBeenCalledWith({
     planId: 'plan',
     expectedRevisionId: 'revision',
     confirm: true,
-    removeRemoteWorkouts: false,
+    removeRemoteWorkouts: true,
     status: 'CANCELED',
   })
   expect(refresh).toHaveBeenCalledOnce()
 })
-it('submits remote cleanup only after explicit selection and retains failure for retry', async () => {
+it('retains cancellation failure for retry', async () => {
   onEnd.mockResolvedValue({ success: false, error: 'Reload Plans before trying again.' })
   await render()
   expect(host.textContent).not.toContain('Mark as completed')
-  expect(host.querySelector('article .badge')).toBeNull()
+  expect(host.querySelector('article .badge')?.textContent).toContain('Not published')
   await button('Cancel plan')
-  const checkbox = host.querySelector<HTMLInputElement>('dialog input[type=checkbox]')!
-  await act(async () => checkbox.click())
   await button('Cancel plan', host.querySelector('dialog')!)
   expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ removeRemoteWorkouts: true }))
   expect(notify).toHaveBeenCalledWith('error', 'Reload Plans before trying again.')
@@ -280,13 +522,17 @@ it('filters past outcomes, separates history, and never offers terminal update/p
         goalName: 'Canceled goal',
         status: 'CANCELED',
         endedAt: '2027-01-03T01:00:00Z',
-        cleanup: 'pending',
+        cleanup: 'finished',
       },
     ],
     drafts: [],
   })
   expect(host.textContent).not.toContain('Completed goal')
   await button('Past')
+  expect(host.textContent).not.toContain('Outcome')
+  expect(host.querySelector('#past-plan-status')?.getAttribute('aria-labelledby')).toContain(
+    'past-plan-status-label',
+  )
   expect(host.textContent).toContain('Completed goal')
   expect(host.textContent).toContain('Canceled goal')
   expect(host.textContent).not.toContain('Update plan')
@@ -294,15 +540,20 @@ it('filters past outcomes, separates history, and never offers terminal update/p
   expect(
     Array.from(host.querySelectorAll('button')).some((button) => button.textContent === 'Publish'),
   ).toBe(false)
-  expect(host.querySelector('a[aria-label^="Plan history"]')).not.toBeNull()
+  expect(host.querySelector('a[aria-label^="Plan history"]')).toBeNull()
   expect(host.textContent).toContain('Goal achieved from recorded activities')
   await act(async () => host.querySelector<HTMLButtonElement>('#past-plan-status')!.click())
   await button('Canceled', host.querySelector('[role=listbox]')!)
   expect(host.textContent).not.toContain('Completed goal')
   expect(host.textContent).toContain('Canceled goal')
-  await button('Retry remote cleanup')
-  expect(onCleanup).not.toHaveBeenCalled()
-  await button('Confirm remote cleanup', host.querySelector('dialog')!)
+})
+it('keeps an incomplete cancellation visible and retries without another confirmation', async () => {
+  await render({
+    plans: [{ ...plan, id: 'canceled', status: 'CANCELED', cleanup: 'pending' }],
+    drafts: [],
+  })
+  expect(host.querySelector('a[href="/training/plan/new"]')).toBeNull()
+  await button('Retry cancellation')
   expect(onCleanup).toHaveBeenCalledWith({
     planId: 'canceled',
     expectedRevisionId: 'revision',
@@ -444,7 +695,9 @@ it('shows cancellation in the athlete zone across the year boundary without chan
       </AthleteTimezoneProvider>,
     ),
   )
-  expect(host.querySelector('time')?.textContent).toBe('Jan 1, 2027, 00:30')
+  expect(host.querySelector(`time[datetime="${ended.endedAt}"]`)?.textContent).toBe(
+    'Jan 1, 2027, 00:30',
+  )
   expect(host.textContent).toContain('Jan 28, 2027')
   expect(ended.endedAt).toBe('2026-12-31T23:30:00Z')
 })

@@ -57,6 +57,26 @@ it('recovers only the selected saved draft without another approval', async () =
   expect(localStorage.getItem(wizardStorageKey(wizardOwner))).toBeNull()
 })
 
+it('checks a fitness-plan approval using a null goal and preserves explicit save recovery', async () => {
+  localStorage.setItem(
+    wizardStorageKey(wizardOwner),
+    JSON.stringify({ ...wizardSaved, goalId: '', purpose: 'RUNNING_FITNESS', step: 3 }),
+  )
+  mocks.recover.mockResolvedValue({
+    success: true,
+    value: { approved: true, planId: 'fitness', revisionId: 'revision', revisionNumber: 1 },
+  })
+  await act(async () =>
+    root.render(<DraftApprovalRecovery ownerId={wizardOwner} draftId={wizardSetup.draftId} />),
+  )
+  await act(async () => host.querySelector('button')!.click())
+  expect(mocks.recover).toHaveBeenCalledWith(
+    { goalId: null, draftId: wizardSetup.draftId, requestId: wizardArtifact.requestId },
+    wizardSaved.text,
+  )
+  expect(mocks.replace).toHaveBeenCalledWith('/training/plan/fitness?notice=training-plan-saved')
+})
+
 it('does not redirect or delete the response if the receipt belongs to a different plan', async () => {
   mocks.recover.mockResolvedValue({
     success: true,

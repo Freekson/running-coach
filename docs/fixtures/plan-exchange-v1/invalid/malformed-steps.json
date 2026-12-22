@@ -31,8 +31,7 @@
           "steps": []
         }
       }
-    ],
-    "warnings": ["Recorded history may be incomplete. Explicit review is required."]
+    ]
   },
   "expectedPath": "workouts.0.definition.steps"
 }

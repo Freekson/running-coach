@@ -5,21 +5,27 @@ saved goal, full macro strategy, manual ChatGPT exchange, immutable revisions an
 separate Intervals.icu publication remain the same workflow. There is no scheduled
 sync, automatic proposal, approval or publication.
 
+The pre-plan assessment belongs to a `PlanSetup`, which owns the selected goal and
+is associated with the draft once it is opened. The assessment is identified by
+its own ID at `/training/assessment/<assessment-id>`; legacy goal URLs redirect to
+the latest owned assessment. Approval uses the assessment from that specific draft,
+not an earlier plan merely sharing the same goal. All lookups remain owner-scoped.
+
 ## Selection and product policy
 
 RUN-97 feasibility gates run before assessment selection and again at import and
 approval. Missing Garmin records mean unknown current evidence, not a novice.
-Adequate recent evidence skips the assessment: at least three runs, sufficient
-import coverage, at least one weekly run, runs across at least two recent weeks,
-and a run within 14 days. For a returning runner, a known recent/older volume ratio
-below 0.5 also warrants caution. These combined thresholds are versioned product
-heuristics, not clinical cutoffs or a validated fitness score. Old callers without
-the additional recency/consistency fields retain their previous behavior.
+A recorded activity within the last 14 local calendar days avoids a new assessment,
+regardless of its sport or which plan an earlier assessment belonged to. When there
+is no recorded activity in that period, the app requests the assessment. Missing
+records are not proof of inactivity; the 14-day window is a product choice, not a
+clinical cutoff or a validated fitness score. Limited running history can still
+lower confidence and other goal feasibility checks continue to apply.
 
-When useful, the athlete may include or skip the assessment. Another pending
-assessment on an active owned plan prevents issuing a duplicate; the athlete can
-continue that plan or skip assessment in the new request. Adequate history cannot
-be overridden by sending an assessment flag directly to the server.
+Once started, the assessment must be completed and its activity recorded before
+creating a plan; a later skip request cannot change it. Another pending assessment
+prevents issuing a duplicate. Earlier saved skips remain valid. Adequate history
+cannot be overridden by sending an assessment flag directly to the server.
 
 `initial-assessment-v1` issues a controlled run-walk at conversational effort on
 the first available training day. Its total time is the smaller of 20 minutes and
@@ -28,6 +34,12 @@ The cap, timing proportions and data-quality thresholds are conservative product
 choices, not a prescribed medical protocol. The response must retain the exact
 issued workout ID, date and canonical definition as the first session. No numeric
 pace/HR zones, maximum-effort trial or physiological fitness estimate is issued.
+
+The current pre-plan assessment is a 20-minute easy session, with walking or
+stopping allowed whenever needed. It does not offer duration or ability controls.
+A linked draft with a shorter session limit must be updated to at least 20 minutes
+before starting it; the app does not silently shorten the workout. Existing
+assessment definitions and completed history are retained.
 
 The approach follows the general principles of comfortable, gradual run-walk
 activity, walking warm-up/cool-down and stopping when something feels wrong in
@@ -40,8 +52,12 @@ thresholds, reliable race predictions or exact personal zones.
 
 ## Results, feedback and privacy
 
-The athlete explicitly publishes, completes the session, selects Garmin Sync now
-and matches the stored Activity. Only owned RUNNING Garmin records from the
+The athlete explicitly publishes, completes the session, syncs Garmin activities
+on the assessment page, and chooses the matching stored Activity. Sync only runs
+the activities stream and refreshes the list after saved work, including partial
+results; it does not automatically select or record a run. A disconnected Garmin
+account is linked to Settings. If an initial activity import is required, the sync
+button shows a toast and opens the import section of Settings. Only owned RUNNING Garmin records from the
 current verified Garmin account can support refinement, including retained records
 after disconnect. A manual completion marker alone is not evidence.
 
@@ -59,10 +75,11 @@ match never transfers old feedback onto another Activity. Terminal or historical
 versions expose results read-only and disallow mutation. Account archives include
 the owner's answers; deleting an Activity/workout/account cascades its feedback.
 
-AI export excludes feedback by default. The separate explicit feedback consent
-controls those fields; objective observations, quality, evidence IDs and confidence
-do not encode the excluded answers. Existing activity-metric, HR and lap consent
-also applies. Private feedback can still constrain the server's approval safety
+New AI requests include available saved workout effort, discomfort and early-stop
+feedback as part of the core training context. Issued requests remain immutable;
+legacy requests that excluded feedback retain their original content and are
+reissued before reuse in the current wizard. Existing activity-metric, HR and lap
+choices still apply independently. Feedback also constrains server approval safety
 checks. No diagnosis is inferred. Concerning reported symptoms receive cautious
 copy; incomplete sensor data alone is not presented as a medical concern.
 

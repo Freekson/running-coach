@@ -3,17 +3,10 @@ vi.mock('@/lib/use-athlete-timezone', () => ({ useAthleteTimezone: () => 'Asia/T
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-const router = vi.hoisted(() => ({ push: vi.fn() }))
-vi.mock('next/navigation', () => ({ useRouter: () => router }))
 vi.mock('@/lib/use-browser-locale', () => ({ useBrowserLocale: () => 'en-GB' }))
 import { PlanHistoryScreen } from './plan-history-screen'
 import { PlanHistoryRoute } from './plan-history-route'
-import {
-  currentVersionId,
-  historyFixture,
-  historicalFixture,
-  oldVersionId,
-} from './plan-history.fixtures'
+import { currentVersionId, historyFixture, historicalFixture } from './plan-history.fixtures'
 
 let host: HTMLDivElement, root: Root
 beforeEach(() => {
@@ -62,7 +55,7 @@ it('distinguishes adaptive estimates, confirmed events and dated workouts', asyn
       constraints: { ...historyFixture.revision.constraints, eventDate: '2027-03-21' },
     },
   }
-  await act(async () => root.render(<PlanHistoryScreen data={data} onSelectVersion={vi.fn()} />))
+  await act(async () => root.render(<PlanHistoryScreen data={data} />))
   expect(host.textContent).toContain('Estimated horizon')
   expect(host.textContent).toContain('Estimate unavailable')
   expect(host.textContent).toContain('Confirmed event21 Mar 2027')
@@ -79,7 +72,6 @@ it('distinguishes adaptive estimates, confirmed events and dated workouts', asyn
             macroPlan: { ...macroPlan, estimatedHorizon: { minWeeks: 12, maxWeeks: 18 } },
           },
         }}
-        onSelectVersion={vi.fn()}
       />,
     ),
   )
@@ -87,12 +79,11 @@ it('distinguishes adaptive estimates, confirmed events and dated workouts', asyn
 })
 
 it('shows readable local version dates, phases and collapsed narrative without raw identifiers or JSON', async () => {
-  await act(async () =>
-    root.render(<PlanHistoryScreen data={historyFixture} onSelectVersion={vi.fn()} />),
-  )
-  expect(host.querySelector('h1')?.textContent).toBe('Plan history')
+  await act(async () => root.render(<PlanHistoryScreen data={historyFixture} />))
+  expect(host.querySelector('h1')?.textContent).toBe('Training plan')
   expect(host.querySelector('time')?.textContent).toBe('16 Nov 2026, 08:30')
-  expect(host.textContent).toContain('Version 2 (current)')
+  expect(host.textContent).toContain('Version 2')
+  expect(host.querySelector('#plan-version')).toBeNull()
   expect(host.textContent).toContain('3 sessions/week')
   expect(host.querySelector('[aria-labelledby="saved-plan-phases"] ol')).not.toBeNull()
   const strategy = [...host.querySelectorAll('details')].find(
@@ -110,23 +101,35 @@ it('shows readable local version dates, phases and collapsed narrative without r
     expect(host.textContent).not.toContain(raw)
 })
 
-it('only navigates to the selected saved version and resets the calendar to that version', async () => {
+it('shows the current plan without a version selector and retains read-only historical links', async () => {
   await act(async () => root.render(<PlanHistoryRoute data={historyFixture} />))
-  expect(router.push).not.toHaveBeenCalled()
-  await click(host.querySelector('#plan-version')!)
-  const options = host.querySelectorAll<HTMLElement>('[role="option"]')
-  await act(async () =>
-    options[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })),
-  )
-  expect(document.activeElement).toBe(options[1])
-  await click(options[1])
-  expect(router.push).toHaveBeenCalledWith(
-    `/training/plan/${historyFixture.planId}?revisionId=${oldVersionId}`,
-  )
+  expect(host.querySelector('#plan-version')).toBeNull()
+  expect(host.textContent).not.toContain('Plan version')
   await act(async () => root.render(<PlanHistoryRoute data={historicalFixture} />))
   expect(host.textContent).toContain('Historical version')
+  expect(
+    host.querySelector(`a[href="/training/plan/${historyFixture.planId}"]`)?.textContent,
+  ).toContain('View current plan')
   expect(host.querySelector('[aria-label="View Earlier saved easy run details"]')).not.toBeNull()
   expect(host.querySelector('a[href*="/refresh"]')).toBeNull()
+})
+
+it('groups publication and plan actions without publishing automatically', async () => {
+  const publish = vi.fn()
+  await act(async () =>
+    root.render(
+      <PlanHistoryScreen
+        data={historyFixture}
+        publication={<button onClick={publish}>Publish workouts</button>}
+      />,
+    ),
+  )
+  const actions = host.querySelector('[aria-label="Plan actions"]')!
+  expect(actions.textContent).toContain('Publish to Intervals.icu')
+  expect(actions.textContent).toContain('Manage plan')
+  expect(actions.querySelector('a[href*="/refresh"]')?.textContent).toContain('Update plan')
+  expect(actions.textContent).toContain('Download plan')
+  expect(publish).not.toHaveBeenCalled()
 })
 
 it('allows reading historical session steps without exposing editing or publication', async () => {
@@ -136,7 +139,6 @@ it('allows reading historical session steps without exposing editing or publicat
     root.render(
       <PlanHistoryScreen
         data={historicalFixture}
-        onSelectVersion={vi.fn()}
         publication={<button onClick={publish}>Publish</button>}
       />,
     ),
@@ -150,18 +152,17 @@ it('allows reading historical session steps without exposing editing or publicat
   expect(historicalFixture).toEqual(before)
 })
 
-it('keeps version selection and download available when plan actions are not allowed', async () => {
+it('keeps the download available when plan actions are not allowed', async () => {
   await act(async () =>
     root.render(
       <PlanHistoryScreen
         data={{ ...historyFixture, canUpdate: false }}
-        onSelectVersion={vi.fn()}
         publication={<button>Publish</button>}
       />,
     ),
   )
-  expect(host.querySelector<HTMLButtonElement>('#plan-version')?.disabled).toBe(false)
-  expect(host.textContent).toContain('Download plan version')
+  expect(host.querySelector('#plan-version')).toBeNull()
+  expect(host.textContent).toContain('Download plan')
   expect(host.textContent).not.toContain('Update plan')
   expect(host.textContent).not.toContain('Publish')
 })
@@ -171,7 +172,6 @@ it('keeps publication outcomes inspectable on a terminal plan without offering a
     root.render(
       <PlanHistoryScreen
         data={{ ...historyFixture, canUpdate: false, outcome: 'Completed' }}
-        onSelectVersion={vi.fn()}
         publication={<button>Publish</button>}
         publicationHistory={
           <details>
@@ -206,14 +206,10 @@ it('downloads the exact selected snapshot only on request, without rendering it 
   ) {
     filename = this.download
   })
-  await act(async () =>
-    root.render(<PlanHistoryScreen data={historicalFixture} onSelectVersion={vi.fn()} />),
-  )
+  await act(async () => root.render(<PlanHistoryScreen data={historicalFixture} />))
   expect(createUrl).not.toHaveBeenCalled()
   await click(
-    [...host.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Download plan version',
-    )!,
+    [...host.querySelectorAll('button')].find((button) => button.textContent === 'Download plan')!,
   )
   expect(filename).toBe('training-plan-version-1.json')
   const json = await new Promise<string>((resolve) => {
@@ -223,16 +219,4 @@ it('downloads the exact selected snapshot only on request, without rendering it 
   })
   expect(json).toBe(historicalFixture.revision.downloadJson)
   expect(host.querySelector('textarea')).toBeNull()
-})
-
-it('disables version selection and snapshot actions while the next version is loading', async () => {
-  await act(async () =>
-    root.render(<PlanHistoryScreen data={historyFixture} onSelectVersion={vi.fn()} pending />),
-  )
-  expect(host.querySelector('main')?.getAttribute('aria-busy')).toBe('true')
-  expect(host.querySelector<HTMLButtonElement>('#plan-version')?.disabled).toBe(true)
-  const download = [...host.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Download plan version',
-  )!
-  expect(download.disabled).toBe(true)
 })

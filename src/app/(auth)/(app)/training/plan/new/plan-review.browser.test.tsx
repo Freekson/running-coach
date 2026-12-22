@@ -60,31 +60,47 @@ it('shows a compact overview, structured phases and a direct link to the shared 
   ])
     expect(host.textContent).not.toContain(raw)
 })
-it('keeps informational history notes collapsed without hiding significant load concerns', async () => {
+it('shows a fitness plan as ongoing rather than a fixed horizon', async () => {
+  await render({ goalName: 'Running fitness', ongoing: true })
+  const overview = host.querySelector('[aria-labelledby="plan-overview-heading"]')!
+  expect(overview.textContent).toContain('Running fitness')
+  expect(overview.textContent).toContain('Plan durationOngoing')
+  expect(overview.textContent).not.toContain('Estimated horizon')
+})
+it('does not display retired activity comparisons and shows an uncheckable time limit', async () => {
   const preview = structuredClone(wizardPreview.preview)
   preview.warnings.push(
-    ...(['distance_jump', 'duration_jump'] as const).map((code, i) => ({
+    ...(
+      [
+        'frequency_jump',
+        'distance_jump',
+        'duration_jump',
+        'long_distance',
+        'long_duration',
+        'dense_intervals',
+        'interval_spacing',
+        'limited_history',
+        'recorded_break',
+        'limited_intensity_evidence',
+        'interval_evidence_limited',
+        'pace_comparability',
+      ] as const
+    ).map((code, i) => ({
       ...preview.warnings[0],
-      id: `significant-${i}`,
+      id: `retired-${i}`,
       code,
-      evidence: {
-        ...preview.warnings[0].evidence,
-        proposed: 20000,
-        observed: 10000,
-        unit: 'm' as const,
-      },
+      message: 'Retired heuristic message',
     })),
   )
   await render({ preview, measurementSystem: 'IMPERIAL' })
   const concerns = host.querySelector('[aria-labelledby="plan-concerns-heading"]')!
   expect(concerns.querySelectorAll('h3')).toHaveLength(1)
-  expect(concerns.textContent).toContain('A larger weekly workload')
-  expect(concerns.textContent).toContain('12.4 mi')
-  const notes = [...host.querySelectorAll('details')].find(
-    (el) => el.querySelector('summary')?.textContent === 'Additional training notes',
-  )!
-  expect(notes.open).toBe(false)
-  expect(notes.textContent).toContain('Recent running history is limited')
+  expect(concerns.textContent).toContain('Check session duration')
+  expect(concerns.textContent).toContain('Session limit:')
+  expect(host.textContent).not.toContain('More running days')
+  expect(host.textContent).not.toContain('A larger weekly workload')
+  expect(host.textContent).not.toContain('Retired heuristic message')
+  expect(host.textContent).not.toContain('Additional training notes')
 })
 it('never silently discards an unrecognized future validation concern', () => {
   const warning = {
@@ -117,16 +133,13 @@ it('does not suggest assessment when evidence is adequate', async () => {
   await render()
   expect(host.textContent).not.toContain('Start with an easy assessment')
 })
-it('retains long imported notes behind disclosure and renders untrusted text literally', async () => {
+it('does not show legacy notes from an imported response', async () => {
   const preview = structuredClone(wizardPreview.preview)
-  preview.response.warnings = ['<script>private()</script> Long imported note']
+  preview.response.warnings = ['Legacy imported note']
   await render({ preview })
-  const notes = [...host.querySelectorAll('details')].find(
-    (el) => el.querySelector('summary')?.textContent === 'Notes from ChatGPT',
-  )!
-  expect(notes.open).toBe(false)
-  expect(notes.textContent).toContain('<script>private()</script>')
-  expect(host.querySelector('script')).toBeNull()
+  expect(host.textContent).not.toContain('Notes from ChatGPT')
+  expect(host.textContent).not.toContain('Additional training notes')
+  expect(host.textContent).not.toContain('Legacy imported note')
 })
 
 it('shows a compact proposed update and preserves the complete before/proposed comparison on request', async () => {

@@ -9,6 +9,10 @@ describe('redirect notifications', () => {
       tone: 'error',
       message: 'An invitation link is required to create an account.',
     })
+    expect(redirectNotice('assessment-recorded')).toEqual({
+      tone: 'success',
+      message: 'Assessment recorded',
+    })
     expect(redirectNotice('<script>alert(1)</script>')).toBeNull()
     expect(redirectNotice('__proto__')).toBeNull()
     expect(redirectNotice(null)).toBeNull()

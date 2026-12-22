@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, userEvent, waitFor, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime'
 import { ToastProvider } from '@/components/ui/Toast'
 import { PlanWizard, type PlanWizardProps } from './plan-wizard'
 import { PlanReview } from './plan-review'
@@ -45,9 +46,21 @@ const args: PlanWizardProps = {
 const meta = {
   decorators: [
     (Story) => (
-      <ToastProvider>
-        <Story />
-      </ToastProvider>
+      <AppRouterContext.Provider
+        value={{
+          back: fn(),
+          forward: fn(),
+          refresh: fn(),
+          push: fn(),
+          replace: fn(),
+          prefetch: fn(),
+          bfcacheId: 'plan-wizard-story',
+        }}
+      >
+        <ToastProvider>
+          <Story />
+        </ToastProvider>
+      </AppRouterContext.Provider>
     ),
   ],
   title: 'Training/Plan creation',
@@ -98,9 +111,8 @@ export const ResponseFileImport: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const input = canvas.getByLabelText('Response JSON file')
+    const input = canvas.getByLabelText<HTMLInputElement>('Response JSON file')
     const button = canvas.getByRole('button', { name: 'Continue' })
-    const paste = canvas.getByText('Paste JSON instead').closest('details')!
     const footer = canvasElement.querySelector('footer')!
     const file = new File([wizardSaved.text], 'training-plan.json', { type: 'application/json' })
     let finish!: (text: string) => void
@@ -116,7 +128,7 @@ export const ResponseFileImport: Story = {
     const buttonWidth = button.getBoundingClientRect().width
     await userEvent.upload(input, file)
     await expect(button).toHaveAttribute('aria-busy', 'true')
-    await expect(paste).not.toHaveAttribute('open')
+    await expect(canvas.queryByText('Paste JSON instead')).not.toBeInTheDocument()
     await expect(canvas.queryByText('Reading response file…')).not.toBeInTheDocument()
     await expect(
       Math.abs(footer.getBoundingClientRect().top - before.top),
@@ -128,7 +140,9 @@ export const ResponseFileImport: Story = {
     ).toBeLessThan(1)
     finish(wizardSaved.text)
     await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'))
-    await expect(paste).not.toHaveAttribute('open')
+    await expect(input.files?.[0]?.name).toBe('training-plan.json')
+    await expect(canvas.getByText('Selected file: training-plan.json')).toBeVisible()
+    await expect(canvas.queryByText('Paste JSON instead')).not.toBeInTheDocument()
     await waitFor(() => expect(canvas.getByText('Draft saved locally')).toBeVisible())
     await expect(
       Math.abs(footer.getBoundingClientRect().top - before.top),
@@ -350,15 +364,15 @@ const demandingPreview = structuredClone(wizardPreview.preview)
 demandingPreview.warnings.push({
   ...demandingPreview.warnings[0],
   id: 'fedcba987654fedcba987654',
-  code: 'distance_jump',
+  code: 'duration_unknown',
   evidence: {
-    proposed: 50000,
-    observed: 20000,
-    unit: 'm',
+    proposed: 0,
+    observed: 3600,
+    unit: 's',
     window: demandingPreview.response.detailWindow,
   },
 })
-export const SignificantLoadConcern: Story = {
+export const SessionDurationConcern: Story = {
   render: () => (
     <PlanReview
       preview={demandingPreview}

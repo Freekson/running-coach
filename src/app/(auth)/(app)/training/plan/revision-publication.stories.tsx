@@ -18,7 +18,7 @@ const args: ComponentProps<typeof RevisionPublication> = {
       approvedRevisionId: preview.revisionId,
       publishRevision: 2,
       operation: 'UPDATE',
-      status: 'PUBLISHED',
+      status: 'SUCCESS',
       remoteEventId: 1,
       attemptCount: 1,
       errorCode: null,
@@ -62,7 +62,7 @@ export const AssessmentReview: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await userEvent.click(canvas.getByRole('button', { name: /Publish workouts|Review changes/ }))
+    await userEvent.click(canvas.getByRole('button', { name: /Publish workout|Review changes/ }))
     await expect(canvas.getByRole('dialog', { name: 'Publish assessment' })).toBeInTheDocument()
   },
 }
@@ -115,7 +115,7 @@ export const Published: Story = {
         changes: [],
         workouts: preview.workouts.map((workout) => ({
           ...workout,
-          status: 'PUBLISHED',
+          status: 'SUCCESS',
           fromEarlierRevision: false,
         })),
       },
@@ -130,12 +130,12 @@ export const RetryPendingChanges: Story = {
         ...preview,
         workouts: preview.workouts.map((workout, index) => ({
           ...workout,
-          status: index === 0 ? 'QUEUED' : 'FAILED',
+          status: index === 0 ? 'PENDING' : 'FAILED',
           errorCode: index === 0 ? null : 'PERMISSION_REQUIRED',
         })),
         changes: preview.changes.map((change, index) => ({
           ...change,
-          status: index === 0 ? 'QUEUED' : 'FAILED',
+          status: index === 0 ? 'PENDING' : 'FAILED',
         })),
       },
     }),
@@ -169,7 +169,7 @@ export const ProtectedWorkoutRecovery: Story = {
         changes: [
           {
             ...preview.changes[0],
-            status: 'UNCERTAIN',
+            status: 'FAILED',
             recoveryOnly: true,
             recovery: { publicationId: '00000000-0000-4000-8000-000000000800', publishRevision: 1 },
           },

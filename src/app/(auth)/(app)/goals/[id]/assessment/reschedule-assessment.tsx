@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { CalendarDays } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { DateField } from '@/components/ui/DateField'
@@ -11,11 +11,9 @@ import styles from './assessment.module.scss'
 export function RescheduleAssessment({
   assessmentId,
   goalId,
-  children,
 }: {
   assessmentId: string
-  goalId: string
-  children?: ReactNode
+  goalId: string | null
 }) {
   const { date, savedDate, today, setDate, preparing, saveDate } = useAssessmentSchedule()
   const [feedback, setFeedback] = useState<{ error: boolean; message: string }>()
@@ -29,6 +27,7 @@ export function RescheduleAssessment({
             icon={CalendarDays}
             iconVariant="plain"
             title="Assessment date"
+            subtitle="The day you plan to complete the assessment."
             className={styles.rowHeading}
           />
           {past && <p role="status">Missed</p>}
@@ -47,7 +46,7 @@ export function RescheduleAssessment({
           className={date !== savedDate ? styles.dateFormChanged : undefined}
         >
           <input type="hidden" name="assessmentId" value={assessmentId} />
-          <input type="hidden" name="goalId" value={goalId} />
+          {goalId && <input type="hidden" name="goalId" value={goalId} />}
           <input type="hidden" name="scheduledDate" value={date} />
           <div className={styles.dateField}>
             <DateField
@@ -69,7 +68,6 @@ export function RescheduleAssessment({
           )}
         </form>
       </div>
-      {children}
     </section>
   )
 }

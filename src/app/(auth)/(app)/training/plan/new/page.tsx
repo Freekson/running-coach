@@ -5,7 +5,7 @@ import { getBrowserTimezone } from '@/server/athlete/browser-timezone'
 import { getOwnerContext } from '@/server/authorization/ownership'
 import { listGoals } from '@/server/goals/goals'
 import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
-import { listApprovedPlans } from '@/server/plans/refresh'
+import { getActiveTrainingPlan, listApprovedPlans } from '@/server/plans/refresh'
 import { readPlanDraftResume } from '@/server/plans/exchange/resume'
 import { listPrePlanAssessmentStates } from '@/server/plans/assessment/preplan'
 import { AccountUnavailable } from '../../../account-unavailable'
@@ -24,8 +24,8 @@ export default async function NewPlanPage({
   const owner = getOwnerContext(user)
   const browserTimezone = await getBrowserTimezone()
   const query = (await searchParams) ?? {}
-  const [goals, measurement, feasibility, approved, resume, assessments] = await Promise.allSettled(
-    [
+  const [goals, measurement, feasibility, approved, resume, assessments, activePlan] =
+    await Promise.allSettled([
       listGoals(owner),
       getMeasurementSystem(owner),
       readGoalFeasibilityContext(owner, undefined, { browserTimezone }),
@@ -34,18 +34,42 @@ export default async function NewPlanPage({
         ? Promise.resolve(undefined)
         : readPlanDraftResume(owner, {
             draftId: query.draftId,
-            goalId: query.goalId,
+            goalId: query.purpose === 'RUNNING_FITNESS' ? null : query.goalId,
             planId: null,
           }),
       listPrePlanAssessmentStates(owner),
-    ],
-  )
+      getActiveTrainingPlan(owner),
+    ])
   return (
     <AppShell
       user={user}
       measurementSystem={measurement.status === 'fulfilled' ? measurement.value : 'METRIC'}
     >
-      {resume.status === 'rejected' ? (
+      {activePlan.status === 'rejected' ? (
+        <main>
+          <Card>
+            <h1>Plan status unavailable</h1>
+            <p>Reload to check your active plan before continuing.</p>
+            <ButtonLink href="/training/plan/new">Try again</ButtonLink>
+          </Card>
+        </main>
+      ) : activePlan.value ? (
+        <main>
+          <Card>
+            <h1>
+              {activePlan.value.status === 'CANCELED'
+                ? 'Finish canceling your plan'
+                : 'You already have an active plan'}
+            </h1>
+            <p>
+              {activePlan.value.status === 'CANCELED'
+                ? 'Retry removing its workouts before creating another plan.'
+                : 'Cancel your current plan before creating another one.'}
+            </p>
+            <ButtonLink href="/plans">View your plan</ButtonLink>
+          </Card>
+        </main>
+      ) : resume.status === 'rejected' ? (
         <DraftUnavailable
           ownerId={user.id}
           draftId={typeof query.draftId === 'string' ? query.draftId : undefined}
@@ -73,6 +97,7 @@ export default async function NewPlanPage({
           <PlanWizardRoute
             ownerId={user.id}
             initialGoalId={typeof query.goalId === 'string' ? query.goalId : undefined}
+            initialPurpose={query.purpose === 'RUNNING_FITNESS' ? 'RUNNING_FITNESS' : undefined}
             resume={resume.value}
             approvedPlans={approved.value}
             goals={goals.value.filter((goal) => !goal.archived)}

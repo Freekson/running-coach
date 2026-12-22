@@ -42,12 +42,12 @@ export async function getOperationalSummary(): Promise<OperationalSummary | null
       }),
       prisma.workoutPublication.groupBy({
         by: ['errorCode'],
-        where: { status: { in: ['FAILED', 'UNCERTAIN', 'INTERRUPTED', 'SUPERSEDED'] } },
+        where: { status: 'FAILED' },
         _count: { _all: true },
       }),
       prisma.syncRun.count({ where: { status: 'RUNNING', startedAt: { lt: stalledBefore } } }),
       prisma.workoutPublication.count({
-        where: { status: { in: ['RUNNING', 'QUEUED'] }, updatedAt: { lt: stalledBefore } },
+        where: { status: { in: ['RUNNING', 'PENDING'] }, updatedAt: { lt: stalledBefore } },
       }),
     ])
     return {

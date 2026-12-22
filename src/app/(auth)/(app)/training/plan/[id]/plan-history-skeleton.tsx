@@ -5,13 +5,31 @@ import styles from '../plan-detail.module.scss'
 
 export function PlanHistorySkeleton() {
   return (
-    <SkeletonRegion as="main" label="Loading plan history" className={styles.screen}>
+    <SkeletonRegion as="main" label="Loading training plan" className={styles.screen}>
       <Skeleton shape="short" />
       <Skeleton shape="title" />
       <Skeleton />
-      <Card className={styles.card}>
-        <SkeletonFields count={1} />
-        <Skeleton shape="control" />
+      <Card className={`${styles.card} ${styles.planActions}`}>
+        <div className={styles.planActionRow}>
+          <div className={`${styles.planActionHeading} ${styles.planActionSkeleton}`}>
+            <Skeleton shape="short" />
+            <Skeleton />
+          </div>
+          <div className={styles.planActionControls}>
+            <Skeleton shape="action" />
+            <Skeleton shape="action" />
+          </div>
+        </div>
+        <div className={`${styles.planActionRow} ${styles.planActionDivider}`}>
+          <div className={`${styles.planActionHeading} ${styles.planActionSkeleton}`}>
+            <Skeleton shape="short" />
+            <Skeleton />
+          </div>
+          <div className={styles.planActionControls}>
+            <Skeleton shape="action" />
+            <Skeleton shape="action" />
+          </div>
+        </div>
       </Card>
       <Card className={styles.card}>
         <Skeleton shape="value" />

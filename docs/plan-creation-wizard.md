@@ -31,8 +31,8 @@ Open **Create plan** from `/plans`. The authenticated nested route
    context form or race/result/date/pace input in Step 2. Exact
    prompt/request inspection opens a dialog only on demand, including the manual
    copy fallback if clipboard access fails. Raw JSON, UUID/bytes and diagnostic
-   tables do not occupy the default screen. File upload is first; **Paste JSON
-   instead** opens the text fallback. Uploading only fills the response field.
+   tables do not occupy the default screen. Uploading the JSON file prepares the
+   response for review; the wizard does not accept pasted response text.
    **Continue** in the shared step footer
    performs owner-scoped schema, semantic, freshness and workload validation.
    Blocking errors show their paths and recovery guidance; repairable errors
@@ -47,8 +47,8 @@ Open **Create plan** from `/plans`. The authenticated nested route
 3. **Review & save (RUN-90):** a compact overview shows the goal, full-plan dates,
    saved weekly schedule and planned time in the first seven days. Structured
    phases keep their longer notes/strategy behind disclosure. The shared read-only
-   calendar opens canonical steps on click. Significant load concerns are grouped
-   in plain language; informational training notes and ChatGPT prose stay collapsed.
+   calendar opens canonical steps on click. The review highlights workouts whose
+   duration cannot be checked against a selected time limit; ChatGPT notes stay collapsed.
    One **Save training plan** click explicitly saves the immutable local revision
    and acknowledges only the warning IDs in that current review. If live server
    checks return new concerns, they are displayed and another deliberate click is

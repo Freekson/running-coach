@@ -136,7 +136,7 @@ beforeEach(() => {
   })
   tx.plannedWorkout.count.mockResolvedValue(0)
   tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
-    where.status?.in?.includes('PLAN_CREATED')
+    where.status?.in?.includes('READY_TO_PLAN') && where.status.in.includes('SKIPPED')
       ? {
           status: 'READY_TO_PLAN',
           timezone: 'Asia/Tokyo',

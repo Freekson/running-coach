@@ -19,7 +19,7 @@ export type PlanRefreshPreview = {
 }
 
 export const planImportCommandSchema = z.strictObject({
-  goalId: planUuidSchema,
+  goalId: planUuidSchema.nullable(),
   draftId: planUuidSchema,
   requestId: planUuidSchema,
   acknowledgedWarningIds: z

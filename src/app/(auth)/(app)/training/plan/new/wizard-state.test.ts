@@ -51,6 +51,16 @@ it('invalidates an old goal request when resuming an exact server draft after th
   expect(restored.text).toBe(wizardSaved.text)
 })
 
+it('restores the fitness purpose from the selected server draft even if browser data lacks it', () => {
+  const setup = wizardSaved.setup!
+  const exactKey = wizardDraftStorageKey(wizardOwner, setup.draftId, setup.version)
+  const saved = { ...wizardSaved, goalId: '', purpose: undefined }
+  const storage = { getItem: (key: string) => (key === exactKey ? JSON.stringify(saved) : null) }
+  const restored = readResumedWizard(storage, wizardOwner, { goalId: null, setup })
+  expect(restored.purpose).toBe('RUNNING_FITNESS')
+  expect(restored.text).toBe(saved.text)
+})
+
 it('reissues retired manual-context requests without losing schedule, consent, notes or response', () => {
   const state = {
     ...wizardSaved,
@@ -136,19 +146,35 @@ it('does not reuse cached core-excluded JSON even when the control metadata alre
   expect(restored.text).toBe(saved.text)
   expect(restored.step).toBe(2)
 })
-it('reissues a cached request that includes feedback without an explicit opt-in', () => {
+it('reissues a cached request that omitted feedback while preserving the response', () => {
   const saved = structuredClone(wizardSaved)
   saved.step = 3
   const exported = saved.exportState!
   const packet = JSON.parse(exported.result!.json)
-  packet.request.consent.assessmentFeedback = true
-  exported.consent.assessmentFeedback = true
+  packet.request.consent.assessmentFeedback = false
+  exported.consent.assessmentFeedback = false
   exported.result!.json = JSON.stringify(packet)
   exported.preparedRequest = { consent: exported.consent, artifact: exported.result! }
   const restored = readWizard({ getItem: () => JSON.stringify(saved) }, 'draft')
   expect(restored.exportState?.result).toBeUndefined()
   expect(restored.exportState?.preparedRequest).toBeUndefined()
-  expect(restored.exportState?.consent.assessmentFeedback).toBe(false)
+  expect(restored.exportState?.consent.assessmentFeedback).toBe(true)
+  expect(restored.text).toBe(saved.text)
+  expect(restored.step).toBe(2)
+})
+it('keeps an issued fitness request that already includes workout feedback', () => {
+  const saved = structuredClone(wizardSaved)
+  saved.goalId = ''
+  saved.purpose = 'RUNNING_FITNESS'
+  const artifact = saved.exportState!.result!
+  const packet = JSON.parse(artifact.json)
+  packet.request.schemaVersion = 3
+  packet.request.purpose = 'RUNNING_FITNESS'
+  packet.request.goal = null
+  artifact.json = JSON.stringify(packet)
+  const restored = readWizard({ getItem: () => JSON.stringify(saved) }, 'fitness')
+  expect(restored.exportState?.consent.assessmentFeedback).toBe(true)
+  expect(restored.exportState?.result?.requestId).toBe(artifact.requestId)
   expect(restored.text).toBe(saved.text)
 })
 it('isolates storage keys by account and handles corrupt or unavailable storage', () => {

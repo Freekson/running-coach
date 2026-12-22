@@ -132,6 +132,9 @@ vi.mock('next/navigation', () => ({ redirect, notFound }))
 vi.mock('../sign-out-button', () => ({ SignOutButton: () => null }))
 
 import AppLayout from './layout'
+import AppLoading from './loading'
+import TrainingLoading from './training/loading'
+import { PageLoading } from './page-loading'
 import AppPage from './page'
 import DashboardPage from './dashboard/dashboard-page'
 import DashboardLoading from './dashboard/dashboard-loading'
@@ -227,6 +230,18 @@ describe('authenticated / routes', () => {
       type: AppShell,
       props: { user: { id: 'user-a', role: 'USER' } },
     })
+  })
+
+  it('uses a neutral protected loading state for nested navigation', async () => {
+    getCurrentUser.mockResolvedValue({ id: 'user-a', role: 'USER', email: 'a@example.test' })
+    requestPath.mockReturnValue('/training/plan/new')
+    for (const loading of [AppLoading, TrainingLoading]) {
+      const result = await loading()
+      expect(result.type).toBe(AppShell)
+      expect(result.props.children.type).toBe(PageLoading)
+    }
+    expect(getDashboardActivityOverview).not.toHaveBeenCalled()
+    expect(getActivityHistory).not.toHaveBeenCalled()
   })
 
   it('shows the account unavailable state for a suspended user', async () => {

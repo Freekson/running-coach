@@ -72,7 +72,7 @@ export function buildImportProposal(
     w.scheduledDate >= response.detailWindow.startDate &&
     w.scheduledDate <= response.detailWindow.endDate
   const content: PlanContent = {
-    schemaVersion: response.schemaVersion,
+    schemaVersion: response.schemaVersion === 3 ? 2 : response.schemaVersion,
     // RUN-38 refreshes near-term detail. Withheld labels must never replace the saved strategy.
     macroPlan:
       response.mode === 'refresh' &&

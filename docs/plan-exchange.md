@@ -57,7 +57,7 @@ with two-space indentation and containing a single response object matching the
 existing schema. Both the copied prompt and package instructions require the same
 schemaVersion/requestId/mode/draftVersion correlation (and base revision for refresh),
 without introductory prose, Markdown fences, fragments or commentary. Clients that
-cannot attach a file are asked for JSON only; file upload and text paste use the same
+cannot attach a file are asked for JSON only so it can be saved and uploaded; file import uses the same
 untrusted-response validation, repair, stale/owner checks and explicit approval flow.
 
 `parsePlanRequestJson` accepts the bare request field. `parsePlanResponseJson`
@@ -74,9 +74,9 @@ Responses cover the entire
 macro horizon with contiguous ordered phases, while structured workouts remain
 within the allowed detail window. Local dates, unique IDs, allowed weekdays,
 calendar-week session counts and known time duration are checked. Distance or
-manual-lap steps do not establish a reliable maximum duration: instructions
-require uncertainty warnings and downstream RUN-36 review. These checks make no
-claim to validate physiology or automatically decide appropriate training load.
+manual-lap steps do not establish a reliable maximum duration. When a session
+time limit is set, server validation flags these steps for review. These checks
+make no claim to validate physiology or automatically decide appropriate training load.
 
 ## Recorded training evidence
 

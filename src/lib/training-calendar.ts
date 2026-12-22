@@ -12,7 +12,7 @@ const calendarDateSchema = localDateSchema.refine(
 )
 export const calendarQuerySchema = z.object({
   date: calendarDateSchema.optional(),
-  view: z.enum(['week', 'month']).default('week'),
+  view: z.enum(['week', 'month']).default('month'),
 })
 export type CalendarQuery = z.infer<typeof calendarQuerySchema>
 

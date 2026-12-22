@@ -83,6 +83,23 @@ it('allows uncertain or undated targets without warning acknowledgements or inve
   expect(button('Save goal').disabled).toBe(false)
   expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(0)
 })
+it('does not show a redundant message or suggest another assessment after recent activity', async () => {
+  await act(async () =>
+    root.render(
+      <GoalForm
+        initial={initial}
+        onSave={save}
+        onClose={() => {}}
+        feasibilityContext={{
+          ...unknownFeasibilityContext,
+          evidence: { ...unknownFeasibilityContext.evidence, daysSinceLastRecordedActivity: 1 },
+        }}
+      />,
+    ),
+  )
+  expect(host.textContent).not.toContain('Recent activity recorded')
+  expect(host.textContent).not.toContain('A short, easy assessment')
+})
 it.each(['unknown', 'new_runner', 'returning_runner', 'currently_training'] as const)(
   'blocks saving a 10-minute 5 km inline for %s, including an attempted form submission',
   async (background) => {

@@ -68,17 +68,20 @@ describe('app navigation', () => {
     },
   )
 
-  it.each(['/plans', '/training/plan/new', '/training/plan/refresh', '/training/plan/owned'])(
-    'highlights Plans and expands Training for %s',
-    (path) => {
-      usePathname.mockReturnValue(path)
-      const markup = renderToStaticMarkup(<AppNavigation role="USER" />)
-      expect(markup).toMatch(/href="\/plans"[^>]*aria-current="page"/)
-      expect(markup).not.toContain('/workouts')
-      expect(markup).not.toMatch(/href="\/training"[^>]*aria-current="page"/)
-      expect(markup).toContain('aria-expanded="true"')
-    },
-  )
+  it.each([
+    '/plans',
+    '/training/plan/new',
+    '/training/plan/refresh',
+    '/training/plan/owned',
+    '/training/assessment/owned',
+  ])('highlights Plans and expands Training for %s', (path) => {
+    usePathname.mockReturnValue(path)
+    const markup = renderToStaticMarkup(<AppNavigation role="USER" />)
+    expect(markup).toMatch(/href="\/plans"[^>]*aria-current="page"/)
+    expect(markup).not.toContain('/workouts')
+    expect(markup).not.toMatch(/href="\/training"[^>]*aria-current="page"/)
+    expect(markup).toContain('aria-expanded="true"')
+  })
 
   it('shows an email fallback and sign-out when the user has no name', () => {
     const markup = renderToStaticMarkup(
@@ -94,6 +97,21 @@ describe('app navigation', () => {
     expect(markup).toMatch(/aria-hidden="true">A<\/span>/)
     expect(markup).toContain('Sign out')
     expect(markup).toContain('<h1>Dashboard</h1>')
+  })
+
+  it('renders the sidebar and highlights Plans on the assessment page', () => {
+    usePathname.mockReturnValue('/training/assessment/owned')
+    const markup = renderToStaticMarkup(
+      <AppShell
+        user={{ id: 'user-a', role: 'USER', email: 'a@example.test' }}
+        measurementSystem="METRIC"
+      >
+        <main>Your easy assessment</main>
+      </AppShell>,
+    )
+    expect(markup).toContain('aria-label="App sidebar"')
+    expect(markup).toMatch(/href="\/plans"[^>]*aria-current="page"/)
+    expect(markup).toContain('Your easy assessment')
   })
 
   it('shows the user name and its initial without exposing email in the sidebar', () => {

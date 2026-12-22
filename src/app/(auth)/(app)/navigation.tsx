@@ -36,6 +36,11 @@ const desktopNavigation = () => window.matchMedia(desktopNavigationQuery).matche
 const serverNavigation = () => true
 
 function TrainingNavigation({ pathname }: { pathname: string }) {
+  const planPage =
+    pathname === '/plans' ||
+    pathname.startsWith('/plans/') ||
+    pathname.startsWith('/training/plan/') ||
+    pathname.startsWith('/training/assessment/')
   const active =
     pathname === '/plans' ||
     pathname.startsWith('/plans/') ||
@@ -107,11 +112,9 @@ function TrainingNavigation({ pathname }: { pathname: string }) {
                 aria-current={
                   (
                     href === '/plans'
-                      ? pathname === href || pathname.startsWith('/training/plan/')
+                      ? planPage
                       : href === '/training'
-                        ? pathname === href ||
-                          (pathname.startsWith(`${href}/`) &&
-                            !pathname.startsWith('/training/plan/'))
+                        ? pathname === href || (pathname.startsWith(`${href}/`) && !planPage)
                         : pathname === href || pathname.startsWith(`${href}/`)
                   )
                     ? 'page'

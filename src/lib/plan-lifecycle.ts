@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { planUuidSchema } from '@/schemas/plan-content.v1'
+import type { renamePlanSchema } from './plan-name'
 
 export const planStatusSchema = z.enum(['ACTIVE', 'COMPLETED', 'CANCELED'])
 export type PlanStatus = z.infer<typeof planStatusSchema>
@@ -20,9 +21,18 @@ export const planCleanupSchema = z.strictObject({
   expectedRevisionId: planUuidSchema,
   confirm: z.literal(true),
 })
+export const deleteAssessmentSchema = z.strictObject({
+  assessmentId: planUuidSchema,
+  draftId: planUuidSchema.nullable(),
+  confirm: z.literal(true),
+})
 export type LifecycleActions = {
+  onRename?: (input: z.input<typeof renamePlanSchema>) => Promise<LifecycleResult>
   onEnd: (input: z.infer<typeof endPlanSchema>) => Promise<LifecycleResult>
   onDelete: (input: z.infer<typeof deleteDraftSchema>) => Promise<LifecycleResult>
   onCleanup: (input: z.infer<typeof planCleanupSchema>) => Promise<LifecycleResult>
+  onDeleteAssessment: (
+    input: z.infer<typeof deleteAssessmentSchema>,
+  ) => Promise<{ success: true; draftId: string | null } | { success: false; error: string }>
 }
 export type LifecycleResult = { success: true } | { success: false; error: string }

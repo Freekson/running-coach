@@ -16,13 +16,13 @@
     font-size: var(--type-size-page);
   }
 
-  header {
+  > header {
     display: grid;
     gap: 0.5rem;
   }
 
-  header h1,
-  header p {
+  > header h1,
+  > header p {
     margin: 0;
   }
 
@@ -50,17 +50,61 @@
   }
 }
 
-.actions,
-.heading {
+.planActions {
+  gap: 0;
+}
+
+.planActionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--card-gap);
+  min-width: 0;
+}
+
+.planActionHeading {
+  flex: 1 1 18rem;
+}
+
+.planActionSkeleton {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.planActionControls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--action-gap);
   min-width: 0;
+  max-width: 100%;
 }
 
-.heading {
-  justify-content: space-between;
+.planActionMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
+  margin-bottom: var(--card-gap);
+}
+
+.planActionDivider {
+  margin-top: var(--card-padding);
+  padding-top: var(--card-padding);
+  border-top: 1px solid var(--color-border);
+}
+
+.planActions > p,
+.planActions > details {
+  margin-top: var(--card-gap);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
+  min-width: 0;
 }
 
 .actions > * {
@@ -86,6 +130,10 @@
 }
 
 @media (max-width: 40rem) {
+  .planActionControls {
+    width: 100%;
+  }
+
   .comparison {
     grid-template-columns: minmax(0, 1fr);
   }

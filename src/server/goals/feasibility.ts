@@ -8,6 +8,7 @@ import { goalTypeSchema, measurementWindowSchema } from '@/lib/goals'
 import { resolveAthleteTimezone } from '@/lib/plan-constraints'
 import {
   evaluateGoalFeasibility,
+  evaluateRunningFitnessReadiness,
   isConfirmedNovice,
   runningBackgroundSchema,
   type FeasibilityContext,
@@ -19,6 +20,7 @@ import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 import { addHealthDays } from '@/lib/health-history'
 import { readTrainingEvidence } from '@/server/plans/exchange/evidence'
 import { readStoredActivityCoverage } from '@/server/plans/exchange/stored-context'
+import { activityReadScope } from '@/server/activity/visibility'
 
 export class GoalFeasibilityError extends Error {
   constructor(public readonly assessment: GoalFeasibility) {
@@ -67,11 +69,19 @@ export async function readGoalFeasibilityContext(
   )
   const now = options.now ?? new Date()
   const coverage = await readStoredActivityCoverage(tx, owner, timezone, now)
-  const evidence = await readTrainingEvidence(
-    owner,
-    { now, timezone, coverage, includeHeartRate: true, includeLaps: true },
-    tx,
-  )
+  const scope = await activityReadScope(owner, tx)
+  const [evidence, lastActivity] = await Promise.all([
+    readTrainingEvidence(
+      owner,
+      { now, timezone, coverage, includeHeartRate: true, includeLaps: true },
+      tx,
+    ),
+    tx.activity.findFirst({
+      where: { AND: [scope, { startedAt: { lte: now } }] },
+      select: { startedAt: true },
+      orderBy: [{ startedAt: 'desc' }, { id: 'asc' }],
+    }),
+  ])
   const recent = evidence.recentRunSamples.filter(
     (run) => run.localDate >= evidence.recentTrainingSummary.rollingTotals[0].window.startDate,
   )
@@ -138,6 +148,13 @@ export async function readGoalFeasibilityContext(
         }),
       ).size,
       daysSinceLastRecordedRun: evidence.daysSinceLastRecordedRun.value,
+      daysSinceLastRecordedActivity: lastActivity
+        ? Math.round(
+            (Date.parse(healthLocalDay(now.toISOString(), timezone)) -
+              Date.parse(healthLocalDay(lastActivity.startedAt.toISOString(), timezone))) /
+              86400000,
+          )
+        : null,
       longestRunMeters: capacity.length
         ? Math.max(...capacity.map((run) => run.distance.value ?? 0))
         : null,
@@ -161,6 +178,15 @@ export async function assertGoalFeasible(
   const assessment = evaluateGoalFeasibility(goal, context)
   if (assessment.status === 'blocked') throw new GoalFeasibilityError(assessment)
   return { context, assessment }
+}
+
+export async function assessRunningFitness(
+  owner: OwnerContext,
+  tx: Prisma.TransactionClient,
+  options: Parameters<typeof readGoalFeasibilityContext>[2] = {},
+) {
+  const context = await readGoalFeasibilityContext(owner, tx, options)
+  return { context, assessment: evaluateRunningFitnessReadiness(context) }
 }
 
 export function assertFeasibleProgression(

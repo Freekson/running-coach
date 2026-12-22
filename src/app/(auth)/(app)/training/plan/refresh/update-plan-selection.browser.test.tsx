@@ -16,7 +16,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
 })
-it('uses one plan selector and version summary with explicit update and history actions', async () => {
+it('uses one plan selector and version summary with explicit update and plan actions', async () => {
   await act(async () => root.render(<UpdatePlanSelection plans={[refreshChoice]} />))
   expect(host.querySelector('h1')?.textContent).toBe('Update training plan')
   expect(host.querySelector('[aria-disabled="true"]')?.textContent).toBe('Update plan')
@@ -29,7 +29,7 @@ it('uses one plan selector and version summary with explicit update and history 
   )
   expect(
     [...host.querySelectorAll('a')]
-      .find((link) => link.textContent === 'View plan history')
+      .find((link) => link.textContent === 'View plan')
       ?.getAttribute('href'),
   ).toBe(`/training/plan/${refreshChoice.id}`)
   expect(host.textContent).not.toContain(refreshChoice.id)

@@ -1,7 +1,5 @@
 'use client'
 
-import { Skeleton, SkeletonFields, SkeletonRegion } from '@/components/ui/Skeleton'
-
 import { useEffect, useRef, useState } from 'react'
 import { CalendarDays, Copy, Download, FileJson, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
@@ -39,7 +37,7 @@ type Props = {
   allowEventDate?: boolean
   legacyTargetDate?: string | null
   blocked?: boolean
-  goalId: string
+  goalId: string | null
   goalName: string
   initialSetup?: ExportSetup
   stage?: 'all' | 'constraints' | 'exchange'
@@ -51,7 +49,7 @@ type Props = {
   onContinue?: (setup: ExportSetup) => void
   onInvalidate?: () => void
   onOpen: (input: {
-    goalId: string
+    goalId: string | null
     browserTimezone?: string
     createNewPlan?: boolean
   }) => Promise<Result<ExportSetup>>
@@ -118,9 +116,6 @@ export function PlanExportScreen({
   const [consent, setConsent] = useState<ExportConsent>(
     restored?.consent ?? { ...defaultExportConsent },
   )
-  const [feedbackConsentExplicit, setFeedbackConsentExplicit] = useState(
-    restored?.feedbackConsentExplicit ?? false,
-  )
   const [background, setBackground] = useState<ExportBackground>(
     restored?.background ?? {
       experience: initialSetup?.runningBackground ?? 'unknown',
@@ -152,7 +147,6 @@ export function PlanExportScreen({
     onStateChange?.({
       constraints,
       consent,
-      feedbackConsentExplicit,
       background,
       start,
       length,
@@ -164,7 +158,6 @@ export function PlanExportScreen({
   }, [
     constraints,
     consent,
-    feedbackConsentExplicit,
     background,
     start,
     length,
@@ -453,12 +446,6 @@ export function PlanExportScreen({
           <Button loading={pending} onClick={() => void open()}>
             Start request
           </Button>
-          {pending && (
-            <SkeletonRegion label="Preparing training setup">
-              <Skeleton shape="value" />
-              <SkeletonFields count={4} />
-            </SkeletonRegion>
-          )}
         </Card>
       ) : (
         <>
@@ -660,8 +647,8 @@ export function PlanExportScreen({
               <Card className={styles.paddedCard}>
                 <SectionHeading icon={FileJson} title="Request for ChatGPT" iconVariant="plain" />
                 <p className={styles.hint} aria-label="Selected data categories">
-                  Always includes your goal, training schedule, running background and available
-                  running history.
+                  Always includes your training focus, schedule, running background, available
+                  running history and saved workout effort, discomfort and stopped-early feedback.
                 </p>
                 <fieldset disabled={pending} className={styles.optionalHealth}>
                   <legend>
@@ -677,15 +664,6 @@ export function PlanExportScreen({
                     checked={consent.recovery}
                     onChange={(event) => {
                       changeConsent({ ...consent, recovery: event.target.checked })
-                    }}
-                  />
-                  <Checkbox
-                    label="Include saved workout effort, discomfort and stopped-early feedback"
-                    hint="Sensitive optional feedback is excluded from ChatGPT unless you select it here."
-                    checked={consent.assessmentFeedback ?? false}
-                    onChange={(event) => {
-                      setFeedbackConsentExplicit(true)
-                      changeConsent({ ...consent, assessmentFeedback: event.target.checked })
                     }}
                   />
                   <Checkbox

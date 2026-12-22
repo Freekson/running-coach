@@ -1,26 +1,51 @@
-import { useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, fn, userEvent, within } from 'storybook/test'
-import { PlanHistoryScreen, type PlanHistoryData } from './plan-history-screen'
-import { historyFixture, historicalFixture, oldVersionId } from './plan-history.fixtures'
+import { expect, userEvent, within } from 'storybook/test'
+import { ToastProvider } from '@/components/ui/Toast'
+import { PlanHistoryScreen } from './plan-history-screen'
+import { historyFixture, historicalFixture } from './plan-history.fixtures'
+import { RevisionPublication } from '../revision-publication'
+import { publicationPreviewFixture } from '../revision-publication.fixtures'
 
-function BrowsableHistory() {
-  const [data, setData] = useState<PlanHistoryData>(historyFixture)
-  return (
-    <PlanHistoryScreen
-      data={data}
-      onSelectVersion={(id) => setData(id === oldVersionId ? historicalFixture : historyFixture)}
-    />
-  )
+const preview = {
+  ...publicationPreviewFixture,
+  workouts: [{ ...publicationPreviewFixture.workouts[0], status: null, unavailableReason: null }],
+  changes: [
+    { ...publicationPreviewFixture.changes[0], operation: 'CREATE' as const, status: null },
+  ],
 }
+const publication = (
+  <RevisionPublication
+    planId={historyFixture.planId}
+    revisionId={historyFixture.revision.id}
+    initialPreview={preview}
+    primaryAction
+    onPreview={async () => ({ success: true, value: preview })}
+    onSend={async () => ({ success: false, error: 'Publication is disabled in this preview.' })}
+  />
+)
+
 const meta = {
-  title: 'Training/Plan history',
+  title: 'Training/Training plan',
   component: PlanHistoryScreen,
-  args: { data: historyFixture, onSelectVersion: fn() },
+  args: { data: historyFixture, publication },
+  decorators: [
+    (Story) => (
+      <ToastProvider>
+        <Story />
+      </ToastProvider>
+    ),
+  ],
 } satisfies Meta<typeof PlanHistoryScreen>
 export default meta
 type Story = StoryObj<typeof meta>
 export const Current: Story = {}
+export const ReviewPublication: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Publish workouts' }))
+    await expect(canvas.getByRole('dialog', { name: 'Review publication' })).toBeVisible()
+  },
+}
 export const Adaptive: Story = {
   args: {
     data: {
@@ -53,18 +78,6 @@ export const CompletedPlan: Story = {
 }
 export const CanceledPlan: Story = {
   args: { data: { ...historyFixture, canUpdate: false, outcome: 'Canceled' } },
-}
-export const VersionSelection: Story = {
-  render: () => <BrowsableHistory />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await userEvent.click(canvas.getByRole('button', { name: /Plan version/ }))
-    await userEvent.keyboard('{End}{Enter}')
-    await expect(canvas.getByText('Historical version')).toBeVisible()
-    await expect(
-      canvas.getByRole('button', { name: 'View Earlier saved easy run details' }),
-    ).toBeVisible()
-  },
 }
 export const Narrow: Story = {
   decorators: [

@@ -4,7 +4,11 @@ import { reportOperationalFailure } from '@/server/observability/events'
 import { randomUUID } from 'node:crypto'
 import { Prisma, type WorkoutPublication } from '@prisma/client'
 import { z } from 'zod'
-import { publicationStatusAt, publicationSummarySchema } from '@/lib/workout-publication'
+import {
+  isStalePublication,
+  publicationStatusAt,
+  publicationSummarySchema,
+} from '@/lib/workout-publication'
 import {
   ownerId,
   OwnedResourceNotFoundError,
@@ -19,11 +23,11 @@ import { preflightIntervalsPace } from './pace-preflight'
 import { IntervalsPaceError } from './pace-policy'
 import { IntervalsPaceConsentRequiredError } from './pace-consent'
 import { intervalsPaceConsentSchema } from '@/lib/intervals-pace-consent'
-import { assertIntervalsWorkoutExport } from './workout-export'
 import { intervalsPublicationClient, sameRemotePublication } from './publication-client'
 import {
   confirmedPublicationPayload,
   hasSettledSupersededIntent,
+  needsPublicationRecovery,
   publicationOperation,
 } from './publication-baseline'
 import {
@@ -126,16 +130,15 @@ export function createIntervalsPublicationService(
         // Repeated clicks reuse an active receipt, but a settled superseded intent
         // needs a fresh publication revision when its payload becomes current again.
         if (prior?.payloadHash === payloadHash && prior.approvedRevisionId === expectedRevisionId) {
-          if (prior.status !== 'SUPERSEDED') return summary(prior)
+          if (
+            !isStalePublication({ status: publicationStatusAt(prior), errorCode: prior.errorCode })
+          )
+            return summary(prior)
           if (!hasSettledSupersededIntent(prior)) throw new PublicationError('RECOVERY_REQUIRED')
         }
         if ((prior?.publishRevision ?? 0) !== expectedPublishRevision)
           throw new PublicationError('STALE_REVISION')
-        if (
-          prior?.leaseToken ||
-          prior?.status === 'UNCERTAIN' ||
-          (prior?.pendingWrite !== null && prior?.pendingWrite !== undefined)
-        )
+        if (prior && needsPublicationRecovery(prior))
           throw new PublicationError('RECOVERY_REQUIRED')
         const baseline = prior ? confirmedPublicationPayload(prior) : null
         const operation = publicationOperation(payload, baseline, prior)
@@ -145,7 +148,7 @@ export function createIntervalsPublicationService(
           payload: { ...payload },
           payloadHash,
           operation,
-          status: 'QUEUED',
+          status: 'PENDING',
           errorCode: null,
           publishedAt: null,
         }
@@ -189,14 +192,18 @@ export function createIntervalsPublicationService(
           throw new PublicationError('STALE_REVISION')
         if (
           !saved.pendingWrite &&
-          (['PUBLISHED', 'CANCELLED'].includes(saved.status) ||
-            (saved.status === 'SUPERSEDED' && !command.data.reconcileOnly))
+          (saved.status === 'SUCCESS' ||
+            (isStalePublication({
+              status: publicationStatusAt(saved),
+              errorCode: saved.errorCode,
+            }) &&
+              !command.data.reconcileOnly))
         )
           return saved
         if (saved.leaseExpiresAt && saved.leaseExpiresAt > now()) throw new PublicationError('BUSY')
         await tx.workoutPublicationAttempt.updateMany({
           where: { userId, publicationId: saved.id, finishedAt: null },
-          data: { status: 'INTERRUPTED', errorCode: 'RECOVERY_REQUIRED', finishedAt: now() },
+          data: { status: 'FAILED', errorCode: 'RECOVERY_REQUIRED', finishedAt: now() },
         })
         const claimed = await tx.workoutPublication.update({
           where: { id: saved.id },
@@ -233,8 +240,8 @@ export function createIntervalsPublicationService(
       ) {
         return prisma.$transaction(async (tx) => {
           if (verifyCurrent && !(await verifyCurrent(tx))) {
-            data = { ...data, status: 'SUPERSEDED', publishedAt: null, errorCode: 'STALE_REVISION' }
-            finish = { status: 'SUPERSEDED', errorCode: 'STALE_REVISION' }
+            data = { ...data, status: 'FAILED', publishedAt: null, errorCode: 'OBSOLETE_INTENT' }
+            finish = { status: 'FAILED', errorCode: 'OBSOLETE_INTENT' }
           }
           const saved = await tx.workoutPublication.updateMany({
             where: {
@@ -318,10 +325,10 @@ export function createIntervalsPublicationService(
               remote,
               publicationMapping(oldBaseline.data, row.externalId).event,
             )
-          const staleCode = verifiedOldBaseline ? 'STALE_BASELINE_VERIFIED' : 'STALE_REVISION'
+          const staleCode = verifiedOldBaseline ? 'OBSOLETE_BASELINE_VERIFIED' : 'OBSOLETE_INTENT'
           return checkpoint(
             {
-              status: 'SUPERSEDED',
+              status: 'FAILED',
               errorCode: staleCode,
               ...((
                 mapping ? remote && sameRemotePublication(remote, mapping.event) : remote === null
@@ -335,7 +342,7 @@ export function createIntervalsPublicationService(
                   ? { lastConfirmedPayload: { ...payload, cancelled: true } }
                   : {}),
             },
-            { status: 'SUPERSEDED', errorCode: staleCode },
+            { status: 'FAILED', errorCode: staleCode },
           )
         }
 
@@ -414,13 +421,8 @@ export function createIntervalsPublicationService(
         } else {
           if (!remote || !sameRemotePublication(remote, mapping.event))
             throw new PublicationError('REMOTE_CONFLICT')
-          try {
-            assertIntervalsWorkoutExport(payload.workout, await client.exportFit(remote.id))
-          } catch {
-            throw new PublicationError('EXPORT_UNVERIFIED')
-          }
         }
-        const status = payload.cancelled ? 'CANCELLED' : 'PUBLISHED'
+        const status = 'SUCCESS'
         return await checkpoint(
           {
             status,
@@ -462,23 +464,8 @@ export function createIntervalsPublicationService(
             ? error.code
             : 'PROVIDER_UNAVAILABLE'
         reportOperationalFailure('intervals_publish', code)
-        // An expired/interrupted runner is always uncertain, even before local code
-        // observed an HTTP result. Keep the intent and remote ID for manual recovery.
-        // Consent is requested before any calendar write. A previously known
-        // event or an earlier attempt does not make this particular call uncertain.
-        const status =
-          error instanceof IntervalsPaceConsentRequiredError &&
-          !mutationStarted &&
-          !pendingWrite &&
-          !row.pendingWrite
-            ? 'FAILED'
-            : mutationStarted ||
-                row.pendingWrite !== null ||
-                pendingWrite !== null ||
-                row.attemptCount > 1 ||
-                remoteEventId !== null
-              ? 'UNCERTAIN'
-              : 'FAILED'
+        // Keep pending write markers so retries can check a lost response safely.
+        const status = 'FAILED'
         const result = await checkpoint(
           { status, remoteEventId, errorCode: code },
           { status, errorCode: code },

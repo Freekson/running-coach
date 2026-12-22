@@ -30,7 +30,7 @@ function receiptFor(
     approvedRevisionId: preview.revisionId,
     publishRevision: 2,
     operation,
-    status: 'PUBLISHED',
+    status: 'SUCCESS',
     remoteEventId: 1,
     attemptCount: 1,
     errorCode: null,
@@ -74,6 +74,68 @@ async function openReview() {
   await render()
   await click(button('Review & publish'))
 }
+
+it('uses a singular publish label for an assessment and keeps the plan label plural', async () => {
+  const initialPreview = {
+    ...preview,
+    workouts: [{ ...preview.workouts[0], status: null, cancelled: false, unavailableReason: null }],
+    changes: [{ ...preview.changes[0], status: null, operation: 'CREATE' as const }],
+  }
+  await act(async () =>
+    root.render(
+      <RevisionPublication
+        {...actions}
+        planId={preview.planId}
+        revisionId={preview.revisionId}
+        initialPreview={initialPreview}
+        assessment
+      />,
+    ),
+  )
+  expect(button('Publish workout')).toBeDefined()
+  expect(button('Publish workouts')).toBeUndefined()
+  expect(actions.onSend).not.toHaveBeenCalled()
+  await act(async () =>
+    root.render(
+      <RevisionPublication
+        {...actions}
+        planId={preview.planId}
+        revisionId={preview.revisionId}
+        initialPreview={initialPreview}
+      />,
+    ),
+  )
+  expect(button('Publish workouts')).toBeDefined()
+  expect(host.querySelector('[role="status"].badge')?.textContent).toBe('Not published')
+})
+
+it('does not show a successful cancellation as a published workout', async () => {
+  await act(async () =>
+    root.render(
+      <RevisionPublication
+        {...actions}
+        planId={preview.planId}
+        revisionId={preview.revisionId}
+        initialPreview={{
+          ...preview,
+          changes: [],
+          workouts: [
+            {
+              ...preview.workouts[0],
+              status: 'SUCCESS',
+              operation: 'CANCEL',
+              cancelled: false,
+              fromEarlierRevision: false,
+              unavailableReason: null,
+            },
+          ],
+        }}
+      />,
+    ),
+  )
+  expect(host.textContent).toContain('Not published')
+  expect(host.textContent).not.toContain('Published to Intervals.icu')
+})
 
 it('prepares the assessment date before a concise review and publishes only after confirmation', async () => {
   const beforeReview = vi.fn().mockResolvedValue({ success: true })
@@ -233,7 +295,7 @@ it('reviews six new workouts in one confirmation without workout step renderers'
 it('stops the batch on an uncertain receipt and asks to check it before sending more', async () => {
   const uncertain = {
     ...preview.changes[0],
-    status: 'UNCERTAIN' as const,
+    status: 'FAILED' as const,
     recovery: { publicationId: 'receipt', publishRevision: 1 },
   }
   actions.onPreview = vi
@@ -245,7 +307,7 @@ it('stops the batch on an uncertain receipt and asks to check it before sending 
     })
   actions.onSend = vi.fn().mockResolvedValue({
     success: true,
-    value: { ...receiptFor(uncertain.workoutId, uncertain.operation), status: 'UNCERTAIN' },
+    value: { ...receiptFor(uncertain.workoutId, uncertain.operation), status: 'FAILED' },
   })
   await openReview()
   await click(button('Confirm and publish 3 changes'))
@@ -315,7 +377,7 @@ it('offers retry for failed receipts and keeps the review explicit', async () =>
 it('checks later recoveries even if the first remains uncertain and allows a separate review of other changes', async () => {
   const recoveries = preview.changes.slice(0, 2).map((change, index) => ({
     ...change,
-    status: 'UNCERTAIN' as const,
+    status: 'FAILED' as const,
     recovery: { publicationId: `receipt-${index}`, publishRevision: 1 },
   }))
   const otherChange = preview.changes[2]
@@ -331,7 +393,7 @@ it('checks later recoveries even if the first remains uncertain and allows a sep
     success: true,
     value: {
       ...receiptFor(workoutId, 'UPDATE'),
-      status: workoutId === recoveries[0].workoutId ? 'UNCERTAIN' : 'PUBLISHED',
+      status: workoutId === recoveries[0].workoutId ? 'FAILED' : 'SUCCESS',
     },
   }))
   await openReview()
@@ -552,7 +614,7 @@ it('reconciles recovery first, then requires a separate confirmation for remaini
   const change = preview.changes[0]
   const recoveryChange = {
     ...change,
-    status: 'UNCERTAIN' as const,
+    status: 'FAILED' as const,
     recovery: { publicationId: 'receipt', publishRevision: 1 },
   }
   actions.onPreview = vi
@@ -574,7 +636,7 @@ it('allows recovery alone for protected workouts and does not queue their prescr
   const change = preview.changes[0]
   const recoveryOnly = {
     ...change,
-    status: 'UNCERTAIN' as const,
+    status: 'FAILED' as const,
     recoveryOnly: true as const,
     recovery: { publicationId: 'receipt', publishRevision: 1 },
   }
@@ -584,7 +646,11 @@ it('allows recovery alone for protected workouts and does not queue their prescr
     .mockResolvedValue({ success: true, value: { ...preview, changes: [] } })
   actions.onSend = vi.fn().mockResolvedValue({
     success: true,
-    value: { ...receiptFor(change.workoutId, change.operation), status: 'SUPERSEDED' },
+    value: {
+      ...receiptFor(change.workoutId, change.operation),
+      status: 'FAILED',
+      errorCode: 'OBSOLETE_INTENT',
+    },
   })
   await openReview()
   expect(host.textContent).toContain('Publication status needs checking')

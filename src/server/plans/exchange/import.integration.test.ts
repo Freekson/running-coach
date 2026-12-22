@@ -644,11 +644,14 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     expect(await state(next.draft.id)).toEqual(before)
   })
   it('blocks a new initial wizard while preserving the active plan history', async () => {
+    const initial = await scenario()
+    const initialCommand = await approvalCommand(initial)
     const s = await refreshScenario()
     const before = await prisma.planRevision.findUniqueOrThrow({
       where: { id: s.revision.id },
       include: { workouts: true },
     })
+    const initialBefore = await state(initial.draft.id)
     await expect(
       openPlanExport(
         owner,
@@ -666,15 +669,16 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       (await prisma.trainingPlan.findUniqueOrThrow({ where: { id: s.revision.planId } }))
         .currentRevisionId,
     ).toBe(s.revision.id)
+    await expect(
+      approvePlanImport(owner, initialCommand, JSON.stringify(initial.response)),
+    ).rejects.toThrow(/active plan/i)
+    expect(await state(initial.draft.id)).toEqual(initialBefore)
     expect(
-      (
-        await approvePlanImport(
-          owner,
-          { ...s.command, approve: true, acknowledgedWarningIds: [] },
-          JSON.stringify(s.response),
-        )
-      ).approved,
-    ).toBe(false)
+      await prisma.planRevision.findUniqueOrThrow({
+        where: { id: s.revision.id },
+        include: { workouts: true },
+      }),
+    ).toEqual(before)
   })
   it('RUN-37 concurrent approvals create exactly one revision and keep the committed draft immutable', async () => {
     const s = await scenario()

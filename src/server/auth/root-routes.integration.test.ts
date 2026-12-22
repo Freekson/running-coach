@@ -18,8 +18,7 @@ import {
   lockPlannedWorkout,
   getTrainingPlan,
 } from '@/server/plans/revisions'
-import { endTrainingPlan } from '@/server/plans/lifecycle'
-import { skipPrePlanAssessmentForGoal } from '@/server/plans/assessment/preplan'
+import { cleanupEndedPlan, endTrainingPlan } from '@/server/plans/lifecycle'
 import { constraintsFixture, contentFixture } from '@/server/plans/fixtures'
 
 const requested = process.env.npm_lifecycle_event === 'test:routes'
@@ -109,8 +108,18 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
         },
       })
     ).id
-    // Route fixtures exercise approved plans, not the assessment workflow.
-    await skipPrePlanAssessmentForGoal(athlete.owner, goalId)
+    // A recent activity allows these route fixtures to create plans without an assessment.
+    const recentActivity = new Date()
+    await prisma.activity.create({
+      data: {
+        userId: athlete.owner.userId,
+        sourceProvider: 'MANUAL',
+        sportType: 'CYCLING',
+        startedAt: recentActivity,
+        listStartedAt: recentActivity,
+        totalMs: BigInt(1200000),
+      },
+    })
     const draft = await createPlanDraft(athlete.owner, { goalId, constraints: constraintsFixture })
     draftId = draft.id
     for (const completed of [false, true]) {
@@ -172,6 +181,13 @@ describe.skipIf(!enabled)('RUN-93 real HTTP app routes and auth', () => {
           confirm: true,
           removeRemoteWorkouts: false,
         })
+        expect(
+          await cleanupEndedPlan(athlete.owner, {
+            planId: canceledId,
+            expectedRevisionId: revision.id,
+            confirm: true,
+          }),
+        ).toEqual({ finished: true })
       }
     }
   }, 90_000)

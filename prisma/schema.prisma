@@ -83,6 +83,7 @@ model User {
   dailyHealthMetrics          DailyHealthMetric[]
   syncRuns                    SyncRun[]
   goals                       Goal[]
+  planSetups                  PlanSetup[]
   goalAssessments             GoalAssessment[]
   planDrafts                  PlanDraft[]
   trainingPlans               TrainingPlan[]
@@ -248,9 +249,9 @@ model Goal {
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   planDrafts    PlanDraft[]
-  assessments   GoalAssessment[]
+  planSetups    PlanSetup[]
   trainingPlans TrainingPlan[]
 
   @@unique([userId, id])
@@ -258,12 +259,30 @@ model Goal {
   @@map("goals")
 }
 
-// A pre-plan assessment is one publishable workout attached to a Goal, not an
-// approved Plan or revision. Its identity stays stable through reschedule/retry.
+// The setup owns the chosen goal and can exist before a draft or approved plan.
+model PlanSetup {
+  id        String      @id @default(uuid()) @db.Uuid
+  userId    String      @map("user_id") @db.Uuid
+  goalId    String?     @map("goal_id") @db.Uuid
+  purpose   PlanPurpose @default(GOAL)
+  draftId   String?     @map("draft_id") @db.Uuid
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade, map: "plan_setups_user_fkey")
+  goal        Goal?            @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction, map: "plan_setups_goal_fkey")
+  draft       PlanDraft?       @relation(fields: [userId, draftId], references: [userId, id], onDelete: NoAction, map: "plan_setups_owner_draft_fkey")
+  assessments GoalAssessment[]
+
+  @@unique([userId, id])
+  @@index([userId, goalId, createdAt(sort: Desc)], map: "plan_setups_user_goal_created_idx")
+  @@map("plan_setups")
+}
+
+// A pre-plan assessment belongs to a plan setup, before an approved plan exists.
 model GoalAssessment {
   id                String   @id @default(uuid()) @db.Uuid
   userId            String   @map("user_id") @db.Uuid
-  goalId            String   @map("goal_id") @db.Uuid
+  setupId           String   @map("setup_id") @db.Uuid
   policyVersion     String   @map("policy_version") @db.VarChar(32)
   status            String   @default("PENDING") @db.VarChar(24)
   scheduledDate     DateTime @map("scheduled_date") @db.Date
@@ -279,15 +298,14 @@ model GoalAssessment {
   updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  goal     Goal          @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  setup    PlanSetup     @relation(fields: [userId, setupId], references: [userId, id], onDelete: NoAction, map: "goal_assessments_setup_owner_fkey")
   activity Activity?     @relation(fields: [userId, activityId], references: [userId, id], onDelete: NoAction)
   plan     TrainingPlan? @relation("PlanAssessment")
 
-  // The database also enforces at most one unresolved assessment per goal.
-  @@index([userId, goalId, createdAt(sort: Desc)])
   @@unique([userId, id])
-  @@unique([userId, goalId, id])
   @@unique([userId, activityId])
+  // The database also enforces at most one unresolved assessment per setup.
+  @@index([userId, setupId, createdAt(sort: Desc)], map: "goal_assessments_user_setup_created_idx")
   @@index([userId, status, scheduledDate])
   @@map("goal_assessments")
 }
@@ -295,32 +313,35 @@ model GoalAssessment {
 // Scheduling values are copied from the profile, then owned independently by this draft.
 // Generated content never implies approval or publication.
 model PlanDraft {
-  id                     String    @id @default(uuid()) @db.Uuid
-  userId                 String    @map("user_id") @db.Uuid
-  goalId                 String    @map("goal_id") @db.Uuid
-  sessionsPerWeek        Int       @map("sessions_per_week") @db.SmallInt
-  availableWeekdays      Int[]     @map("available_weekdays")
-  maxSessionMinutes      Int?      @map("max_session_minutes")
-  startDate              DateTime? @map("start_date") @db.Date
-  eventDate              DateTime? @map("event_date") @db.Date
-  timezone               String    @db.VarChar(100)
-  state                  String    @default("DRAFT") @db.VarChar(16)
-  version                Int       @default(0)
+  id                     String      @id @default(uuid()) @db.Uuid
+  userId                 String      @map("user_id") @db.Uuid
+  goalId                 String?     @map("goal_id") @db.Uuid
+  purpose                PlanPurpose @default(GOAL)
+  sessionsPerWeek        Int         @map("sessions_per_week") @db.SmallInt
+  availableWeekdays      Int[]       @map("available_weekdays")
+  maxSessionMinutes      Int?        @map("max_session_minutes")
+  startDate              DateTime?   @map("start_date") @db.Date
+  eventDate              DateTime?   @map("event_date") @db.Date
+  timezone               String      @db.VarChar(100)
+  state                  String      @default("DRAFT") @db.VarChar(16)
+  version                Int         @default(0)
   content                Json?
-  approvalReceiptHash    String?   @map("approval_receipt_hash") @db.VarChar(64)
-  validatedGoalUpdatedAt DateTime? @map("validated_goal_updated_at") @db.Timestamptz(6)
-  planId                 String?   @map("plan_id") @db.Uuid
-  baseRevisionId         String?   @map("base_revision_id") @db.Uuid
-  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  approvalReceiptHash    String?     @map("approval_receipt_hash") @db.VarChar(64)
+  validatedGoalUpdatedAt DateTime?   @map("validated_goal_updated_at") @db.Timestamptz(6)
+  planId                 String?     @map("plan_id") @db.Uuid
+  baseRevisionId         String?     @map("base_revision_id") @db.Uuid
+  createdAt              DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user             User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  goal             Goal                  @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
-  plan             TrainingPlan?         @relation(fields: [userId, goalId, planId], references: [userId, goalId, id], onDelete: NoAction)
+  goal             Goal?                 @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  plan             TrainingPlan?         @relation(fields: [userId, planId], references: [userId, id], onDelete: NoAction, map: "plan_drafts_owner_plan_fkey")
   baseRevision     PlanRevision?         @relation("DraftBase", fields: [userId, planId, baseRevisionId], references: [userId, planId, id], onDelete: NoAction)
   approvedRevision PlanRevision?         @relation("RevisionSource")
   exchangeRequests PlanExchangeRequest[]
+  setups           PlanSetup[]
 
+  @@unique([userId, id], map: "plan_drafts_user_id_id_key")
   @@unique([userId, goalId, id])
   @@unique([userId, planId, id])
   @@index([userId, updatedAt(sort: Desc)])
@@ -333,14 +354,14 @@ model PlanExchangeRequest {
   id               String   @id @db.Uuid
   issuanceSequence BigInt   @unique @default(autoincrement()) @map("issuance_sequence")
   userId           String   @map("user_id") @db.Uuid
-  goalId           String   @map("goal_id") @db.Uuid
+  goalId           String?  @map("goal_id") @db.Uuid
   draftId          String   @map("draft_id") @db.Uuid
   draftVersion     Int      @map("draft_version")
   schemaVersion    Int      @map("schema_version")
   generatedAt      DateTime @map("generated_at") @db.Timestamptz(6)
   snapshot         Json
 
-  draft PlanDraft @relation(fields: [userId, goalId, draftId], references: [userId, goalId, id], onDelete: Cascade, map: "plan_exchange_requests_draft_owner_fkey")
+  draft PlanDraft @relation(fields: [userId, draftId], references: [userId, id], onDelete: Cascade, map: "plan_exchange_requests_owner_draft_fkey")
 
   @@index([userId, draftId, issuanceSequence(sort: Desc)])
   @@map("plan_exchange_requests")
@@ -352,24 +373,31 @@ enum PlanStatus {
   CANCELED
 }
 
+enum PlanPurpose {
+  GOAL
+  RUNNING_FITNESS
+}
+
 model TrainingPlan {
-  id                      String     @id @default(uuid()) @db.Uuid
-  userId                  String     @map("user_id") @db.Uuid
-  goalId                  String     @map("goal_id") @db.Uuid
-  currentRevisionId       String?    @map("current_revision_id") @db.Uuid
-  goalAssessmentId        String?    @map("goal_assessment_id") @db.Uuid
-  status                  PlanStatus @default(ACTIVE)
-  completionSource        String?    @map("completion_source") @db.VarChar(16)
-  endedAt                 DateTime?  @map("ended_at") @db.Timestamptz(6)
-  remoteCleanupRequested  Boolean    @default(false) @map("remote_cleanup_requested")
-  remoteCleanupFinishedAt DateTime?  @map("remote_cleanup_finished_at") @db.Timestamptz(6)
-  remoteCleanupErrorCode  String?    @map("remote_cleanup_error_code") @db.VarChar(64)
-  createdAt               DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt               DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                      String      @id @default(uuid()) @db.Uuid
+  userId                  String      @map("user_id") @db.Uuid
+  name                    String?     @db.VarChar(160)
+  goalId                  String?     @map("goal_id") @db.Uuid
+  purpose                 PlanPurpose @default(GOAL)
+  currentRevisionId       String?     @map("current_revision_id") @db.Uuid
+  goalAssessmentId        String?     @map("goal_assessment_id") @db.Uuid
+  status                  PlanStatus  @default(ACTIVE)
+  completionSource        String?     @map("completion_source") @db.VarChar(16)
+  endedAt                 DateTime?   @map("ended_at") @db.Timestamptz(6)
+  remoteCleanupRequested  Boolean     @default(false) @map("remote_cleanup_requested")
+  remoteCleanupFinishedAt DateTime?   @map("remote_cleanup_finished_at") @db.Timestamptz(6)
+  remoteCleanupErrorCode  String?     @map("remote_cleanup_error_code") @db.VarChar(64)
+  createdAt               DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user            User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  goal            Goal                 @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
-  goalAssessment  GoalAssessment?      @relation("PlanAssessment", fields: [userId, goalId, goalAssessmentId], references: [userId, goalId, id], onDelete: NoAction)
+  goal            Goal?                @relation(fields: [userId, goalId], references: [userId, id], onDelete: NoAction)
+  goalAssessment  GoalAssessment?      @relation("PlanAssessment", fields: [userId, goalAssessmentId], references: [userId, id], onDelete: NoAction, map: "training_plans_assessment_owner_fkey")
   currentRevision PlanRevision?        @relation("CurrentRevision", fields: [userId, id, currentRevisionId], references: [userId, planId, id], onDelete: NoAction)
   revisions       PlanRevision[]       @relation("PlanRevisions")
   drafts          PlanDraft[]
@@ -405,7 +433,7 @@ model PlanReminderState {
 model PlanRevision {
   id               String   @id @default(uuid()) @db.Uuid
   userId           String   @map("user_id") @db.Uuid
-  goalId           String   @map("goal_id") @db.Uuid
+  goalId           String?  @map("goal_id") @db.Uuid
   planId           String   @map("plan_id") @db.Uuid
   sourceDraftId    String   @unique @map("source_draft_id") @db.Uuid
   parentRevisionId String?  @map("parent_revision_id") @db.Uuid
@@ -413,7 +441,7 @@ model PlanRevision {
   snapshot         Json
   approvedAt       DateTime @default(now()) @map("approved_at") @db.Timestamptz(6)
 
-  plan            TrainingPlan          @relation("PlanRevisions", fields: [userId, goalId, planId], references: [userId, goalId, id], onDelete: Cascade)
+  plan            TrainingPlan          @relation("PlanRevisions", fields: [userId, planId], references: [userId, id], onDelete: Cascade, map: "plan_revisions_owner_plan_fkey")
   sourceDraft     PlanDraft             @relation("RevisionSource", fields: [userId, planId, sourceDraftId], references: [userId, planId, id], onDelete: NoAction)
   parent          PlanRevision?         @relation("RevisionParent", fields: [userId, planId, parentRevisionId], references: [userId, planId, id], onDelete: NoAction)
   children        PlanRevision[]        @relation("RevisionParent")
@@ -477,7 +505,7 @@ model WorkoutPublication {
   approvedRevisionId   String              @map("approved_revision_id") @db.Uuid
   publishRevision      Int                 @map("publish_revision")
   operation            String              @db.VarChar(16)
-  status               String              @default("QUEUED") @db.VarChar(24)
+  status               String              @default("PENDING") @db.VarChar(24)
   externalId           String              @map("external_id") @db.VarChar(128)
   remoteEventId        Int?                @map("remote_event_id")
   // Bind remote identity to the authenticated athlete, surviving same-account key rotation.

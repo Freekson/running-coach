@@ -21,7 +21,7 @@ vi.mock('@/server/activity/visibility', () => ({
 vi.mock('./assessment/preplan-observation', () => ({ readPrePlanObservation: db.observation }))
 import { getOwnerContext, InvalidOwnerContextError } from '@/server/authorization/ownership'
 import { getPlansOverview } from './overview'
-import { constraintsFixture } from './fixtures'
+import { constraintsFixture, definitionFixture } from './fixtures'
 
 const owner = getOwnerContext({ id: 'athlete', role: 'USER', email: null })
 const admin = getOwnerContext({ id: 'different-admin', role: 'ADMIN', email: null })
@@ -77,12 +77,20 @@ it('shows the assessment stage with the matching resumable draft and owner-scope
     activityId: null,
   }
   db.planDraft.findMany.mockResolvedValue([draft, { ...draft, id: 'older' }])
-  db.goalAssessment.findMany.mockResolvedValue([
-    { ...base, id: 'pending', status: 'PENDING' },
-    { ...base, id: 'ready', goalId: 'ready-goal', status: 'READY_TO_PLAN', activityId: 'run' },
-    { ...base, id: 'invalid', goalId: 'invalid-goal', status: 'READY_TO_PLAN', activityId: 'bad' },
-    { ...base, id: 'failed', goalId: 'failed-goal', status: 'NO_DATA' },
-  ])
+  db.goalAssessment.findMany.mockResolvedValue(
+    [
+      { ...base, id: 'pending', status: 'PENDING' },
+      { ...base, id: 'ready', goalId: 'ready-goal', status: 'READY_TO_PLAN', activityId: 'run' },
+      {
+        ...base,
+        id: 'invalid',
+        goalId: 'invalid-goal',
+        status: 'READY_TO_PLAN',
+        activityId: 'bad',
+      },
+      { ...base, id: 'failed', goalId: 'failed-goal', status: 'NO_DATA' },
+    ].map(({ goalId, goal, ...item }) => ({ ...item, setup: { goalId, goal } })),
+  )
   db.activity.findFirst.mockResolvedValue({ id: 'candidate' })
   db.observation.mockImplementation(async (_client, _owner, id: string) =>
     id === 'run' ? { durationSeconds: 600 } : null,
@@ -103,6 +111,85 @@ it('shows the assessment stage with the matching resumable draft and owner-scope
   )
 })
 
+it('uses the saved workout definition and owner-scoped publication status for assessment details', async () => {
+  const base = {
+    status: 'PENDING',
+    timezone: 'UTC',
+    scheduledDate: new Date('2090-01-01T00:00:00Z'),
+    activityId: null,
+    definition: definitionFixture,
+    setup: { goalId: 'goal', goal: { name: 'Goal', type: 'COMPLETION' } },
+  }
+  db.goalAssessment.findMany.mockResolvedValue([
+    { ...base, id: 'sent' },
+    { ...base, id: 'pending' },
+    { ...base, id: 'failed' },
+    { ...base, id: 'unknown', definition: null },
+  ])
+  db.workoutPublication.findMany.mockResolvedValue([
+    { localWorkoutId: 'sent', status: 'SUCCESS', operation: 'CREATE' },
+    { localWorkoutId: 'pending', status: 'RUNNING', operation: 'CREATE' },
+    { localWorkoutId: 'failed', status: 'FAILED', operation: 'UPDATE' },
+  ])
+  const result = await getPlansOverview(owner)
+  expect(
+    result.assessments.map(({ durationSeconds, publication }) => ({
+      durationSeconds,
+      publication,
+    })),
+  ).toEqual([
+    { durationSeconds: 1800, publication: 'published' },
+    { durationSeconds: 1800, publication: 'pending' },
+    { durationSeconds: 1800, publication: 'attention' },
+    { durationSeconds: null, publication: 'not_published' },
+  ])
+  expect(db.workoutPublication.findMany).toHaveBeenCalledWith(
+    expect.objectContaining({ where: expect.objectContaining({ userId: owner.userId }) }),
+  )
+})
+
+it('summarizes completed and scheduled workouts without counting canceled sessions', async () => {
+  const workout = (id: string, completed: boolean, cancelled: boolean) => ({
+    workoutId: id,
+    scheduledDate: new Date('2090-01-05T00:00:00Z'),
+    timezone: 'UTC',
+    cancelled,
+    definition: definitionFixture,
+    workout: { completedAt: completed ? new Date('2090-01-05T01:00:00Z') : null },
+  })
+  db.trainingPlan.findMany.mockResolvedValue([
+    {
+      id: 'plan',
+      goalId: 'goal',
+      goal: draft.goal,
+      status: 'ACTIVE',
+      currentRevisionId: 'revision',
+      endedAt: null,
+      remoteCleanupRequested: false,
+      remoteCleanupFinishedAt: null,
+      currentRevision: {
+        revisionNumber: 1,
+        snapshot: null,
+        workouts: [
+          workout('done', true, false),
+          workout('next', false, false),
+          workout('cancelled', false, true),
+        ],
+      },
+    },
+  ])
+  expect((await getPlansOverview(owner)).plans[0]).toMatchObject({
+    progress: { completed: 1, total: 2 },
+    nextSession: {
+      id: 'next',
+      name: 'Synthetic easy session',
+      date: '2090-01-05',
+      timezone: 'UTC',
+      definition: definitionFixture,
+    },
+  })
+})
+
 it('uses each assessment timezone when deciding whether its date has passed', async () => {
   vi.useFakeTimers()
   try {
@@ -113,10 +200,12 @@ it('uses each assessment timezone when deciding whether its date has passed', as
       activityId: null,
       goal: { name: 'Synthetic goal', type: 'COMPLETION' },
     }
-    db.goalAssessment.findMany.mockResolvedValue([
-      { ...base, id: 'tokyo', goalId: 'tokyo', timezone: 'Asia/Tokyo' },
-      { ...base, id: 'los-angeles', goalId: 'los-angeles', timezone: 'America/Los_Angeles' },
-    ])
+    db.goalAssessment.findMany.mockResolvedValue(
+      [
+        { ...base, id: 'tokyo', goalId: 'tokyo', timezone: 'Asia/Tokyo' },
+        { ...base, id: 'los-angeles', goalId: 'los-angeles', timezone: 'America/Los_Angeles' },
+      ].map(({ goalId, goal, ...item }) => ({ ...item, setup: { goalId, goal } })),
+    )
     const result = await getPlansOverview(owner)
     expect(result.assessments.map(({ goalId, datePassed }) => ({ goalId, datePassed }))).toEqual([
       { goalId: 'tokyo', datePassed: true },
@@ -176,8 +265,10 @@ it('keeps approved plans visible when their saved schedule cannot be parsed', as
   expect((await getPlansOverview(owner)).plans).toEqual([
     {
       id: 'plan',
+      name: null,
       goalId: 'goal',
       goalName: draft.goal.name,
+      goalType: undefined,
       archived: false,
       status: 'ACTIVE',
       endedAt: null,
@@ -185,6 +276,7 @@ it('keeps approved plans visible when their saved schedule cannot be parsed', as
       cleanup: 'kept',
       publication: 'unsent',
       nextSession: null,
+      progress: null,
       revisionNumber: 3,
       detailWindow: null,
     },

@@ -2,7 +2,10 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { mapWorkoutToIntervals } from '@/server/intervals/workout-mapping'
 import { definitionFixture } from '@/server/plans/fixtures'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
-import { AssessmentCancellationPendingError } from '@/server/plans/assessment/skipped-publication'
+import {
+  AssessmentCancellationPendingError,
+  AssessmentPendingError,
+} from '@/server/plans/assessment/skipped-publication'
 vi.mock('server-only', () => ({}))
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),
@@ -117,6 +120,16 @@ it('does not open a draft when assessment cancellation or ownership checks fail'
     success: false,
     error: 'Goal or draft not found.',
   })
+  expect(mocks.open).not.toHaveBeenCalled()
+})
+it('does not open a draft by skipping a started assessment', async () => {
+  const goalId = '00000000-0000-4000-8000-000000000102'
+  mocks.skipAssessment.mockRejectedValueOnce(new AssessmentPendingError())
+  expect(await skipAssessmentAndOpenDraftAction({ goalId })).toMatchObject({
+    success: false,
+    error: expect.stringContaining('Complete your easy assessment'),
+  })
+  expect(mocks.cancelAssessment).not.toHaveBeenCalled()
   expect(mocks.open).not.toHaveBeenCalled()
 })
 it('explains how to recover an unresolved assessment cancellation', async () => {

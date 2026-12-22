@@ -1,9 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-const { user, plan, revision, versions, assessment } = vi.hoisted(() => ({
+const { user, plan, revision, assessment } = vi.hoisted(() => ({
   user: vi.fn(),
   plan: vi.fn(),
   revision: vi.fn(),
-  versions: vi.fn(),
   assessment: vi.fn(),
 }))
 vi.mock('server-only', () => ({}))
@@ -12,7 +11,6 @@ vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true
 vi.mock('@/server/plans/revisions', () => ({
   getTrainingPlan: plan,
   getPlanRevision: revision,
-  listPlanRevisions: versions,
 }))
 vi.mock('@/server/plans/assessment/service', () => ({ getPlanAssessment: assessment }))
 vi.mock('@/server/athlete/profile', () => ({ getMeasurementSystem: async () => 'METRIC' }))
@@ -48,7 +46,6 @@ beforeEach(() => {
     },
     workouts: [],
   })
-  versions.mockResolvedValue([{ id: assessmentFixture.revisionId, revisionNumber: 1 }])
   assessment.mockResolvedValue(assessmentFixture)
 })
 const params = Promise.resolve({ id: assessmentFixture.planId })

@@ -12,6 +12,7 @@ import type { GoalFields, GoalSurface, GoalType } from './goal-view'
 import { goalInput } from './goal-view'
 import {
   evaluateGoalFeasibility,
+  hasRecentRecordedActivity,
   GoalFeasibilityFeedbackError,
   type FeasibilityContext,
   type GoalFeasibility,
@@ -283,6 +284,9 @@ export function GoalForm({
         {assessment && (
           <GoalFeasibilityFeedback
             assessment={assessment}
+            recentActivity={Boolean(
+              feasibilityContext && hasRecentRecordedActivity(feasibilityContext),
+            )}
             disabled={pending}
             onAlternative={(alternative) => {
               if (alternative.kind === 'starter') {

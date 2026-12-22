@@ -23,9 +23,9 @@ The report contains only:
   recording a safe operational warning; successful retries have no partial code
   once the relevant failures are cleared. Earlier request warnings remain in the
   24-hour history. Unavailable optional FITs alone are not classified as failures.
-- Current failed, uncertain or superseded publication intents, without a time
+- Current failed publication intents, without a time
   cutoff so an old unresolved publication does not disappear.
-- RUNNING sync requests and QUEUED/RUNNING publications older than five minutes.
+- RUNNING sync requests and PENDING/RUNNING publications older than five minutes.
   These are investigation signals, not proof that a remote write failed.
 
 Queries aggregate operational tables without selecting health rows, owner IDs,

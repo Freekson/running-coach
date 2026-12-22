@@ -10,7 +10,9 @@ pnpm db:status
 pnpm dev
 ```
 
-Restart a running `next dev` process after switching `.env` so it loads the local URLs. The database listens only on `127.0.0.1:55432`. `DATABASE_URL` and `DIRECT_URL` both point to `running_coach_local` there; `APP_DATABASE_ENV=development`. The application uses Prisma's native PostgreSQL connection locally and keeps the Neon adapter for Neon deployments.
+Restart a running `next dev` process after switching `.env` so it loads the local URLs. The database listens only on `127.0.0.1:5544`. `DATABASE_URL` and `DIRECT_URL` both point to `running_coach_local` there; `APP_DATABASE_ENV=development`. The application uses Prisma's native PostgreSQL connection locally and keeps the Neon adapter for Neon deployments.
+
+The separate, manually provisioned `running-coach-assessment-publication-test` container exposes its PostgreSQL port on `127.0.0.1:5545`. It is not managed by `compose.local-db.yml` and starts only when needed. Configure test database URLs explicitly for that port; the app's `.env` continues to target the development database on port `5544`.
 
 To stop the database while keeping its data:
 

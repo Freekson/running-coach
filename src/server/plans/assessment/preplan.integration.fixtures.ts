@@ -9,7 +9,7 @@ export async function seedRecordedAssessment(
   goalId: string,
 ) {
   const existing = await prisma.goalAssessment.findFirst({
-    where: { userId: owner.userId, goalId },
+    where: { userId: owner.userId, setup: { goalId }, status: 'READY_TO_PLAN' },
   })
   if (existing) return existing
   const accountId = `test-assessment-${owner.userId}`
@@ -35,10 +35,18 @@ export async function seedRecordedAssessment(
       totalMs: BigInt(120000),
     },
   })
+  const draft = await prisma.planDraft.findFirst({
+    where: { userId: owner.userId, goalId, planId: null, state: { not: 'APPROVED' } },
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true },
+  })
+  const setup = await prisma.planSetup.create({
+    data: { userId: owner.userId, goalId, ...(draft ? { draftId: draft.id } : {}) },
+  })
   return prisma.goalAssessment.create({
     data: {
       userId: owner.userId,
-      goalId,
+      setupId: setup.id,
       policyVersion: 'initial-assessment-v2',
       status: 'READY_TO_PLAN',
       scheduledDate: new Date(),

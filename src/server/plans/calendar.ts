@@ -144,7 +144,7 @@ export async function getTrainingCalendar(
         },
       }),
       include: {
-        goal: { select: { id: true, archived: true } },
+        setup: { include: { goal: { select: { id: true, archived: true } } } },
         activity: { select: { id: true, activityTitle: true, sportType: true, startedAt: true } },
       },
       orderBy: [{ scheduledDate: 'asc' }, { id: 'asc' }],
@@ -185,8 +185,8 @@ export async function getTrainingCalendar(
           id: missed.id,
           planId: null,
           revisionId: null,
-          goalId: assessment.goal.id,
-          goalArchived: assessment.goal.archived,
+          goalId: assessment.setup.goal?.id,
+          goalArchived: assessment.setup.goal?.archived,
           assessmentPlanningActive: false,
           source: 'GOAL_ASSESSMENT',
           name: missed.definition.name.replace(/^Optional easy\b/i, 'Easy'),
@@ -219,7 +219,7 @@ export async function getTrainingCalendar(
       )
         continue
       if (
-        assessment.goal.archived &&
+        assessment.setup.goal?.archived &&
         assessment.status !== 'PLAN_CREATED' &&
         (!['READY_TO_PLAN', 'CANCELED', 'SKIPPED'].includes(assessment.status) || !activity)
       )
@@ -232,10 +232,10 @@ export async function getTrainingCalendar(
         id: assessment.id,
         planId: null,
         revisionId: null,
-        goalId: assessment.goal.id,
-        goalArchived: assessment.goal.archived,
+        goalId: assessment.setup.goal?.id,
+        goalArchived: assessment.setup.goal?.archived,
         assessmentPlanningActive:
-          !assessment.goal.archived &&
+          !assessment.setup.goal?.archived &&
           !['PLAN_CREATED', 'CANCELED', 'SKIPPED'].includes(assessment.status),
         source: 'GOAL_ASSESSMENT',
         name: definition.name.replace(/^Optional easy\b/i, 'Easy'),
@@ -381,13 +381,13 @@ export async function getTrainingCalendar(
       hasPlan: plans.some((plan) => plan.status === 'ACTIVE'),
       ...(assessments.some(
         (assessment) =>
-          !assessment.goal.archived &&
+          !assessment.setup.goal?.archived &&
           ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'].includes(assessment.status),
       )
         ? {
             assessmentStatus: assessments.some(
               (assessment) =>
-                !assessment.goal.archived &&
+                !assessment.setup.goal?.archived &&
                 ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'].includes(assessment.status) &&
                 (assessment.status !== 'READY_TO_PLAN' ||
                   !assessment.activityId ||
@@ -492,7 +492,7 @@ type CalendarRevision = Prisma.PlanRevisionGetPayload<{
 export async function appendCalendarEdit(
   tx: Prisma.TransactionClient,
   owner: OwnerContext,
-  plan: { id: string; goalId: string },
+  plan: { id: string; goalId: string | null; purpose: 'GOAL' | 'RUNNING_FITNESS' },
   base: CalendarRevision,
   workouts: HistoricalWorkout[],
   snapshot: z.infer<typeof scheduleSnapshotSchema>,
@@ -516,6 +516,7 @@ export async function appendCalendarEdit(
     data: {
       userId: ownerId(owner),
       goalId: plan.goalId,
+      purpose: plan.purpose,
       planId: plan.id,
       baseRevisionId: base.id,
       ...constraints,

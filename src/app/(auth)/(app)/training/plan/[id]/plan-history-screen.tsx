@@ -5,11 +5,10 @@ import { InlineSkeleton } from '@/components/ui/Skeleton'
 import { BackLink } from '@/components/ui/BackLink'
 
 import type { ReactNode } from 'react'
-import { CalendarDays, Flag } from 'lucide-react'
+import { CalendarDays, Flag, Pencil, Settings2, Upload } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
-import { Select } from '@/components/ui/Select'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import {
   ReadOnlyTrainingCalendar,
@@ -29,6 +28,8 @@ import { TrainingPhases } from '../training-phases'
 export type PlanHistoryData = {
   planId: string
   currentRevisionId: string | null
+  name?: string | null
+  defaultName?: string
   canUpdate: boolean
   outcome?: 'Completed' | 'Canceled'
   prePlanAssessment?: {
@@ -45,12 +46,12 @@ export type PlanHistoryData = {
     discomfort: boolean | null
     stoppedEarly: boolean | null
   }
-  versions: { id: string; number: number }[]
   revision: {
     id: string
     number: number
     approvedAt: string
     goalName: string
+    ongoing?: boolean
     macroPlan: PlanContent['macroPlan']
     detailWindow: PlanContent['detailWindow']
     constraints: PlanConstraints
@@ -63,23 +64,23 @@ export type PlanHistoryData = {
 
 export function PlanHistoryScreen({
   data,
-  onSelectVersion,
-  pending = false,
   publication,
   assessment,
   publicationHistory,
+  rename,
 }: {
   data: PlanHistoryData
-  onSelectVersion: (revisionId: string) => void
-  pending?: boolean
   publication?: ReactNode
   assessment?: ReactNode
   publicationHistory?: ReactNode
+  rename?: ReactNode
 }) {
   const timezone = useAthleteTimezone()
   const locale = useBrowserLocale()
   const { revision } = data
   const current = revision.id === data.currentRevisionId
+  const editable = current && data.canUpdate && !data.outcome
+  const showPublication = editable && !!publication
   const date = (value: string) => formatLocalDate(value, locale)
   const weeks =
     'endDate' in revision.macroPlan
@@ -103,63 +104,73 @@ export function PlanHistoryScreen({
     <InlineSkeleton />
   )
   return (
-    <main className={`${styles.screen} ${review.review}`} aria-busy={pending || undefined}>
+    <main className={`${styles.screen} ${review.review}`}>
       <div className={styles.actions}>
         <BackLink href="/plans">Back to Plans</BackLink>
       </div>
       <header>
-        <h1 id="plan-history">Plan history</h1>
-        <p>Browse saved versions. Viewing an earlier version keeps your current plan unchanged.</p>
+        <h1 id="plan-history">{current ? 'Training plan' : 'Saved plan version'}</h1>
+        <p>
+          {current
+            ? 'Review your workouts and manage your training plan.'
+            : 'This saved version is read-only.'}
+        </p>
       </header>
       {assessment}
-      <Card as="section" className={styles.card} aria-label="Plan version selection">
-        <div className={styles.heading}>
-          <div className={styles.selector}>
-            <Select
-              id="plan-version"
-              label="Plan version"
-              value={revision.id}
-              disabled={pending}
-              options={data.versions.map((version) => ({
-                value: version.id,
-                label: `Version ${version.number}${version.id === data.currentRevisionId ? ' (current)' : ''}`,
-              }))}
-              onChange={onSelectVersion}
-            />
+      <Card
+        as="section"
+        className={`${styles.card} ${styles.planActions}`}
+        aria-label="Plan actions"
+      >
+        {(data.outcome || !current) && (
+          <div className={styles.planActionMeta}>
+            {data.outcome && <Badge>{data.outcome} plan</Badge>}
+            {!current && <Badge>Historical version</Badge>}
           </div>
-          {data.outcome && <Badge>{data.outcome} plan</Badge>}
-          <Badge tone={current && !data.outcome ? 'success' : 'neutral'}>
-            {current ? 'Current version' : 'Historical version'}
-          </Badge>
-        </div>
-        <div className={styles.actions}>
-          {current && data.canUpdate && !data.outcome && (
-            <>
-              <ButtonLink href={`/training/plan/refresh?planId=${data.planId}`} disabled={pending}>
+        )}
+        {showPublication && (
+          <div className={styles.planActionRow}>
+            <SectionHeading
+              icon={Upload}
+              title="Publish to Intervals.icu"
+              subtitle="Send workouts to Intervals.icu, then sync your Garmin watch."
+              className={styles.planActionHeading}
+            />
+            <div className={styles.planActionControls}>{publication}</div>
+          </div>
+        )}
+        <div
+          className={`${styles.planActionRow} ${showPublication ? styles.planActionDivider : ''}`}
+        >
+          {editable && (
+            <SectionHeading
+              icon={Settings2}
+              title="Manage plan"
+              subtitle="Update your training or download a copy of your plan."
+              className={styles.planActionHeading}
+            />
+          )}
+          <div className={styles.planActionControls}>
+            {editable && (
+              <ButtonLink href={`/training/plan/refresh?planId=${data.planId}`} variant="secondary">
+                <Pencil size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
                 Update plan
               </ButtonLink>
-              {publication}
-            </>
-          )}
-          {!current && data.currentRevisionId && (
-            <ButtonLink
-              variant="secondary"
-              href={`/training/plan/${data.planId}`}
-              disabled={pending}
-            >
-              View current version
-            </ButtonLink>
-          )}
-          <RevisionSnapshot
-            revisionNumber={revision.number}
-            json={revision.downloadJson}
-            disabled={pending}
-          />
+            )}
+            {current && rename}
+            {!current && data.currentRevisionId && (
+              <ButtonLink variant="secondary" href={`/training/plan/${data.planId}`}>
+                View current plan
+              </ButtonLink>
+            )}
+            <RevisionSnapshot revisionNumber={revision.number} json={revision.downloadJson} />
+          </div>
         </div>
         {data.outcome ? (
           <p>
             This {data.outcome.toLowerCase()} plan is read-only. Saved versions and recorded
-            progress are preserved. Plan completion does not mark the goal as achieved.
+            progress are preserved.
+            {!revision.ongoing && ' Plan completion does not mark the goal as achieved.'}
           </p>
         ) : (
           !current && (
@@ -185,18 +196,28 @@ export function PlanHistoryScreen({
         </p>
         <dl className={review.overview}>
           <div>
-            <dt>{weeks === null ? 'Estimated horizon' : 'Legacy strategy period'}</dt>
+            <dt>
+              {revision.ongoing
+                ? 'Plan duration'
+                : weeks === null
+                  ? 'Estimated horizon'
+                  : 'Legacy strategy period'}
+            </dt>
             <dd>
-              {'endDate' in revision.macroPlan
-                ? `${weeks} ${weeks === 1 ? 'week' : 'weeks'}`
-                : revision.macroPlan.estimatedHorizon
-                  ? `Estimated ${revision.macroPlan.estimatedHorizon.minWeeks}–${revision.macroPlan.estimatedHorizon.maxWeeks} weeks`
-                  : 'Estimate unavailable'}
-              <small>
-                {'endDate' in revision.macroPlan
-                  ? `${date(revision.macroPlan.startDate)} – ${date(revision.macroPlan.endDate)}`
-                  : `Starts ${date(revision.macroPlan.startDate)} · estimates may change`}
-              </small>
+              {revision.ongoing
+                ? 'Ongoing'
+                : 'endDate' in revision.macroPlan
+                  ? `${weeks} ${weeks === 1 ? 'week' : 'weeks'}`
+                  : revision.macroPlan.estimatedHorizon
+                    ? `Estimated ${revision.macroPlan.estimatedHorizon.minWeeks}–${revision.macroPlan.estimatedHorizon.maxWeeks} weeks`
+                    : 'Estimate unavailable'}
+              {!revision.ongoing && (
+                <small>
+                  {'endDate' in revision.macroPlan
+                    ? `${date(revision.macroPlan.startDate)} – ${date(revision.macroPlan.endDate)}`
+                    : `Starts ${date(revision.macroPlan.startDate)} · estimates may change`}
+                </small>
+              )}
             </dd>
           </div>
           {revision.constraints.eventDate && (

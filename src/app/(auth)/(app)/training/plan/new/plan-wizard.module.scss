@@ -68,19 +68,12 @@
   gap: var(--card-gap);
   min-width: 0;
 }
-.pasteResponse {
+.screen :global(#plan-response-file-hint) {
+  display: block;
   min-width: 0;
-  summary {
-    min-height: 2.75rem;
-  }
-  &[open] {
-    display: grid;
-    gap: 0.75rem;
-  }
-  label {
-    display: block;
-    margin-block: 0.75rem;
-  }
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .screen > header {
   display: grid;
@@ -251,6 +244,13 @@
   display: grid;
   justify-items: start;
   gap: 0.5rem;
+  min-width: 0;
+}
+.publicationRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
   min-width: 0;
 }
 .publicationReview {

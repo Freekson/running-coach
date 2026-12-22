@@ -26,6 +26,7 @@ import { validatePlanResponse } from './validation'
 import { buildImportProposal } from './proposal'
 import {
   assertGoalFeasible,
+  assessRunningFitness,
   assertFeasibleProgression,
   GoalFeasibilityError,
 } from '@/server/goals/feasibility'
@@ -84,31 +85,39 @@ export async function previewPlanImport(
       const draft = await requireDraft(tx, owner, input.draftId)
       if (draft.goalId !== input.goalId || draft.state === 'APPROVED') throw new PlanConflictError()
       if (!draft.baseRevisionId) await assertAssessmentResolved(tx, owner, draft.goalId)
-      const goal = await tx.goal.findFirst({
-        where: ownedWhere(owner, { id: input.goalId, archived: false }),
-      })
-      if (!goal) throw new OwnedResourceNotFoundError()
-      const currentGoal = currentExchangeGoal(goal)
-      const feasibility = await assertGoalFeasible(owner, currentGoal, tx, {
+      const goal = input.goalId
+        ? await tx.goal.findFirst({
+            where: ownedWhere(owner, { id: input.goalId, archived: false }),
+          })
+        : null
+      if (input.goalId && !goal) throw new OwnedResourceNotFoundError()
+      if (!goal && request.schemaVersion !== 3) throw new PlanConflictError()
+      const options = {
         constraints: {
           ...constraintsFromDraft(draft),
           ...(!draft.planId ? { startDate: request.allowedDetailWindow.startDate } : {}),
         },
         timezone: draft.timezone,
-        goalId: input.goalId,
         draftId: draft.id,
         fallbackBackground: request.trainingContext.athleteReport?.experience,
-      })
+      }
+      const feasibility = goal
+        ? await assertGoalFeasible(owner, currentExchangeGoal(goal), tx, {
+            ...options,
+            goalId: goal.id,
+          })
+        : await assessRunningFitness(owner, tx, options)
       if (!draft.baseRevisionId)
         await assertRequiredAssessment(
           tx,
           owner,
-          goal.id,
+          input.goalId,
           feasibility.assessment.assessmentRecommendation,
+          draft.id,
         )
       if (request.mode === 'initial') {
         const issuedAssessment = request.trainingContext.prePlanAssessment
-        const latestAssessment = await latestInitialAssessment(tx, owner, goal.id)
+        const latestAssessment = await latestInitialAssessment(tx, owner, input.goalId, draft.id)
         const currentAssessment = latestAssessment?.status === 'SKIPPED' ? null : latestAssessment
         const currentActivity = currentAssessment
           ? await readPrePlanActivity(tx, owner, currentAssessment.activityId)
@@ -161,7 +170,7 @@ export async function previewPlanImport(
           null,
         )
       if (
-        !exchangeGoalIsCurrent(request, goal) ||
+        (goal ? !exchangeGoalIsCurrent(request, goal) : request.schemaVersion !== 3) ||
         JSON.stringify(constraintsFromDraft(draft)) !== JSON.stringify(request.draft.constraints)
       )
         throw new PlanConflictError()
@@ -338,8 +347,12 @@ export async function previewPlanImport(
             progression ? ['workouts'] : ['goal'],
             error.message +
               (progression
-                ? ' Reduce the proposed workload; keep the same goal and issued request.'
-                : ' Edit the goal before creating or updating a plan.'),
+                ? input.goalId
+                  ? ' Reduce the proposed workload; keep the same goal and issued request.'
+                  : ' Reduce the proposed workload and keep the same issued request.'
+                : input.goalId
+                  ? ' Edit the goal before creating or updating a plan.'
+                  : ' Review your training schedule before creating or updating a plan.'),
           ),
         ],
         progression,
@@ -351,7 +364,7 @@ export async function previewPlanImport(
           importError(
             'request_unavailable',
             ['requestId'],
-            'Select an issued request for your own selected goal and draft',
+            'Select an issued request for your own plan and draft',
           ),
         ],
         false,

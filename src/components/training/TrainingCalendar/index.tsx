@@ -178,6 +178,69 @@ function SessionCard({ session, onOpen }: { session: ScheduleSession; onOpen: ()
   )
 }
 
+export function SessionDetailsDialog({
+  session,
+  onClose,
+  actions,
+}: {
+  session: ScheduleSession | null
+  onClose: () => void
+  actions?: ReactNode
+}) {
+  const locale = useBrowserLocale()
+  return (
+    <Dialog
+      size="wide"
+      className={styles.workoutDialog}
+      open={!!session}
+      title={session?.name ?? 'Session details'}
+      icon={<CalendarDays size={20} strokeWidth={2} aria-hidden="true" focusable="false" />}
+      iconTone="success"
+      onClose={onClose}
+      actions={actions ? <div className={styles.sessionActions}>{actions}</div> : undefined}
+    >
+      {session && (
+        <div className={styles.details}>
+          <div className={styles.dateBlock} role="group" aria-label="Workout date">
+            <div className={styles.metadata}>
+              <CalendarDays size={18} strokeWidth={2} aria-hidden="true" />
+              <time dateTime={session.date}>{formatLocalDate(session.date, locale)}</time>
+              <Badge
+                tone={statusTone(session.status)}
+                className={session.status === 'skipped' ? styles.skippedBadge : undefined}
+              >
+                {statusLabels[session.status]}
+              </Badge>
+            </div>
+            {session.movedFrom && (
+              <p className={styles.caption}>
+                Moved from{' '}
+                <time dateTime={session.movedFrom}>
+                  {formatLocalDate(session.movedFrom, locale)}
+                </time>
+              </p>
+            )}
+          </div>
+          <SessionMetrics definition={session.definition} />
+          {session.status === 'skipped' && session.providerCancellationRequired && (
+            <p className={styles.providerNotice}>
+              Cancellation in Intervals.icu is still pending. Review and confirm it separately; the
+              published copy has not been marked as cancelled.
+            </p>
+          )}
+          {session.providerRecoveryRequired && (
+            <p className={styles.providerNotice}>
+              Resolve the pending Intervals.icu delivery before skipping this workout.
+            </p>
+          )}
+          <h3>Workout steps</h3>
+          <WorkoutSteps nodes={session.definition.steps} />
+        </div>
+      )}
+    </Dialog>
+  )
+}
+
 export function ScheduleCalendar({
   date,
   view,
@@ -317,57 +380,11 @@ export function ScheduleCalendar({
           </div>
         </>
       )}
-      <Dialog
-        size="wide"
-        className={styles.workoutDialog}
-        open={!!session}
-        title={session?.name ?? 'Session details'}
-        icon={<CalendarDays size={20} strokeWidth={2} aria-hidden="true" focusable="false" />}
-        iconTone="success"
+      <SessionDetailsDialog
+        session={session ?? null}
         onClose={() => setDetails(null)}
-        actions={
-          detailActions ? <div className={styles.sessionActions}>{detailActions}</div> : undefined
-        }
-      >
-        {session && (
-          <div className={styles.details}>
-            <div className={styles.dateBlock} role="group" aria-label="Workout date">
-              <div className={styles.metadata}>
-                <CalendarDays size={18} strokeWidth={2} aria-hidden="true" />
-                <time dateTime={session.date}>{formatLocalDate(session.date, locale)}</time>
-                <Badge
-                  tone={statusTone(session.status)}
-                  className={session.status === 'skipped' ? styles.skippedBadge : undefined}
-                >
-                  {statusLabels[session.status]}
-                </Badge>
-              </div>
-              {session.movedFrom && (
-                <p className={styles.caption}>
-                  Moved from{' '}
-                  <time dateTime={session.movedFrom}>
-                    {formatLocalDate(session.movedFrom, locale)}
-                  </time>
-                </p>
-              )}
-            </div>
-            <SessionMetrics definition={session.definition} />
-            {session.status === 'skipped' && session.providerCancellationRequired && (
-              <p className={styles.providerNotice}>
-                Cancellation in Intervals.icu is still pending. Review and confirm it separately;
-                the published copy has not been marked as cancelled.
-              </p>
-            )}
-            {session.providerRecoveryRequired && (
-              <p className={styles.providerNotice}>
-                Resolve the pending Intervals.icu delivery before skipping this workout.
-              </p>
-            )}
-            <h3>Workout steps</h3>
-            <WorkoutSteps nodes={session.definition.steps} />
-          </div>
-        )}
-      </Dialog>
+        actions={detailActions}
+      />
     </div>
   )
 }

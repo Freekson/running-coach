@@ -549,7 +549,9 @@ describe.skipIf(!enabled)('provider vault on isolated PostgreSQL', () => {
     const linkedAssessment = await prisma.goalAssessment.create({
       data: {
         userId: a.id,
-        goalId: assessmentGoal.id,
+        setupId: (
+          await prisma.planSetup.create({ data: { userId: a.id, goalId: assessmentGoal.id } })
+        ).id,
         policyVersion: 'initial-assessment-v2',
         status: 'READY_TO_PLAN',
         scheduledDate: new Date('2026-11-07T00:00:00Z'),

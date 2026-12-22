@@ -3,6 +3,18 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 import type { PlansOverview } from '@/lib/plans-overview'
 import { ToastProvider } from '@/components/ui/Toast'
 import { PlansScreen } from './plans-screen'
+import { publicationPreviewFixture } from '../training/plan/revision-publication.fixtures'
+import { calendarDefinition } from '@/components/training/TrainingCalendar/TrainingCalendar.fixtures'
+
+function nextWorkout(name: string, date: string) {
+  return {
+    id: 'next-workout',
+    name,
+    date,
+    timezone: 'Asia/Tokyo',
+    definition: { ...calendarDefinition, name },
+  }
+}
 
 const data: PlansOverview = {
   assessments: [],
@@ -17,7 +29,8 @@ const data: PlansOverview = {
       revisionId: 'revision',
       cleanup: 'kept',
       publication: 'unsent',
-      nextSession: null,
+      nextSession: nextWorkout('Easy run', '2026-12-20'),
+      progress: { completed: 3, total: 12 },
       revisionNumber: 2,
       detailWindow: { startDate: '2026-12-07', endDate: '2027-01-03' },
     },
@@ -47,10 +60,19 @@ const meta = {
   ],
   args: {
     data,
+    publicationActions: {
+      onPreview: fn(async () => ({ success: true as const, value: publicationPreviewFixture })),
+      onSend: fn(async () => ({
+        success: false as const,
+        error: 'Publication unavailable in this preview.',
+      })),
+    },
     actions: {
       onDelete: fn(async () => ({ success: true as const })),
       onEnd: fn(async () => ({ success: true as const })),
       onCleanup: fn(async () => ({ success: true as const })),
+      onDeleteAssessment: fn(async () => ({ success: true as const, draftId: null })),
+      onRename: fn(async () => ({ success: true as const })),
     },
   },
 } satisfies Meta<typeof PlansScreen>
@@ -63,10 +85,81 @@ export const SavedPlans: Story = {
     await expect(
       canvas.getByRole('button', { name: 'Cancel plan for First comfortable 10 km' }),
     ).toBeInTheDocument()
-    canvas.getByRole('link', { name: 'Create plan' }).focus()
-    await userEvent.tab()
-    await userEvent.tab()
-    await expect(canvas.getByRole('link', { name: 'Goal: First comfortable 10 km' })).toHaveFocus()
+    await expect(canvas.getByRole('region', { name: 'Next workout' })).toBeVisible()
+    await expect(canvas.getByRole('button', { name: 'Publish workouts' })).toBeVisible()
+  },
+}
+export const FitnessPlan: Story = {
+  args: {
+    data: {
+      ...data,
+      plans: [
+        {
+          ...data.plans[0],
+          goalId: null,
+          goalName: 'Running fitness',
+          nextSession: nextWorkout('Easy run walk — conversational effort', '2026-12-22'),
+          progress: { completed: 0, total: 12 },
+          detailWindow: { startDate: '2026-12-22', endDate: '2027-01-18' },
+        },
+      ],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      canvas.getByRole('progressbar', { name: 'Workouts completed in this schedule' }),
+    ).toHaveAttribute('value', '0')
+    await expect(canvas.getByRole('button', { name: 'Publish workouts' })).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'Running fitness' })).toHaveAttribute(
+      'href',
+      '/training/plan/plan',
+    )
+    await expect(canvas.getByRole('status').closest('footer')).toBeNull()
+  },
+}
+export const FitnessWorkoutDetails: Story = {
+  args: FitnessPlan.args,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(
+      canvas.getByRole('button', { name: 'View Easy run walk — conversational effort details' }),
+    )
+    const dialog = canvas.getByRole('dialog', { name: 'Easy run walk — conversational effort' })
+    await expect(within(dialog).getByText('Workout steps')).toBeVisible()
+    await expect(within(dialog).getByText('Warm up')).toBeVisible()
+  },
+}
+export const FitnessRename: Story = {
+  args: FitnessPlan.args,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Rename plan Running fitness' }))
+    const dialog = within(document.body).getByRole('dialog')
+    await expect(within(dialog).getByLabelText(/Plan name/)).toBeVisible()
+  },
+}
+export const FitnessPlanNarrow: Story = {
+  args: FitnessPlan.args,
+  decorators: [
+    (Story) => (
+      <div style={{ width: 320, maxWidth: '100%' }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement).getByRole('article')
+    await expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth)
+    await expect(within(card).getByRole('button', { name: 'Publish workouts' })).toBeVisible()
+  },
+}
+export const NoUpcomingWorkout: Story = {
+  args: {
+    data: {
+      ...data,
+      plans: [{ ...data.plans[0], nextSession: null, progress: null }],
+    },
   },
 }
 export const Empty: Story = { args: { data: { assessments: [], plans: [], drafts: [] } } }
@@ -79,11 +172,14 @@ export const SingleAssessment: Story = {
       drafts: [],
       assessments: [
         {
+          assessmentId: 'assessment-one',
           goalId: 'one',
           goalName: 'Complete a 10 km run',
           goalType: 'COMPLETION',
           scheduledDate: '2026-12-16',
           datePassed: false,
+          durationSeconds: 1200,
+          publication: 'not_published',
           stage: 'scheduled',
           draftId: null,
         },
@@ -94,7 +190,7 @@ export const SingleAssessment: Story = {
     const card = within(canvasElement).getByRole('article')
     const grid = card.closest('ul')!
     if (grid.clientWidth >= 700)
-      await expect(card.getBoundingClientRect().width).toBeLessThan(grid.clientWidth * 0.6)
+      await expect(card.getBoundingClientRect().width).toBeGreaterThan(grid.clientWidth * 0.95)
     await expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth)
   },
 }
@@ -109,6 +205,28 @@ export const SingleAssessmentNarrow: Story = {
   ],
   play: SingleAssessment.play,
 }
+export const AssessmentDeletionRetry: Story = {
+  args: {
+    data: {
+      plans: [],
+      drafts: [],
+      assessments: [
+        {
+          assessmentId: 'assessment-one',
+          goalId: 'one',
+          goalName: 'Complete a 10 km run',
+          goalType: 'COMPLETION',
+          scheduledDate: '2026-12-16',
+          datePassed: true,
+          durationSeconds: 1200,
+          publication: 'published',
+          stage: 'deleting',
+          draftId: null,
+        },
+      ],
+    },
+  },
+}
 export const AssessmentJourney: Story = {
   args: {
     data: {
@@ -116,38 +234,50 @@ export const AssessmentJourney: Story = {
       drafts: [],
       assessments: [
         {
+          assessmentId: 'assessment-one',
           goalId: 'one',
           goalName: 'Run my first 10 km',
           goalType: 'COMPLETION',
           scheduledDate: '2026-12-16',
           datePassed: false,
+          durationSeconds: 1200,
+          publication: 'not_published',
           stage: 'scheduled',
           draftId: null,
         },
         {
+          assessmentId: 'assessment-two',
           goalId: 'two',
           goalName: 'Build a consistent running habit',
           goalType: 'CONSISTENCY',
           scheduledDate: '2026-12-15',
           datePassed: true,
+          durationSeconds: 1200,
+          publication: 'published',
           stage: 'record',
           draftId: null,
         },
         {
+          assessmentId: 'assessment-three',
           goalId: 'three',
           goalName: 'Improve my 5 km',
           goalType: 'PERFORMANCE',
           scheduledDate: '2026-12-15',
           datePassed: true,
+          durationSeconds: 1200,
+          publication: 'published',
           stage: 'needs_attention',
           draftId: null,
         },
         {
+          assessmentId: 'assessment-four',
           goalId: 'four',
           goalName: 'Run comfortably again',
           goalType: 'COMPLETION',
           scheduledDate: '2026-12-14',
           datePassed: true,
+          durationSeconds: 1200,
+          publication: 'published',
           stage: 'ready',
           draftId: null,
         },
@@ -267,7 +397,7 @@ export const CancelConfirmation: Story = {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: /^Cancel plan for/ }))
     const dialog = within(canvas.getByRole('dialog'))
-    await expect(dialog.getByRole('checkbox')).not.toBeChecked()
+    await expect(dialog.queryByRole('checkbox')).not.toBeInTheDocument()
     await expect(dialog.getByRole('button', { name: 'Keep plan' })).toBeVisible()
   },
 }
@@ -282,7 +412,7 @@ export const ThreeActivePlans: Story = {
           id: 'consistency',
           goalName: 'Run 3 times per week',
           goalType: 'CONSISTENCY',
-          nextSession: { name: 'Easy run-walk assessment', date: '2026-12-07' },
+          nextSession: nextWorkout('Easy run-walk assessment', '2026-12-07'),
         },
         {
           ...data.plans[0],

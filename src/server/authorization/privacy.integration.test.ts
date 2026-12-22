@@ -247,10 +247,12 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
         targetDate: new Date(endDate),
       },
     })
-    await prisma.goalAssessment.create({
+    const assessment = await prisma.goalAssessment.create({
       data: {
         userId: owner.userId,
-        goalId: goal.id,
+        setupId: (
+          await prisma.planSetup.create({ data: { userId: owner.userId, goalId: goal.id } })
+        ).id,
         policyVersion: 'initial-assessment-v2',
         status: 'READY_TO_PLAN',
         scheduledDate: new Date(observationDate),
@@ -301,6 +303,10 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
     // A separate approved plan leaves the exchange draft available for import tests.
     content.workouts[0].workoutId = randomUUID()
     const planDraft = await createPlanDraft(owner, { goalId: goal.id, constraints })
+    await prisma.planSetup.update({
+      where: { id: assessment.setupId },
+      data: { draftId: planDraft.id },
+    })
     const generated = await saveGeneratedPlan(
       owner,
       { draftId: planDraft.id, expectedVersion: 0 },
@@ -315,6 +321,15 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
       expectedVersion: validated.version,
       expectedRevisionId: null,
       approve: true,
+    })
+    // Keep the separate exchange draft usable for the owner-scope regression cases.
+    await prisma.planSetup.update({
+      where: { id: assessment.setupId },
+      data: { draftId: draft.id },
+    })
+    await prisma.goalAssessment.update({
+      where: { id: assessment.id },
+      data: { status: 'READY_TO_PLAN' },
     })
     const receipt = await publication.queue(owner, {
       localWorkoutId: content.workouts[0].workoutId,
@@ -1051,21 +1066,32 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
   it('still permits explicit owner approval after the attacks, without automatic provider publication', async () => {
     const owner = await session('owner')
     const victim = actors.get('owner')!
+    await prisma.trainingPlan.update({
+      where: { id: victim.revision.planId },
+      data: {
+        status: 'COMPLETED',
+        endedAt: new Date(),
+        completionSource: 'AUTO',
+        goalAssessmentId: null,
+      },
+    })
     const preview = await previewPlanImportAction(victim.command, victim.responseText)
     if (!preview.success || !preview.value.valid) throw new Error('Expected valid owner import')
     const before = await prisma.planRevision.count({ where: { userId: owner.userId } })
     const outbox = await publication.list(owner)
-    expect(
-      await approveWizardPlanAction(
-        {
-          ...victim.command,
-          approve: true,
-          acknowledgedWarningIds: preview.value.preview.warnings.map((warning) => warning.id),
-          warningRationale: 'Synthetic regression fixture reviewed explicitly',
-        },
-        victim.responseText,
-      ),
-    ).toMatchObject({ success: true, value: { approved: true } })
+    const approval = await approveWizardPlanAction(
+      {
+        ...victim.command,
+        approve: true,
+        acknowledgedWarningIds: preview.value.preview.warnings.map((warning) => warning.id),
+        warningRationale: 'Synthetic regression fixture reviewed explicitly',
+      },
+      victim.responseText,
+    )
+    expect(approval, JSON.stringify(approval)).toMatchObject({
+      success: true,
+      value: { approved: true },
+    })
     expect(await prisma.planRevision.count({ where: { userId: owner.userId } })).toBe(before + 1)
     expect(await publication.list(owner)).toEqual(outbox)
     expect(fetcher).not.toHaveBeenCalled()
@@ -1158,7 +1184,7 @@ describe.skipIf(!enabled)('RUN-50 real-session privacy regression', () => {
       await prisma.workoutPublication.update({
         where: { id: actor.receipt.id },
         data: {
-          status: 'QUEUED',
+          status: 'PENDING',
           leaseToken: null,
           leaseExpiresAt: null,
         },

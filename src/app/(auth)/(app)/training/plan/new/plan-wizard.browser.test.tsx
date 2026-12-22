@@ -81,10 +81,112 @@ const click = async (el: HTMLElement) => {
   await act(async () => el.click())
 }
 async function openGoalPicker() {
+  const choosePurpose = button('Train for a goal')
+  if (choosePurpose) await click(choosePurpose)
   const change = button('Change goal')
   if (change) await click(change)
   await click(host.querySelector('#wizard-goal')!)
 }
+
+it('opens a general fitness draft without selecting or creating a goal', async () => {
+  props.goals = []
+  await act(async () => root.render(<PlanWizard {...props} />))
+  await click(button('Improve running fitness'))
+  expect(host.textContent).toContain('without a specific distance or finish date')
+  await click(button('Set training schedule'))
+  expect(props.onOpen).toHaveBeenCalledWith(expect.objectContaining({ goalId: null }))
+  expect(props.onCreateGoal).not.toHaveBeenCalled()
+})
+
+it('continues a fitness plan without a goal from schedule through review and save', async () => {
+  props.goals = []
+  await act(async () => root.render(<PlanWizard {...props} />))
+  await click(button('Improve running fitness'))
+  await click(button('Set training schedule'))
+  expect(button('Continue').getAttribute('form')).toBe('wizard-training-setup')
+  expect(host.querySelector('footer')?.textContent).toContain('Step 1 of 3')
+  await remount()
+  expect(button('Continue')).toBeDefined()
+  await click(button('Continue'))
+  expect(host.textContent).toContain('Step 2: Export / Chat / Import')
+  expect(host.querySelector('footer')?.textContent).toContain('Step 2 of 3')
+  expect(button('Continue').disabled).toBe(true)
+  await submit()
+  await upload(responseFile(wizardSaved.text))
+  expect(button('Continue').disabled).toBe(false)
+  await click(button('Continue'))
+  expect(props.onPreview).toHaveBeenCalledWith(
+    expect.objectContaining({ goalId: null, draftId: wizardSetup.draftId }),
+    wizardSaved.text,
+  )
+  expect(host.textContent).toContain('Step 3: Review & save')
+  expect(props.onApprove).not.toHaveBeenCalled()
+  await enter(host.querySelector<HTMLInputElement>('#wizard-plan-name')!, '  My fitness plan  ')
+  await click(button('Save training plan'))
+  expect(props.onApprove).toHaveBeenCalledWith(
+    expect.objectContaining({ goalId: null, approve: true }),
+    wizardSaved.text,
+    'My fitness plan',
+  )
+  expect(replace).toHaveBeenCalledWith('/training/plan/plan?notice=training-plan-saved')
+})
+
+it('directs a fitness plan validation issue to its schedule instead of a missing goal', async () => {
+  props.goals = []
+  props.onPreview = vi.fn().mockResolvedValue({
+    success: true,
+    value: {
+      valid: false,
+      errors: [
+        {
+          severity: 'blocking',
+          code: 'goal_feasibility',
+          path: [],
+          message: 'Check your schedule',
+        },
+      ],
+      repairPrompt: null,
+    },
+  })
+  await render({ ...wizardSaved, goalId: '', purpose: 'RUNNING_FITNESS' })
+  await click(button('Continue'))
+  expect(host.querySelector('a[href^="/goals/"]')).toBeNull()
+  expect(host.textContent).toContain('Review your training schedule')
+  await click(button('Review training schedule'))
+  expect(host.querySelector('#wizard-training-setup')).not.toBeNull()
+  expect(host.querySelector('footer')?.textContent).toContain('Step 1 of 3')
+})
+
+it('keeps the current card in place while preparing the schedule', async () => {
+  const operation = deferred<Awaited<ReturnType<PlanWizardProps['onOpen']>>>()
+  vi.mocked(props.onOpen).mockReturnValueOnce(operation.promise)
+  props.goals = []
+  await act(async () => root.render(<PlanWizard {...props} />))
+  await click(button('Improve running fitness'))
+  const card = button('Set training schedule').closest('.card')
+  const cardCount = host.querySelectorAll('.card').length
+  await click(button('Set training schedule'))
+  expect(button('Set training schedule').disabled).toBe(true)
+  expect(button('Set training schedule').closest('.card')).toBe(card)
+  expect(host.querySelectorAll('.card')).toHaveLength(cardCount)
+  expect(host.querySelector('[aria-label="Preparing training setup"]')).toBeNull()
+  await act(async () => operation.resolve({ success: true, value: wizardSetup }))
+  expect(host.querySelector('#wizard-training-setup')).not.toBeNull()
+})
+
+it('starts the required fitness assessment without a goal', async () => {
+  props.goals = []
+  props.feasibilityContext = unknownFeasibilityContext
+  props.onStartAssessment = vi.fn().mockResolvedValue({
+    success: true,
+    value: { assessmentId: '00000000-0000-4000-8000-000000000999' },
+  })
+  await act(async () => root.render(<PlanWizard {...props} />))
+  await click(button('Improve running fitness'))
+  expect(props.onStartAssessment).toHaveBeenCalledWith(expect.objectContaining({ goalId: null }))
+  expect(replace).toHaveBeenCalledWith('/training/assessment/00000000-0000-4000-8000-000000000999')
+  expect(props.onCreateGoal).not.toHaveBeenCalled()
+})
 async function render(saved = wizardSaved) {
   window.localStorage.setItem(
     wizardStorageKey(wizardOwner, props.refresh?.id),
@@ -130,6 +232,17 @@ async function upload(file: File) {
   const input = host.querySelector<HTMLInputElement>('#plan-response-file')!
   Object.defineProperty(input, 'files', { configurable: true, value: [file] })
   await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+}
+
+function responseFile(text: string) {
+  const file = new File([text], 'training-plan.json', { type: 'application/json' })
+  Object.defineProperty(file, 'text', { value: async () => text })
+  return file
+}
+
+function savedResponse() {
+  const raw = localStorage.getItem(wizardStorageKey(wizardOwner, props.refresh?.id))
+  return raw ? JSON.parse(raw).text : null
 }
 
 it('resumes the selected server draft instead of an older local draft for the same goal', async () => {
@@ -201,6 +314,28 @@ it('preserves an unreadable legacy browser draft and offers recovery without ope
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ goalId: '', step: 1 })
   expect(props.onOpen).not.toHaveBeenCalled()
 })
+
+it.each([false, true])(
+  'starts fresh with a resumable fitness draft after browser data is unreadable (refresh: %s)',
+  async (isRefresh) => {
+    props.goals = []
+    props.resume = { goalId: null, setup: wizardSetup }
+    if (isRefresh) props.refresh = { ...refreshChoice, goalId: null }
+    const key = wizardDraftStorageKey(wizardOwner, wizardSetup.draftId, wizardSetup.version)
+    localStorage.setItem(key, '{unreadable')
+    await act(async () => root.render(<PlanWizard {...props} />))
+    expect(host.textContent).toContain('Restore training draft')
+    await click(button('Start a fresh draft'))
+    await click(button('Start fresh'))
+    expect(host.textContent).toContain('Improve running fitness')
+    expect(host.querySelector('#wizard-training-setup')).not.toBeNull()
+    expect(button('Continue').getAttribute('form')).toBe('wizard-training-setup')
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+      purpose: 'RUNNING_FITNESS',
+      goalId: '',
+    })
+  },
+)
 
 it('restores the selected goal schedule and response instead of duplicating form state', async () => {
   props.initialGoalId = wizardGoal.id
@@ -285,6 +420,53 @@ it('recognizes a recorded assessment for a selected goal even without a goal in 
   await render({ ...wizardSaved, step: 1, setup: undefined, exportState: undefined })
   expect(props.onStartAssessment).not.toHaveBeenCalled()
   expect(button('Set training schedule')).toBeDefined()
+  const feedback = host.querySelector('[aria-label="Goal feasibility"]')!
+  expect(feedback.textContent).toContain('Assessment recorded')
+  expect(feedback.textContent).toContain('recent running history is still limited')
+  expect(feedback.textContent).not.toContain('A short, easy assessment')
+  expect(feedback.textContent).not.toContain('not enough recent running evidence')
+})
+
+it('recognizes a recorded fitness assessment without proposing another run', async () => {
+  props.goals = []
+  props.feasibilityContext = unknownFeasibilityContext
+  props.assessmentStates = [{ goalId: null, recorded: true, pending: false }]
+  await act(async () => root.render(<PlanWizard {...props} />))
+  await click(button('Improve running fitness'))
+  const feedback = host.querySelector('[aria-label="Goal feasibility"]')!
+  expect(feedback.textContent).toContain('Assessment recorded')
+  expect(feedback.textContent).not.toContain('A short, easy assessment')
+  expect(props.onStartAssessment).not.toHaveBeenCalled()
+  expect(button('Set training schedule')).toBeDefined()
+})
+
+it('does not request an assessment for a new goal after a recent activity', async () => {
+  props.feasibilityContext = {
+    ...unknownFeasibilityContext,
+    today: wizardSetup.today,
+    evidence: { ...unknownFeasibilityContext.evidence, daysSinceLastRecordedActivity: 1 },
+  }
+  props.assessmentStates = [{ goalId: 'another-goal', recorded: true, pending: false }]
+  await render({ ...wizardSaved, step: 1, setup: undefined, exportState: undefined })
+  expect(props.onStartAssessment).not.toHaveBeenCalled()
+  expect(button('Set training schedule')).toBeDefined()
+  expect(host.textContent).not.toContain('Recent activity recorded')
+  expect(host.textContent).not.toContain('A short, easy assessment')
+  expect(host.textContent).not.toContain('not enough recent running evidence')
+})
+
+it('still requires an assessment that is already in progress', async () => {
+  props.feasibilityContext = {
+    ...unknownFeasibilityContext,
+    today: wizardSetup.today,
+    evidence: { ...unknownFeasibilityContext.evidence, daysSinceLastRecordedActivity: 1 },
+  }
+  props.initialGoalId = wizardGoal.id
+  props.returningFromAssessment = true
+  props.assessmentStates = [{ goalId: wizardGoal.id, recorded: false, pending: true }]
+  await render({ ...wizardSaved, step: 1, setup: undefined, exportState: undefined })
+  expect(button('Continue assessment')).toBeDefined()
+  expect(button('Set training schedule')).toBeUndefined()
 })
 
 it('continues plan setup after the athlete skips the assessment', async () => {
@@ -443,6 +625,34 @@ it('updates the existing plan and navigates without publishing', async () => {
   expect(window.localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))).toBeNull()
 })
 
+it('updates and saves a fitness plan without requiring a goal', async () => {
+  props.goals = []
+  props.refresh = { ...refreshChoice, goalId: null }
+  props.onPreview = vi.fn().mockResolvedValue({ success: true, value: refreshPreview })
+  props.onApprove = vi.fn().mockResolvedValue({
+    success: true,
+    value: { approved: true, planId: refreshChoice.id, revisionId: 'revision', revisionNumber: 2 },
+  })
+  await render({ ...refreshSaved, goalId: '', purpose: 'RUNNING_FITNESS', step: 1 })
+  expect(button('Continue').getAttribute('form')).toBe('wizard-training-setup')
+  await click(button('Continue'))
+  expect(host.querySelector('footer')?.textContent).toContain('Step 2 of 3')
+  await click(button('Continue'))
+  expect(props.onPreview).toHaveBeenCalledWith(
+    expect.objectContaining({ goalId: null }),
+    refreshSaved.text,
+  )
+  expect(button('Save updated plan').disabled).toBe(false)
+  await click(button('Save updated plan'))
+  expect(props.onApprove).toHaveBeenCalledWith(
+    expect.objectContaining({ goalId: null, approve: true }),
+    refreshSaved.text,
+  )
+  expect(replace).toHaveBeenCalledWith(
+    `/training/plan/${refreshChoice.id}?notice=training-plan-updated`,
+  )
+})
+
 it('RUN-38 retains a stale refresh response and shows the server conflict without saving or publishing', async () => {
   props.refresh = refreshChoice
   props.onPreview = vi.fn().mockResolvedValue({
@@ -464,7 +674,7 @@ it('RUN-38 retains a stale refresh response and shows the server conflict withou
   await render(refreshSaved)
   await click(button('Continue'))
   expect(host.textContent).toContain('Reload the approved plan and export a fresh request')
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(refreshSaved.text)
+  expect(savedResponse()).toBe(refreshSaved.text)
   expect(props.onApprove).not.toHaveBeenCalled()
   expect(window.localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))).toContain(
     refreshChoice.goalId,
@@ -502,6 +712,19 @@ it('preserves the entire saved draft when the current goal is selected again', a
   expect(button('Continue')).toBeDefined()
 })
 
+it('accepts a new response only through a JSON file', async () => {
+  await render({ ...wizardSaved, text: '' })
+  expect(host.querySelector('#plan-response')).toBeNull()
+  expect(host.textContent).not.toContain('Paste JSON instead')
+  expect(button('Continue').disabled).toBe(true)
+  await upload(responseFile(wizardSaved.text))
+  expect(host.textContent).toContain('Selected file: training-plan.json')
+  expect(button('Continue').disabled).toBe(false)
+  await click(button('Continue'))
+  expect(props.onPreview).toHaveBeenCalledWith(expect.any(Object), wizardSaved.text)
+  expect(props.onApprove).not.toHaveBeenCalled()
+})
+
 it('waits for a delayed file read and approves only the response that was previewed', async () => {
   const reading = deferred<string>()
   const preview = structuredClone(wizardPreview)
@@ -526,15 +749,15 @@ it('waits for a delayed file read and approves only the response that was previe
   expect(button('Continue').getAttribute('aria-busy')).toBe('true')
   expect(button('Continue').querySelector('.button__spinner')).not.toBeNull()
   expect(host.textContent).not.toContain('Reading response file')
-  expect(host.querySelector('#plan-response')?.closest('details')?.open).toBe(false)
+  expect(host.querySelector('#plan-response')).toBeNull()
   expect(button('Back to Goal & Schedule').disabled).toBe(true)
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.disabled).toBe(true)
+  expect(host.querySelector<HTMLInputElement>('#plan-response-file')?.disabled).toBe(true)
   await click(button('Continue'))
   expect(props.onPreview).not.toHaveBeenCalled()
   await act(async () => reading.resolve(replacement))
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(replacement)
+  expect(savedResponse()).toBe(replacement)
   expect(button('Continue').hasAttribute('aria-busy')).toBe(false)
-  expect(host.querySelector('#plan-response')?.closest('details')?.open).toBe(false)
+  expect(host.querySelector('#plan-response')).toBeNull()
   expect(props.onApprove).not.toHaveBeenCalled()
   await click(button('Continue'))
   expect(props.onPreview).toHaveBeenCalledWith(expect.any(Object), replacement)
@@ -556,7 +779,7 @@ it('preserves response text and unlocks controls after a failed file read', asyn
   expect(button('Continue').disabled).toBe(true)
   await act(async () => reading.reject(new Error('Unreadable file')))
   expect(notifications()).toContain('The file could not be read')
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
   expect(button('Continue').disabled).toBe(false)
   expect(button('Back to Goal & Schedule').disabled).toBe(false)
   expect(props.onApprove).not.toHaveBeenCalled()
@@ -590,7 +813,7 @@ it.each(['Include stored sleep', 'Include saved pain'])(
     expect(host.querySelector<HTMLInputElement>('#plan-response-file')?.disabled).toBe(true)
     await click(option)
     expect(button('Continue').disabled).toBe(false)
-    expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+    expect(savedResponse()).toBe(wizardSaved.text)
     expect(props.onExport).not.toHaveBeenCalled()
     const saved = JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)
     expect(saved.exportState.result.requestId).toBe(wizardArtifact.requestId)
@@ -606,7 +829,7 @@ it.each(['Include stored sleep', 'Include saved pain'])(
 
 it('requires both optional choices to match before restoring the issued request', async () => {
   await render()
-  const [recovery, , limitations] = [
+  const [recovery, limitations] = [
     ...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
   ]
   await click(recovery)
@@ -638,7 +861,7 @@ it.each(['Include stored sleep', 'Include saved pain'])(
     expect(button('Continue').disabled).toBe(true)
     await click(option())
     expect(button('Continue').disabled).toBe(false)
-    expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+    expect(savedResponse()).toBe(wizardSaved.text)
     expect(props.onExport).not.toHaveBeenCalled()
     const restored = JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)
     expect(restored.exportState.result.requestId).toBe(wizardArtifact.requestId)
@@ -656,24 +879,22 @@ it('keeps changed optional choices inactive across reload until both are undone'
   await render()
   const options = () => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
   await click(options()[0])
-  await click(options()[2])
+  await click(options()[1])
   await click(options()[0])
   await remount()
   expect(button('Continue').disabled).toBe(true)
-  await click(options()[2])
+  await click(options()[1])
   expect(button('Continue').disabled).toBe(false)
   expect(props.onExport).not.toHaveBeenCalled()
 })
 
-it('preserves an explicit feedback opt-in across reload', async () => {
+it('always includes feedback in restored wizard settings without a separate checkbox', async () => {
   await render()
-  const feedback = () =>
-    [...host.querySelectorAll('label')]
-      .find((item) => item.textContent?.includes('Include saved workout effort'))!
-      .querySelector('input')!
-  await click(feedback())
   await remount()
-  expect(feedback().checked).toBe(true)
+  expect(host.textContent).not.toContain('Include saved workout effort')
+  expect(host.textContent).toContain('saved workout effort, discomfort and stopped-early feedback')
+  const saved = JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)
+  expect(saved.exportState.consent.assessmentFeedback).toBe(true)
 })
 
 it('never restores a superseded request after exporting different health choices', async () => {
@@ -722,7 +943,7 @@ it('reissues a cached request after the Garmin source changes while retaining th
   })
   expect(props.onExport).toHaveBeenCalledOnce()
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(nextArtifact.prompt)
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
   const saved = JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)
   expect(saved.exportState.result.requestId).toBe(nextId)
   expect(saved.text).toBe(wizardSaved.text)
@@ -735,7 +956,7 @@ it('does not share a cached request when its source cannot be checked', async ()
   expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
   expect(props.onExport).not.toHaveBeenCalled()
   expect(notifications()).toContain('Try again.')
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
 })
 
 it('does not copy an expired request and preserves the imported response', async () => {
@@ -748,7 +969,7 @@ it('does not copy an expired request and preserves the imported response', async
   await click(button('Copy prompt'))
   expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
   expect(notifications()).toContain('Return to Goal & Schedule')
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
 })
 
 it('does not resurrect a request after a failed attempt to issue its replacement', async () => {
@@ -761,7 +982,7 @@ it('does not resurrect a request after a failed attempt to issue its replacement
   await click(recovery())
   expect(button('Continue').disabled).toBe(true)
   expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
 })
 
 it('keeps the response and returns to the date controls after a past start-date error', async () => {
@@ -773,7 +994,7 @@ it('keeps the response and returns to the date controls after a past start-date 
   await click(button('Copy prompt'))
   expect(notifications()).toContain(message)
   expect(button('Reload saved schedule')).toBeUndefined()
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
   await click(button('Back to Goal & Schedule'))
   expect(host.querySelector('#detail-start')).not.toBeNull()
   expect(JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!).text).toBe(
@@ -800,7 +1021,8 @@ it('guides a user with no goals through unnamed goal creation, constraints, manu
   props.goals = []
   props.onCreateGoal = vi.fn().mockResolvedValue({ ...wizardGoal, name: 'Run 12.345 km' })
   await act(async () => root.render(<PlanWizard {...props} />))
-  expect(host.textContent).toContain('Step 1: Goal & Training Schedule')
+  expect(host.textContent).toContain('Step 1: Training focus & schedule')
+  await click(button('Train for a goal'))
   await click(button('Create a new goal'))
   const dialog = host.querySelector('dialog')!
   expect(dialog.querySelector<HTMLInputElement>('input[id$="-name"]')!.required).toBe(false)
@@ -822,7 +1044,7 @@ it('guides a user with no goals through unnamed goal creation, constraints, manu
   await submit()
   expect(button('Copy prompt')).toBeDefined()
   expect(props.onApprove).not.toHaveBeenCalled()
-  await enter(host.querySelector('#plan-response')!, wizardSaved.text)
+  await upload(responseFile(wizardSaved.text))
   await click(button('Continue'))
   expect(host.textContent).toContain('Step 3: Review & save')
   expect(host.textContent).toContain('Build a sustainable base')
@@ -876,7 +1098,7 @@ it('restores response text after a failed validation and keeps a repair prompt a
   await act(async () => root.unmount())
   root = createRoot(host)
   await act(async () => root.render(<PlanWizard {...props} />))
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
 })
 it('restores review input but requires revalidation before an explicit save', async () => {
   await render({ ...wizardSaved, step: 3 })
@@ -950,8 +1172,8 @@ it('requires another deliberate save if the server returns new load concerns', a
     {
       ...updated.preview.warnings[0],
       id: 'fedcba987654fedcba987654',
-      code: 'frequency_jump',
-      message: 'New running-frequency concern',
+      code: 'duration_unknown',
+      message: 'The session duration cannot be determined.',
     },
   ]
   updated.preview.review.unacknowledgedWarningIds = [updated.preview.warnings[0].id]
@@ -967,7 +1189,7 @@ it('requires another deliberate save if the server returns new load concerns', a
   expect(props.onApprove).not.toHaveBeenCalled()
   await click(button('Save training plan'))
   expect(props.onApprove).toHaveBeenCalledTimes(1)
-  expect(host.textContent).toContain('More running days')
+  expect(host.textContent).toContain('Check session duration')
   expect(host.textContent).not.toContain('Training plan saved')
   expect(props.onApprove).toHaveBeenLastCalledWith(
     expect.objectContaining({ acknowledgedWarningIds: [wizardPreview.preview.warnings[0].id] }),
@@ -984,6 +1206,29 @@ it('requires another deliberate save if the server returns new load concerns', a
   )
   expect(replace).toHaveBeenCalledWith('/training/plan/plan?notice=training-plan-saved')
 })
+it('does not display or acknowledge retired heuristic warnings', async () => {
+  const legacy = structuredClone(wizardPreview)
+  legacy.preview.warnings = [
+    { ...legacy.preview.warnings[0], code: 'frequency_jump', message: 'More running days' },
+    {
+      ...legacy.preview.warnings[0],
+      id: 'fedcba987654fedcba987654',
+      code: 'distance_jump',
+      message: 'A larger weekly workload',
+    },
+  ]
+  props.onPreview = vi.fn().mockResolvedValue({ success: true, value: legacy })
+  await render()
+  await click(button('Continue'))
+  expect(host.textContent).not.toContain('More running days')
+  expect(host.textContent).not.toContain('A larger weekly workload')
+  await click(button('Save training plan'))
+  expect(props.onApprove).toHaveBeenCalledWith(
+    expect.objectContaining({ acknowledgedWarningIds: [] }),
+    wizardSaved.text,
+  )
+})
+
 it('keeps one account draft out of another account session', async () => {
   await render()
   await click(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!)
@@ -993,7 +1238,7 @@ it('keeps one account draft out of another account session', async () => {
   )
   props.ownerId = 'another-user'
   await remount()
-  expect(host.textContent).toContain('Step 1: Goal & Training Schedule')
+  expect(host.textContent).toContain('Step 1: Training focus & schedule')
   expect(host.querySelector('#plan-response')).toBeNull()
   expect(button('Copy prompt')).toBeUndefined()
   expect(window.localStorage.getItem(wizardStorageKey(wizardOwner))).toBe(ownerDraft)
@@ -1102,7 +1347,7 @@ it('still requires a fresh export after changing the detail window in step 1', a
   expect(props.onExport).not.toHaveBeenCalled()
   expect(button('Copy prompt')).toBeDefined()
   expect(button('Continue').disabled).toBe(true)
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
 })
 
 it('does not offer to reopen the active draft and preserves unchanged work', async () => {
@@ -1115,7 +1360,7 @@ it('does not offer to reopen the active draft and preserves unchanged work', asy
   expect(window.localStorage.getItem(wizardStorageKey(wizardOwner))).toContain(wizardSetup.draftId)
   await submit()
   expect(button('Copy prompt')).toBeDefined()
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
   expect(button('Continue').disabled).toBe(false)
 })
 
@@ -1261,9 +1506,9 @@ it('confirms a goal switch only when unsaved current work cannot be preserved', 
   expect(host.querySelector('dialog[open]')).toBeNull()
   expect(host.querySelector('#wizard-goal')?.textContent).toContain(otherGoal.name)
   await submit()
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(
-    'Saved second-goal response',
-  )
+  expect(host.textContent).toContain('Saved response ready to review.')
+  await click(button('Continue'))
+  expect(props.onPreview).toHaveBeenCalledWith(expect.any(Object), 'Saved second-goal response')
   expect(props.onOpen).not.toHaveBeenCalled()
 })
 
@@ -1335,7 +1580,7 @@ it('keeps both goal drafts intact when reading the target fails and restores it 
     )!,
   )
   await submit()
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(target.text)
+  expect(savedResponse()).toBe(target.text)
   expect(props.onOpen).not.toHaveBeenCalled()
 })
 
@@ -1357,7 +1602,7 @@ it('does not autosave an empty draft after an initial storage read failure and s
   read.mockRestore()
   expect(window.localStorage.getItem(key)).toBe(original)
   await click(button('Retry loading draft'))
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
   expect(button('Copy prompt')).toBeDefined()
   expect(props.onOpen).not.toHaveBeenCalled()
 })
@@ -1383,7 +1628,7 @@ it('bounds uploads, reads files without approving, and invalidates earlier revie
   Object.defineProperty(file, 'text', { value: async () => '{broken response' })
   Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
   await act(async () => fileInput.dispatchEvent(new Event('change', { bubbles: true })))
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe('{broken response')
+  expect(savedResponse()).toBe('{broken response')
   expect(props.onPreview).not.toHaveBeenCalled()
   expect(props.onApprove).not.toHaveBeenCalled()
 })
@@ -1407,6 +1652,7 @@ it('keeps navigation and import disabled while issuing the request', async () =>
 
 it('blocks the canonical wizard export and continuation for a confirmed novice marathon deadline', async () => {
   props.goals = [{ ...wizardGoal, type: 'COMPLETION', distanceMeters: 42195 }]
+  props.assessmentStates = [{ goalId: wizardGoal.id, recorded: true, pending: false }]
   props.feasibilityContext = {
     ...unknownFeasibilityContext,
     today: wizardSetup.today,
@@ -1422,6 +1668,9 @@ it('blocks the canonical wizard export and continuation for a confirmed novice m
   })
   expect(host.querySelector('[aria-label="Goal feasibility"]')?.textContent).toContain(
     'Adjust this target',
+  )
+  expect(host.querySelector('[aria-label="Goal feasibility"]')?.textContent).not.toContain(
+    'A short, easy assessment',
   )
   expect(button('Copy prompt').disabled).toBe(true)
   expect(button('Download JSON').disabled).toBe(true)
@@ -1489,7 +1738,7 @@ it('preserves a prior draft but requires assessment when current evidence is unk
   expect(props.onApprove).not.toHaveBeenCalled()
 })
 
-it('presents three numbered steps, visible optional health choices and file-first import without diagnostics', async () => {
+it('presents three numbered steps, visible optional health choices and file-only import without diagnostics', async () => {
   await render({
     ...wizardSaved,
     text: '',
@@ -1500,9 +1749,9 @@ it('presents three numbered steps, visible optional health choices and file-firs
     (item) => item.querySelector('legend')?.textContent === 'Optional health data',
   )!
   expect(optionalHealth.closest('details')).toBeNull()
-  expect(optionalHealth.querySelectorAll('input[type="checkbox"]')).toHaveLength(3)
-  const paste = host.querySelector('#plan-response')!.closest('details')!
-  expect(paste.open).toBe(false)
+  expect(optionalHealth.querySelectorAll('input[type="checkbox"]')).toHaveLength(2)
+  expect(host.querySelector('#plan-response')).toBeNull()
+  expect(host.textContent).not.toContain('Paste JSON instead')
   expect(host.querySelector('#plan-response-file')).not.toBeNull()
   const footer = host.querySelector('footer')!
   expect(footer.textContent).toContain('Step 2 of 3')
@@ -1522,13 +1771,11 @@ it('presents three numbered steps, visible optional health choices and file-firs
   ]) {
     expect(host.textContent).not.toContain(text)
   }
-  await click(paste.querySelector('summary')!)
-  expect(paste.open).toBe(true)
-  await enter(host.querySelector('#plan-response')!, wizardSaved.text)
+  await upload(responseFile(wizardSaved.text))
   await click(button('Back to Goal & Schedule'))
   expect(host.querySelector('footer')?.textContent).toContain('Save & exit')
   await submit()
-  expect(host.querySelector<HTMLTextAreaElement>('#plan-response')?.value).toBe(wizardSaved.text)
+  expect(savedResponse()).toBe(wizardSaved.text)
   expect(props.onApprove).not.toHaveBeenCalled()
 })
 
@@ -1538,12 +1785,7 @@ it('never recreates a server-deleted draft from an older open wizard tab', async
   localStorage.setItem(deletedDraftKey(wizardOwner, wizardSetup.draftId), 'deleted')
   localStorage.removeItem(key)
   localStorage.removeItem(wizardGoalStorageKey(wizardOwner, wizardGoal.id))
-  const area = host.querySelector<HTMLTextAreaElement>('textarea')!
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-  await act(async () => {
-    setter.call(area, 'new work from a stale tab')
-    area.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  await upload(responseFile('new work from a stale tab'))
   expect(localStorage.getItem(key)).toBeNull()
   expect(localStorage.getItem(wizardGoalStorageKey(wizardOwner, wizardGoal.id))).toBeNull()
 })

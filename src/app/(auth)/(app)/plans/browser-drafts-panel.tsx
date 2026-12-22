@@ -77,21 +77,24 @@ export function BrowserDraftsPanel({
         ? [
             wizardDraftStorageKey(ownerId, server.id, server.version),
             wizardStorageKey(ownerId),
-            wizardGoalStorageKey(ownerId, assessment.goalId),
+            ...(assessment.goalId ? [wizardGoalStorageKey(ownerId, assessment.goalId)] : []),
           ]
-        : [wizardStorageKey(ownerId), wizardGoalStorageKey(ownerId, assessment.goalId)]
+        : [
+            wizardStorageKey(ownerId),
+            ...(assessment.goalId ? [wizardGoalStorageKey(ownerId, assessment.goalId)] : []),
+          ]
       const selected = keys
         .map((key) => allEntries.find((entry) => entry.key === key))
         .find(
           (entry) =>
-            entry?.goalId === assessment.goalId &&
+            entry?.goalId === (assessment.goalId ?? '') &&
             (server
               ? entry.draftId === server.id && entry.version === server.version
               : !entry.draftId),
         )
       if (selected)
         for (const entry of allEntries)
-          if (entry.goalId === assessment.goalId && entry.raw === selected.raw)
+          if (entry.goalId === (assessment.goalId ?? '') && entry.raw === selected.raw)
             representedKeys.add(entry.key)
     }
   }
@@ -111,7 +114,7 @@ export function BrowserDraftsPanel({
       href: server.resumable
         ? server.planId
           ? `/training/plan/refresh?planId=${server.planId}&draftId=${server.id}`
-          : `/training/plan/new?goalId=${server.goalId}&draftId=${server.id}`
+          : `/training/plan/new?${server.goalId ? `goalId=${server.goalId}` : 'purpose=RUNNING_FITNESS'}&draftId=${server.id}`
         : undefined,
     }
   })
@@ -133,7 +136,7 @@ export function BrowserDraftsPanel({
         entry.draftId ? copy.draftId === entry.draftId : copy.key === entry.key,
       ),
       href:
-        !entry.draftId && !assessments.some((item) => item.goalId === entry.goalId)
+        !entry.draftId && !assessments.some((item) => (item.goalId ?? '') === entry.goalId)
           ? entry.goalId
             ? `/training/plan/new?goalId=${encodeURIComponent(entry.goalId)}`
             : '/training/plan/new'

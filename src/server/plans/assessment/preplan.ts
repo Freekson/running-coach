@@ -1,4 +1,5 @@
 import 'server-only'
+import { assertNoPendingAssessmentDeletion } from './deletion-state'
 
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
@@ -17,6 +18,7 @@ import {
 import { getPrismaClient } from '@/server/db/client'
 import {
   assertGoalFeasible,
+  assessRunningFitness,
   feasibilityGoalFromRecord,
   readGoalFeasibilityContext,
 } from '@/server/goals/feasibility'
@@ -30,32 +32,41 @@ import {
   readPrePlanObservation,
 } from './preplan-observation'
 import {
+  AssessmentPendingError,
   assertSkippedAssessmentPublicationSettled,
   hasNoAssessmentPublicationEffect,
 } from './skipped-publication'
 import { activityDuplicateGroup } from '@/server/activity/duplicate-group'
-import { planTransaction } from '../transaction'
+import { assertNoActivePlan, planTransaction } from '../transaction'
 import { constraintsFromDraft } from '../content'
 import { readAssessmentSetup, readMissedAssessmentSessions } from './preplan-history'
 import { assessmentDraftLimitConflict } from './draft-limits'
 import { publicationPayloadSchema } from '@/server/intervals/publication-contract'
 import { hasSettledSupersededIntent } from '@/server/intervals/publication-baseline'
 
-const commandSchema = z.strictObject({
-  goalId: z.uuid(),
+const assessmentCommandFields = {
   draftId: z.uuid().optional(),
   createNewPlan: z.boolean().optional(),
   restartSkipped: z.boolean().optional(),
   browserTimezone: z.string().optional(),
   continuousRunning: z.enum(['yes', 'no', 'unsure']).optional(),
   maxSessionMinutes: z.coerce.number().int().min(5).max(20).default(20),
-})
+}
+const commandSchema = z.union([
+  z.strictObject({ ...assessmentCommandFields, goalId: z.uuid() }),
+  z.strictObject({ ...assessmentCommandFields, purpose: z.literal('RUNNING_FITNESS') }),
+])
 const assessmentIdSchema = z.uuid()
 async function lockAssessment(tx: Prisma.TransactionClient, userId: string, id: string) {
   await tx.$queryRaw`SELECT id FROM goal_assessments WHERE user_id = ${userId}::uuid AND id = ${id}::uuid FOR UPDATE`
 }
 
 export class PrePlanAssessmentUnavailableError extends Error {}
+export class PrePlanAssessmentDurationError extends PrePlanAssessmentUnavailableError {
+  constructor() {
+    super('Set the maximum session duration to at least 20 minutes to continue.')
+  }
+}
 export class PrePlanAssessmentConflictError extends Error {}
 
 async function saveAssessmentDate(
@@ -91,23 +102,22 @@ async function saveAssessmentDate(
     publication &&
     (publication.pendingWrite ||
       publication.leaseToken ||
-      (!['PUBLISHED', 'CANCELLED'].includes(publication.status) &&
+      (publication.status !== 'SUCCESS' &&
         !settledSuperseded &&
         !hasNoAssessmentPublicationEffect(publication)))
   )
     throw new PrePlanAssessmentConflictError()
   // Keep the provider's stable ID while its confirmed event may still be upcoming.
-  const baseline =
-    publication && ['PUBLISHED', 'CANCELLED'].includes(publication.status) ? intent : confirmed
+  const baseline = publication && publication.status === 'SUCCESS' ? intent : confirmed
   // A lookup on the original date cannot rule out a manually moved remote event.
   let keepPublicationIdentity =
     !!publication &&
     settledSuperseded &&
-    (publication.errorCode === 'STALE_BASELINE_VERIFIED' ||
+    (publication.errorCode === 'OBSOLETE_BASELINE_VERIFIED' ||
       (confirmed.success && confirmed.data.cancelled && intent.success && !intent.data.cancelled))
   if (
     publication &&
-    publication.status !== 'CANCELLED' &&
+    !(publication.status === 'SUCCESS' && publication.operation === 'CANCEL') &&
     !hasNoAssessmentPublicationEffect(publication)
   ) {
     if (!baseline.success) keepPublicationIdentity = true
@@ -143,25 +153,33 @@ async function saveAssessmentDate(
   })
 }
 
-/** Creates exactly one stable publishable assessment for an owned Goal. */
+/** Create or resume the assessment belonging to the current plan setup. */
 export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, now = new Date()) {
   const userId = ownerId(owner)
   const input = commandSchema.parse(raw)
   return planTransaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${input.goalId}::uuid FOR UPDATE`
-    const goal = await tx.goal.findFirst({
-      where: ownedIdWhere(owner, input.goalId),
-    })
-    if (!goal || goal.archived) throw new OwnedResourceNotFoundError()
+    const goalId = 'goalId' in input ? input.goalId : null
+    if (goalId)
+      await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${goalId}::uuid FOR UPDATE`
+    const goal = goalId ? await tx.goal.findFirst({ where: ownedIdWhere(owner, goalId) }) : null
+    if (goalId && (!goal || goal.archived)) throw new OwnedResourceNotFoundError()
+    await assertNoActivePlan(tx, owner)
+    await assertNoPendingAssessmentDeletion(tx, owner)
     const draft = input.draftId
       ? await tx.planDraft.findFirst({
-          where: { userId, id: input.draftId, goalId: goal.id, state: { not: 'APPROVED' } },
+          where: { userId, id: input.draftId, goalId, state: { not: 'APPROVED' } },
         })
       : null
     if (input.draftId && (!draft || draft.planId || draft.baseRevisionId))
       throw new OwnedResourceNotFoundError()
     const existing = await tx.goalAssessment.findFirst({
-      where: { userId, goalId: goal.id },
+      where: {
+        userId,
+        setup: {
+          goalId,
+          OR: [{ draftId: null }, { draft: { state: { not: 'APPROVED' } } }],
+        },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     })
     if (existing?.status === 'SKIPPED' && !input.restartSkipped) return existing
@@ -172,12 +190,16 @@ export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, 
     const needsNewAssessment =
       !!existing &&
       ['READY_TO_PLAN', 'PLAN_CREATED'].includes(existing.status) &&
-      !isCurrentPrePlanObservation(previousObservation, existing.timezone, now) &&
-      (existing.status === 'READY_TO_PLAN' ? !!previousObservation : true)
+      (existing.status === 'PLAN_CREATED' ||
+        (!isCurrentPrePlanObservation(previousObservation, existing.timezone, now) &&
+          !!previousObservation))
     if (existing && !needsNewAssessment && !['CANCELED', 'SKIPPED'].includes(existing.status)) {
       if (!draft || !['PENDING', 'NO_DATA'].includes(existing.status)) return existing
       await lockAssessment(tx, userId, existing.id)
-      const current = await tx.goalAssessment.findFirst({ where: { userId, id: existing.id } })
+      const current = await tx.goalAssessment.findFirst({
+        where: { userId, id: existing.id },
+        include: { setup: { select: { draftId: true } } },
+      })
       if (!current || !['PENDING', 'NO_DATA'].includes(current.status))
         throw new PrePlanAssessmentConflictError()
       const setup = readAssessmentSetup(current.result)
@@ -189,7 +211,10 @@ export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, 
         setup?.maxSessionMinutes ?? durationMinutes,
         constraints.maxSessionMinutes ?? 20,
       )
-      if (setup?.draftId === draft.id && durationMinutes <= cap) return current
+      if (durationMinutes > cap) throw new PrePlanAssessmentDurationError()
+      const boundDraftId = current.setup.draftId ?? setup?.draftId
+      if (boundDraftId && boundDraftId !== draft.id) throw new PrePlanAssessmentConflictError()
+      if (boundDraftId === draft.id && durationMinutes <= cap) return current
       const receipt = await tx.workoutPublication.findUnique({
         where: {
           userId_provider_localWorkoutId: {
@@ -199,37 +224,14 @@ export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, 
           },
         },
       })
-      if (receipt?.pendingWrite || receipt?.leaseToken || receipt?.status === 'UNCERTAIN')
-        throw new PrePlanAssessmentConflictError()
-      const date = current.scheduledDate.toISOString().slice(0, 10)
-      if (durationMinutes > cap && date < healthLocalDay(now.toISOString(), current.timezone))
-        throw new PrePlanAssessmentConflictError()
-      const definition =
-        durationMinutes > cap
-          ? initialAssessmentPrescription(
-              current.id,
-              date,
-              {
-                ...constraints,
-                // Keep the chosen date; changing the session does not reschedule it.
-                availableWeekdays: [0, 1, 2, 3, 4, 5, 6],
-                maxSessionMinutes: cap,
-              },
-              {
-                // Keep an existing run-walk session conservative if profile data changed.
-                runningBackground: currentDefinition.steps.some((step) => step.type === 'repeat')
-                  ? 'new_runner'
-                  : 'unknown',
-                continuousRunning: z
-                  .enum(['yes', 'no', 'unsure'])
-                  .safeParse(current.continuousRunning).data,
-              },
-            ).definition
-          : currentDefinition
+      if (receipt?.pendingWrite || receipt?.leaseToken) throw new PrePlanAssessmentConflictError()
+      await tx.planSetup.update({
+        where: { userId_id: { userId, id: current.setupId } },
+        data: { draftId: draft.id },
+      })
       return tx.goalAssessment.update({
         where: { userId_id: { userId, id: current.id } },
         data: {
-          definition,
           result: {
             ...(current.result &&
             typeof current.result === 'object' &&
@@ -250,29 +252,22 @@ export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, 
     const defaults = draft
       ? constraintsFromDraft(draft)
       : planConstraintDefaults(profile, input.browserTimezone)
-    const constraints = {
-      ...defaults,
-      maxSessionMinutes: Math.min(input.maxSessionMinutes, defaults.maxSessionMinutes ?? 20),
-    }
-    const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
-      now,
-      constraints,
-      timezone: constraints.timezone,
-      goalId: goal.id,
-    })
+    if (defaults.maxSessionMinutes !== null && defaults.maxSessionMinutes < 20)
+      throw new PrePlanAssessmentDurationError()
+    const constraints = { ...defaults, maxSessionMinutes: 20 }
+    const feasibility = goal
+      ? await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+          now,
+          constraints,
+          timezone: constraints.timezone,
+          goalId: goal.id,
+        })
+      : await assessRunningFitness(owner, tx, { now, constraints, timezone: constraints.timezone })
     if (feasibility.assessment.assessmentRecommendation !== 'optional_easy_session')
       throw new PrePlanAssessmentUnavailableError(
         'Current evidence does not recommend an assessment.',
       )
     const runningBackground = runningBackgroundSchema.parse(feasibility.context.background)
-    const activePlan = await tx.trainingPlan.findFirst({
-      where: { userId, goalId: goal.id, status: 'ACTIVE', currentRevisionId: { not: null } },
-      select: { id: true },
-    })
-    if (activePlan && !input.createNewPlan)
-      throw new PrePlanAssessmentUnavailableError(
-        'This goal already has an active plan. Update the existing plan instead.',
-      )
     if (needsNewAssessment && existing?.status === 'READY_TO_PLAN') {
       const receipt = await tx.workoutPublication.findUnique({
         where: {
@@ -283,15 +278,14 @@ export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, 
           },
         },
       })
-      if (receipt?.pendingWrite || receipt?.leaseToken || receipt?.status === 'UNCERTAIN')
-        throw new PrePlanAssessmentConflictError()
+      if (receipt?.pendingWrite || receipt?.leaseToken) throw new PrePlanAssessmentConflictError()
       await tx.goalAssessment.update({
         where: { userId_id: { userId, id: existing.id } },
         data: { status: 'CANCELED' },
       })
     }
     if (existing?.status === 'SKIPPED')
-      await assertSkippedAssessmentPublicationSettled(tx, owner, goal.id)
+      await assertSkippedAssessmentPublicationSettled(tx, owner, goalId)
     const scheduledDate = healthLocalDay(now.toISOString(), constraints.timezone)
     const prescription = initialAssessmentPrescription(
       reusable?.id ?? randomUUID(),
@@ -319,9 +313,23 @@ export async function startPrePlanAssessment(owner: OwnerContext, raw: unknown, 
       discomfort: null,
       stoppedEarly: null,
     }
-    return reusable
-      ? tx.goalAssessment.update({ where: { id: reusable.id, userId }, data })
-      : tx.goalAssessment.create({ data: { ...data, userId, goalId: goal.id } })
+    if (reusable) {
+      if (draft)
+        await tx.planSetup.update({
+          where: { userId_id: { userId, id: reusable.setupId } },
+          data: { draftId: draft.id },
+        })
+      return tx.goalAssessment.update({ where: { id: reusable.id, userId }, data })
+    }
+    const setup = await tx.planSetup.create({
+      data: {
+        userId,
+        goalId,
+        purpose: goalId ? 'GOAL' : 'RUNNING_FITNESS',
+        ...(draft ? { draftId: draft.id } : {}),
+      },
+    })
+    return tx.goalAssessment.create({ data: { ...data, userId, setupId: setup.id } })
   })
 }
 
@@ -330,19 +338,51 @@ export async function getPrePlanAssessment(owner: OwnerContext, goalId: string) 
   const id = assessmentIdSchema.parse(goalId)
   const prisma = await getPrismaClient()
   const assessment = await prisma.goalAssessment.findFirst({
-    where: { userId, goalId: id },
+    where: { userId, setup: { goalId: id } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    include: { plan: { select: { id: true } } },
+    include: { plan: { select: { id: true } }, setup: { select: { goalId: true, draftId: true } } },
   })
   if (!assessment) return null
+  return describePrePlanAssessment(prisma, owner, assessment)
+}
+
+async function describePrePlanAssessment(
+  prisma: Awaited<ReturnType<typeof getPrismaClient>>,
+  owner: OwnerContext,
+  assessment: Prisma.GoalAssessmentGetPayload<{
+    include: { plan: { select: { id: true } }; setup: { select: { goalId: true; draftId: true } } }
+  }>,
+) {
   const result = await readPrePlanObservation(prisma, owner, assessment.activityId)
   const draftLimitConflict = await assessmentDraftLimitConflict(prisma, assessment)
+  const savedSetup = readAssessmentSetup(assessment.result)
   return {
     ...assessment,
-    setup: readAssessmentSetup(assessment.result),
+    goalId: assessment.setup.goalId,
+    setup: savedSetup
+      ? {
+          ...savedSetup,
+          ...(assessment.setup.draftId ? { draftId: assessment.setup.draftId } : {}),
+        }
+      : assessment.setup.draftId
+        ? { draftId: assessment.setup.draftId, maxSessionMinutes: 20 }
+        : null,
     draftLimitConflict,
     result,
   }
+}
+
+/** Read the exact assessment by its identity, scoped to its owner. */
+export async function getPrePlanAssessmentById(owner: OwnerContext, rawId: string) {
+  const userId = ownerId(owner)
+  const id = assessmentIdSchema.parse(rawId)
+  const prisma = await getPrismaClient()
+  const assessment = await prisma.goalAssessment.findFirst({
+    where: { id, userId },
+    include: { plan: { select: { id: true } }, setup: { select: { goalId: true, draftId: true } } },
+  })
+  if (!assessment) throw new OwnedResourceNotFoundError()
+  return describePrePlanAssessment(prisma, owner, assessment)
 }
 
 /** Owner-scoped status for every selectable goal, without exposing activity details. */
@@ -352,15 +392,28 @@ export async function listPrePlanAssessmentStates(owner: OwnerContext) {
   const assessments = await prisma.goalAssessment.findMany({
     where: {
       userId,
-      goal: { archived: false },
+      status: { in: ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN', 'SKIPPED'] },
+      setup: {
+        AND: [
+          { OR: [{ goalId: null }, { goal: { archived: false } }] },
+          { OR: [{ draftId: null }, { draft: { state: { not: 'APPROVED' } } }] },
+        ],
+      },
     },
-    select: { goalId: true, status: true, activityId: true, timezone: true },
+    select: {
+      id: true,
+      setup: { select: { goalId: true } },
+      status: true,
+      activityId: true,
+      timezone: true,
+    },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   })
   const seen = new Set<string>()
   const latest = assessments.filter((assessment) => {
-    if (seen.has(assessment.goalId)) return false
-    seen.add(assessment.goalId)
+    const key = assessment.setup.goalId ?? 'RUNNING_FITNESS'
+    if (seen.has(key)) return false
+    seen.add(key)
     return true
   })
   return Promise.all(
@@ -372,7 +425,8 @@ export async function listPrePlanAssessmentStates(owner: OwnerContext) {
         ['READY_TO_PLAN', 'PLAN_CREATED'].includes(assessment.status) &&
         isCurrentPrePlanObservation(observation, assessment.timezone)
       return {
-        goalId: assessment.goalId,
+        assessmentId: assessment.id,
+        goalId: assessment.setup.goalId,
         recorded,
         ...(assessment.status === 'SKIPPED' ? { skipped: true } : {}),
         pending:
@@ -400,7 +454,7 @@ export async function reschedulePrePlanAssessment(
         userId,
         id: parsedId,
         status: { in: ['PENDING', 'NO_DATA'] },
-        goal: { archived: false },
+        setup: { OR: [{ goalId: null }, { goal: { archived: false } }] },
       },
     })
     const now = new Date()
@@ -435,9 +489,8 @@ export async function updatePrePlanAssessmentSettings(owner: OwnerContext, raw: 
       where: {
         userId,
         id: input.assessmentId,
-        goalId: input.goalId,
+        setup: { goalId: input.goalId, goal: { archived: false } },
         status: { in: ['PENDING', 'NO_DATA'] },
-        goal: { archived: false },
       },
     })
     if (!assessment || assessment.updatedAt.toISOString() !== input.expectedUpdatedAt)
@@ -482,7 +535,7 @@ export async function updatePrePlanAssessmentSettings(owner: OwnerContext, raw: 
       ),
     }
     const context = await readGoalFeasibilityContext(owner, tx, {
-      goalId: assessment.goalId,
+      goalId: input.goalId,
       timezone: assessment.timezone,
     })
     const prescription = initialAssessmentPrescription(
@@ -504,34 +557,38 @@ export async function updatePrePlanAssessmentSettings(owner: OwnerContext, raw: 
 /** Save the date chosen for publication without overwriting a concurrent reschedule. */
 export async function preparePrePlanAssessmentPublication(
   owner: OwnerContext,
-  input: { goalId: string; assessmentId: string; selectedDate: string; expectedDate: string },
+  input: {
+    goalId: string | null
+    assessmentId: string
+    selectedDate: string
+    expectedDate: string
+  },
   now = new Date(),
 ) {
   const userId = ownerId(owner)
-  const goalId = assessmentIdSchema.parse(input.goalId)
+  const goalId = input.goalId === null ? null : assessmentIdSchema.parse(input.goalId)
   const assessmentId = assessmentIdSchema.parse(input.assessmentId)
   const selectedDate = z.iso.date().parse(input.selectedDate)
   const expectedDate = z.iso.date().parse(input.expectedDate)
   const prisma = await getPrismaClient()
   return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${goalId}::uuid FOR UPDATE`
+    if (goalId)
+      await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${goalId}::uuid FOR UPDATE`
     await lockAssessment(tx, userId, assessmentId)
     let assessment = await tx.goalAssessment.findFirst({
       where: {
         userId,
         id: assessmentId,
-        goalId,
+        setup: { goalId, ...(goalId ? { goal: { archived: false } } : {}) },
         status: { in: ['PENDING', 'NO_DATA'] },
-        goal: { archived: false },
       },
     })
     if (!assessment) {
       const current = await tx.goalAssessment.findFirst({
         where: {
           userId,
-          goalId,
+          setup: { goalId, ...(goalId ? { goal: { archived: false } } : {}) },
           status: { in: ['PENDING', 'NO_DATA'] },
-          goal: { archived: false },
         },
       })
       if (
@@ -543,7 +600,7 @@ export async function preparePrePlanAssessmentPublication(
       ) {
         await lockAssessment(tx, userId, current.id)
         assessment = await tx.goalAssessment.findFirst({
-          where: { userId, id: current.id, goalId },
+          where: { userId, id: current.id, setup: { goalId } },
         })
         if (assessment && assessment.scheduledDate.toISOString().slice(0, 10) === selectedDate)
           return {
@@ -565,17 +622,6 @@ export async function preparePrePlanAssessmentPublication(
   })
 }
 
-export async function skipPrePlanAssessment(owner: OwnerContext, assessmentId: string) {
-  const userId = ownerId(owner)
-  const id = assessmentIdSchema.parse(assessmentId)
-  const prisma = await getPrismaClient()
-  const result = await prisma.goalAssessment.updateMany({
-    where: { userId, id, status: { in: ['PENDING', 'NO_DATA'] } },
-    data: { status: 'SKIPPED' },
-  })
-  if (!result.count) throw new PrePlanAssessmentConflictError()
-}
-
 /** Persists an explicit skip even when the athlete chose it before starting. */
 export async function skipPrePlanAssessmentForGoal(
   owner: OwnerContext,
@@ -590,27 +636,21 @@ export async function skipPrePlanAssessmentForGoal(
     await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${id}::uuid FOR UPDATE`
     const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, id) })
     if (!goal || goal.archived) throw new OwnedResourceNotFoundError()
+    await assertNoActivePlan(tx, owner)
     const existing = await tx.goalAssessment.findFirst({
-      where: { userId, goalId: id },
+      where: {
+        userId,
+        status: { in: ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN', 'SKIPPED'] },
+        setup: { goalId: id, OR: [{ draftId: null }, { draft: { state: { not: 'APPROVED' } } }] },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     })
     if (existing) {
       await lockAssessment(tx, userId, existing.id)
       const current = await tx.goalAssessment.findFirst({ where: { userId, id: existing.id } })
-      if (
-        !current ||
-        !['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN', 'SKIPPED'].includes(current.status)
-      )
-        throw new PrePlanAssessmentConflictError()
-      if (
-        current.status === 'READY_TO_PLAN' &&
-        (await readPrePlanObservation(tx, owner, current.activityId))
-      )
-        throw new PrePlanAssessmentConflictError()
-      return tx.goalAssessment.update({
-        where: { userId_id: { userId, id: existing.id } },
-        data: { status: 'SKIPPED' },
-      })
+      if (!current) throw new PrePlanAssessmentConflictError()
+      if (current.status !== 'SKIPPED') throw new AssessmentPendingError()
+      return current
     }
     const profile = await tx.athleteProfile.findUnique({ where: { userId } })
     const constraints = planConstraintDefaults(profile, browserTimezone)
@@ -619,11 +659,12 @@ export async function skipPrePlanAssessmentForGoal(
       runningBackground: runningBackgroundSchema.parse(profile?.runningBackground ?? 'unknown'),
       continuousRunning: 'unsure',
     })
+    const setup = await tx.planSetup.create({ data: { userId, goalId: goal.id } })
     return tx.goalAssessment.create({
       data: {
-        id,
+        id: prescription.workoutId,
         userId,
-        goalId: goal.id,
+        setupId: setup.id,
         policyVersion: 'initial-assessment-v2',
         status: 'SKIPPED',
         scheduledDate: new Date(`${prescription.scheduledDate}T00:00:00.000Z`),
@@ -656,7 +697,7 @@ export async function recordPrePlanAssessmentActivity(
         userId,
         id,
         status: { in: ['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'] },
-        goal: { archived: false },
+        setup: { OR: [{ goalId: null }, { goal: { archived: false } }] },
       },
     })
     if (!assessment) throw new PrePlanAssessmentConflictError()

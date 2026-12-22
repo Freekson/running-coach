@@ -24,7 +24,7 @@ export const defaultExportConsent: ExportConsent = {
   athleteReport: true,
   limitationsOrFatigue: false,
   recovery: false,
-  assessmentFeedback: false,
+  assessmentFeedback: true,
 }
 const optionalText = z.string().trim().max(1000).optional()
 export const exportBackgroundSchema = z.strictObject({
@@ -58,7 +58,7 @@ export const exportSelectionSchema = z.strictObject({
   initialAssessment: z.boolean().optional(),
 })
 export const openExportSchema = z.strictObject({
-  goalId: planUuidSchema,
+  goalId: planUuidSchema.nullable(),
   browserTimezone: timezoneSchema.optional(),
 })
 export const exportScheduleSchema = z.strictObject({
@@ -92,7 +92,7 @@ export type ExportArtifact = {
   bytes: number
 }
 export type PlanDraftResume = {
-  goalId: string
+  goalId: string | null
   setup: ExportSetup
   recoveryJson?: string
 }

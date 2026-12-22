@@ -37,12 +37,19 @@ beforeEach(() => {
 })
 it('loads only the authenticated owner inside the existing app shell', async () => {
   expect((await Page()).type).toBe(AppShell)
-  expect(read).toHaveBeenCalledWith({ userId: 'owner' }, { view: 'week' }, undefined, undefined)
+  expect(read).toHaveBeenCalledWith({ userId: 'owner' }, { view: 'month' }, undefined, undefined)
   currentUser.mockResolvedValue({ id: 'different-admin', role: 'ADMIN' })
   await Page({ searchParams: Promise.resolve({ date: '2026-11-01', view: 'month' }) })
   expect(read).toHaveBeenLastCalledWith(
     { userId: 'different-admin' },
     { date: '2026-11-01', view: 'month' },
+    undefined,
+    undefined,
+  )
+  await Page({ searchParams: Promise.resolve({ date: '2026-11-01', view: 'week' }) })
+  expect(read).toHaveBeenLastCalledWith(
+    { userId: 'different-admin' },
+    { date: '2026-11-01', view: 'week' },
     undefined,
     undefined,
   )
@@ -71,6 +78,6 @@ it('keeps authenticated shell and labels loading without reading the calendar', 
   const page = await Loading()
   expect(page.type).toBe(AppShell)
   expect(renderToStaticMarkup(page.props.children)).toContain('Loading your training calendar')
-  expect(renderToStaticMarkup(page.props.children)).toContain('data-calendar-skeleton="week"')
+  expect(renderToStaticMarkup(page.props.children)).toContain('data-calendar-skeleton="month"')
   expect(read).not.toHaveBeenCalled()
 })

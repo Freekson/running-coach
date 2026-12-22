@@ -26,7 +26,7 @@ export function AssessmentScheduleProvider({
   children,
 }: {
   assessmentId: string
-  goalId: string
+  goalId: string | null
   scheduledDate: string
   today: string
   children: ReactNode
@@ -53,7 +53,9 @@ export function AssessmentScheduleProvider({
       setSavedDate(result.value.scheduledDate)
       setDate(result.value.scheduledDate)
       setToday(result.value.today)
-      router.refresh()
+      if (result.value.assessmentId && result.value.assessmentId !== assessmentId)
+        router.replace(`/training/assessment/${result.value.assessmentId}`)
+      else router.refresh()
       return { success: true as const }
     } catch {
       return { success: false as const, error: 'Could not update the date. Please try again.' }

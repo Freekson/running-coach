@@ -3,9 +3,11 @@ vi.mock('server-only', () => ({}))
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   remove: vi.fn(),
+  removeAssessment: vi.fn(),
   end: vi.fn(),
   cleanup: vi.fn(),
   invalidate: vi.fn(),
+  rename: vi.fn(),
 }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: mocks.user,
@@ -17,8 +19,18 @@ vi.mock('@/server/plans/lifecycle', () => ({
   endTrainingPlan: mocks.end,
   cleanupEndedPlan: mocks.cleanup,
 }))
+vi.mock('@/server/plans/assessment/delete-setup', () => ({
+  deleteAssessmentSetup: mocks.removeAssessment,
+}))
+vi.mock('@/server/plans/name', () => ({ renameTrainingPlan: mocks.rename }))
 vi.mock('next/cache', () => ({ revalidatePath: mocks.invalidate }))
-import { deleteDraftAction, endPlanAction, retryPlanCleanupAction } from './actions'
+import {
+  deleteAssessmentAction,
+  deleteDraftAction,
+  endPlanAction,
+  retryPlanCleanupAction,
+  renamePlanAction,
+} from './actions'
 import { PlanConflictError } from '@/server/plans/transaction'
 const command = {
   planId: '00000000-0000-4000-8000-000000000001',
@@ -31,28 +43,62 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.user.mockResolvedValue({ id: 'owner', role: 'USER', email: null })
   mocks.end.mockResolvedValue({ changed: true })
+  mocks.cleanup.mockResolvedValue({ finished: true })
 })
 it('rejects unauthenticated deletion, ending and retry before reading any plan', async () => {
   mocks.user.mockResolvedValue(null)
-  for (const action of [deleteDraftAction, endPlanAction, retryPlanCleanupAction])
+  for (const action of [
+    deleteDraftAction,
+    deleteAssessmentAction,
+    endPlanAction,
+    retryPlanCleanupAction,
+    renamePlanAction,
+  ])
     expect(await action(command)).toEqual({
       success: false,
       error: 'Sign in to manage your plans.',
     })
   expect(mocks.remove).not.toHaveBeenCalled()
+  expect(mocks.removeAssessment).not.toHaveBeenCalled()
   expect(mocks.end).not.toHaveBeenCalled()
   expect(mocks.cleanup).not.toHaveBeenCalled()
+  expect(mocks.rename).not.toHaveBeenCalled()
 })
-it('derives owner from the session, gates cleanup on explicit choice and never retries automatically for duplicate ending', async () => {
+it('renames only as the signed-in owner', async () => {
+  const input = { planId: command.planId, name: 'My plan' }
+  expect(await renamePlanAction(input)).toEqual({ success: true })
+  expect(mocks.rename).toHaveBeenCalledWith({ userId: 'owner' }, input)
+  expect(mocks.invalidate).toHaveBeenCalledWith('/plans', 'layout')
+})
+it('deletes an unfinished assessment only for the signed-in owner', async () => {
+  const input = {
+    assessmentId: '00000000-0000-4000-8000-000000000003',
+    draftId: null,
+    confirm: true,
+  }
+  mocks.removeAssessment.mockResolvedValueOnce({ draftId: 'draft' })
+  expect(await deleteAssessmentAction(input)).toEqual({ success: true, draftId: 'draft' })
+  expect(mocks.removeAssessment).toHaveBeenCalledWith({ userId: 'owner' }, input)
+  expect(mocks.invalidate).toHaveBeenCalledWith('/plans', 'layout')
+})
+it('derives the owner from the session and always removes future workouts, including on retry', async () => {
   expect(await endPlanAction(command)).toEqual({ success: true })
   expect(mocks.end).toHaveBeenLastCalledWith({ userId: 'owner' }, command)
-  expect(mocks.cleanup).not.toHaveBeenCalled()
-  await endPlanAction({ ...command, removeRemoteWorkouts: true })
   expect(mocks.cleanup).toHaveBeenCalledOnce()
   mocks.end.mockResolvedValue({ changed: false })
   await endPlanAction({ ...command, removeRemoteWorkouts: true })
-  expect(mocks.cleanup).toHaveBeenCalledOnce()
+  expect(mocks.cleanup).toHaveBeenCalledTimes(2)
   expect(mocks.invalidate).toHaveBeenCalledWith('/calendar', 'layout')
+})
+it('reports incomplete removal and retries it using the same cancellation action', async () => {
+  mocks.cleanup.mockResolvedValueOnce({ finished: false }).mockResolvedValueOnce({ finished: true })
+  expect(await endPlanAction(command)).toEqual({
+    success: false,
+    error: expect.stringContaining('some workouts could not be removed'),
+  })
+  mocks.end.mockResolvedValue({ changed: false })
+  expect(await endPlanAction(command)).toEqual({ success: true })
+  expect(mocks.cleanup).toHaveBeenCalledTimes(2)
 })
 it('does not trust injected owner fields, and surfaces stale conflicts without leaking internal errors', async () => {
   expect((await endPlanAction({ ...command, userId: 'different-owner' })).success).toBe(false)

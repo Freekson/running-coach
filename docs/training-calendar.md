@@ -1,7 +1,7 @@
 # Training calendar (RUN-31)
 
 `/calendar` lives in the authenticated app shell and Training navigation.
-It supports Monday-based weeks, months, previous/next navigation and Today.
+It opens in month view by default and supports Monday-based weeks, previous/next navigation and Today. Explicit week and month links retain their chosen view.
 The main calendar, Create Plan Step 3 and saved revision history share
 `src/components/training/TrainingCalendar/`. Week/Month uses the shared
 `SegmentedControl` with Arrow/Home/End keyboard selection. Navigation and the
@@ -43,11 +43,11 @@ calendar arithmetic container. A scheduled date is never interpreted as the
 instant a workout starts. The existing `PlanRevisionWorkout.scheduledDate`
 PostgreSQL DATE and explicit IANA `timezone` remain authoritative. Profile
 timezone changes, travel and DST cannot relocate date-only prescriptions.
-An explicit profile timezone determines Today and the default displayed week.
+An explicit profile timezone determines Today and the default displayed month.
 Otherwise the calendar uses the browser's validated IANA timezone, passed through
 the existing timezone cookie; UTC is only the last-resort fallback. On a first
 visit the calendar waits for browser detection and refreshes the server read,
-so it does not present a temporary UTC week as the athlete's local calendar.
+so it does not present a temporary UTC month as the athlete's local calendar.
 The browser hint never supplies an owner or changes persisted session dates.
 Calendar navigation accepts years 1900–9998, leaving room for padded weeks and
 activity-query margins. The range helper validates this boundary independently

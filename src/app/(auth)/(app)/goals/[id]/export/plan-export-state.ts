@@ -61,16 +61,19 @@ function includesCoreData(consent: z.infer<typeof exportConsentSchema>) {
     consent.athleteReport
   )
 }
-function artifactIncludesCoreData(artifact: ExportFormState['result'], feedbackConsent: boolean) {
+function artifactIncludesCoreData(artifact: ExportFormState['result']) {
   if (!artifact) return true
   try {
     const parsed: unknown = JSON.parse(artifact.json)
-    if (!z.object({ request: z.object({ schemaVersion: z.literal(2) }) }).safeParse(parsed).success)
+    if (
+      !z
+        .object({ request: z.object({ schemaVersion: z.union([z.literal(2), z.literal(3)]) }) })
+        .safeParse(parsed).success
+    )
       return false
     const packet = artifactConsentSchema.parse(parsed)
     return (
-      includesCoreData(packet.request.consent) &&
-      Boolean(packet.request.consent.assessmentFeedback) === feedbackConsent
+      includesCoreData(packet.request.consent) && packet.request.consent.assessmentFeedback === true
     )
   } catch {
     return false
@@ -82,15 +85,12 @@ export function normalizeExportFormState(state: ExportFormState): ExportFormStat
   const changed =
     Object.values(obsolete).some((value) => value !== undefined) ||
     Boolean(state.race.date || state.race.distance || state.race.seconds)
-  const feedbackConsent = Boolean(state.feedbackConsentExplicit && state.consent.assessmentFeedback)
-  const coreChanged =
-    !includesCoreData(state.consent) ||
-    Boolean(state.consent.assessmentFeedback) !== feedbackConsent
+  const coreChanged = !includesCoreData(state.consent) || state.consent.assessmentFeedback !== true
   return {
     ...state,
     consent: {
       ...state.consent,
-      assessmentFeedback: feedbackConsent,
+      assessmentFeedback: true,
       recordedActivityMetrics: true,
       activityHeartRate: true,
       recordedLaps: true,
@@ -110,7 +110,7 @@ export function normalizeExportFormState(state: ExportFormState): ExportFormStat
     result:
       coreChanged ||
       (changed && state.consent.athleteReport) ||
-      !artifactIncludesCoreData(state.result, feedbackConsent)
+      !artifactIncludesCoreData(state.result)
         ? undefined
         : state.result,
     preparedRequest:
@@ -118,11 +118,8 @@ export function normalizeExportFormState(state: ExportFormState): ExportFormStat
       changed ||
       (state.preparedRequest &&
         (!includesCoreData(state.preparedRequest.consent) ||
-          (state.preparedRequest.consent.assessmentFeedback && !state.feedbackConsentExplicit) ||
-          !artifactIncludesCoreData(
-            state.preparedRequest.artifact,
-            Boolean(state.preparedRequest.consent.assessmentFeedback),
-          )))
+          state.preparedRequest.consent.assessmentFeedback !== true ||
+          !artifactIncludesCoreData(state.preparedRequest.artifact)))
         ? undefined
         : state.preparedRequest,
   }

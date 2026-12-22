@@ -49,7 +49,7 @@ It takes a custom-format `pg_dump` inside the container, restores to a separate
 empty `restored` database, checks the migration ledger and reapplies migrations
 idempotently. Assertions verify the database marker, survivor/removed owner,
 immutable revision snapshot and current pointer, measurement, sync checkpoint,
-uncertain publication, encrypted credential with its historical synthetic key,
+failed publication with its unresolved-write marker, encrypted credential with its historical synthetic key,
 and idempotent replay of a deletion receipt newer than the backup.
 
 The container and its anonymous volumes are removed on success/failure. If

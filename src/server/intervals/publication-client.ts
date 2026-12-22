@@ -68,7 +68,10 @@ export function intervalsPublicationClient(
         )
       }
       const reader = response.body?.getReader()
-      if (!reader) throw new PublicationError('PROVIDER_UNAVAILABLE')
+      if (!reader) {
+        if (response.status === 204) return Buffer.alloc(0)
+        throw new PublicationError('PROVIDER_UNAVAILABLE')
+      }
       const chunks: Uint8Array[] = []
       let size = 0
       try {

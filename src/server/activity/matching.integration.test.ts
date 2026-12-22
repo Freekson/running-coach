@@ -424,16 +424,14 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
   it('blocks incompatible sports, cancelled sessions and non-Garmin sources', async () => {
     const content = contentFixture()
     content.workouts[0].definition.sport = 'CYCLING'
+    content.workouts.push({ ...contentFixture().workouts[0], cancelled: true })
     const approved = await approve(content),
       a = await activity()
     expect((await read(a.id)).candidates).toHaveLength(0)
     await expect(linkActivity(owner, command(a.id, approved))).rejects.toBeInstanceOf(
       ActivityMatchError,
     )
-    const cancelled = contentFixture()
-    cancelled.workouts[0].cancelled = true
-    const cancelledPlan = await approve(cancelled)
-    await expect(linkActivity(owner, command(a.id, cancelledPlan))).rejects.toBeInstanceOf(
+    await expect(linkActivity(owner, command(a.id, approved, 1))).rejects.toBeInstanceOf(
       OwnedResourceNotFoundError,
     )
     const raw = payload()
@@ -479,7 +477,11 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     await prisma.goalAssessment.create({
       data: {
         userId: owner.userId,
-        goalId: (await assessmentGoal()).id,
+        setupId: (
+          await prisma.planSetup.create({
+            data: { userId: owner.userId, goalId: (await assessmentGoal()).id },
+          })
+        ).id,
         policyVersion: 'initial-assessment-v2',
         status: 'READY_TO_PLAN',
         scheduledDate: new Date('2090-01-04'),
@@ -504,7 +506,11 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     const assessment = await prisma.goalAssessment.create({
       data: {
         userId: owner.userId,
-        goalId: (await assessmentGoal()).id,
+        setupId: (
+          await prisma.planSetup.create({
+            data: { userId: owner.userId, goalId: (await assessmentGoal()).id },
+          })
+        ).id,
         policyVersion: 'initial-assessment-v2',
         status: 'PENDING',
         scheduledDate: new Date('2090-01-04'),
@@ -535,7 +541,11 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     const assessment = await prisma.goalAssessment.create({
       data: {
         userId: owner.userId,
-        goalId: (await assessmentGoal()).id,
+        setupId: (
+          await prisma.planSetup.create({
+            data: { userId: owner.userId, goalId: (await assessmentGoal()).id },
+          })
+        ).id,
         policyVersion: 'initial-assessment-v2',
         status: 'PENDING',
         scheduledDate: new Date('2090-01-04'),
@@ -565,9 +575,10 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
       }),
     ).toBe(1)
   })
-  it('serializes simultaneous duplicate links even when they target different plans', async () => {
-    const first = await approve(),
-      second = await approve(),
+  it('serializes simultaneous duplicate links to different workouts in the active plan', async () => {
+    const content = contentFixture()
+    content.workouts.push({ ...content.workouts[0], workoutId: randomUUID() })
+    const first = await approve(content),
       a = await activity(),
       b = await activity()
     const raw = payload()
@@ -575,7 +586,7 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
     await activity(raw)
     const results = await Promise.allSettled([
       linkActivity(owner, command(a.id, first)),
-      linkActivity(owner, command(b.id, second)),
+      linkActivity(owner, command(b.id, first, 1)),
     ])
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
     expect(

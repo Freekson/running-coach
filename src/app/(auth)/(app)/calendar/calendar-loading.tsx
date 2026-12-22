@@ -3,7 +3,7 @@ import type { CalendarQuery } from '@/lib/training-calendar'
 import styles from './calendar.module.scss'
 
 export function CalendarLoading({
-  view = 'week',
+  view = 'month',
   dayCount,
 }: {
   view?: CalendarQuery['view']

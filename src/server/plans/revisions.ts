@@ -15,6 +15,7 @@ import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { goalInputSchema } from '@/lib/goals'
 import { planConstraintsSchema } from '@/lib/plan-constraints'
+import { planNameSchema } from '@/lib/plan-name'
 import { getPrismaClient } from '@/server/db/client'
 import {
   ownerId,
@@ -35,6 +36,7 @@ import {
 import { appendApprovedRevision } from './snapshots'
 import {
   assertGoalFeasible,
+  assessRunningFitness,
   assertFeasibleProgression,
   feasibilityGoalFromRecord,
 } from '@/server/goals/feasibility'
@@ -45,6 +47,7 @@ import {
   PlanConflictError,
   PlanStateError,
   assertActivePlan,
+  assertNoActivePlan,
 } from './transaction'
 
 const draftCommandSchema = z.strictObject({
@@ -68,25 +71,33 @@ async function prepareApproval(
   owner: OwnerContext,
   draft: Awaited<ReturnType<typeof requireDraft>>,
 ) {
-  const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
-  if (!goal) throw new OwnedResourceNotFoundError()
+  const goal = draft.goalId
+    ? await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
+    : null
+  if (draft.goalId && !goal) throw new OwnedResourceNotFoundError()
   const constraints = constraintsFromDraft(draft)
   const content = planContentSchema.parse(draft.content)
-  const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+  const options = {
     constraints: {
       ...constraints,
       startDate: draft.planId ? constraints.startDate : content.detailWindow.startDate,
     },
     timezone: constraints.timezone,
     draftId: draft.id,
-    goalId: goal.id,
-  })
+  }
+  const feasibility = goal
+    ? await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+        ...options,
+        goalId: goal.id,
+      })
+    : await assessRunningFitness(owner, tx, options)
   if (!draft.baseRevisionId)
     await assertRequiredAssessment(
       tx,
       owner,
-      goal.id,
+      draft.goalId,
       feasibility.assessment.assessmentRecommendation,
+      draft.id,
     )
   validatePlanContent(content, constraints, null)
   const plan = draft.planId ? await requirePlan(tx, owner, draft.planId) : null
@@ -134,17 +145,19 @@ async function prepareApproval(
       content.detailWindow,
       await calibrationMustStayConservative(tx, owner, base.planId),
     )
-  const goalSnapshot = goalInputSchema.parse({
-    name: goal.name,
-    type: goal.type,
-    distanceMeters: goal.distanceMeters?.toNumber() ?? null,
-    targetTimeSeconds: goal.targetTimeSeconds,
-    targetCount: goal.targetCount,
-    measurementWindow: goal.measurementWindow,
-    surface: goal.surface,
-    elevationGainM: goal.elevationGainM,
-    durationWeeks: goal.durationWeeks,
-  })
+  const goalSnapshot = goal
+    ? goalInputSchema.parse({
+        name: goal.name,
+        type: goal.type,
+        distanceMeters: goal.distanceMeters?.toNumber() ?? null,
+        targetTimeSeconds: goal.targetTimeSeconds,
+        targetCount: goal.targetCount,
+        measurementWindow: goal.measurementWindow,
+        surface: goal.surface,
+        elevationGainM: goal.elevationGainM,
+        durationWeeks: goal.durationWeeks,
+      })
+    : null
   return { goal, goalSnapshot, constraints, content, plan, base, workouts, knownIds }
 }
 
@@ -155,13 +168,20 @@ export async function saveGeneratedPlan(owner: OwnerContext, command: unknown, i
   return planTransaction(async (tx) => {
     const draft = await requireDraft(tx, owner, parsed.draftId)
     requireDraftVersion(draft, parsed.expectedVersion)
-    const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
-    if (!goal) throw new OwnedResourceNotFoundError()
-    await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+    const goal = draft.goalId
+      ? await tx.goal.findFirst({ where: ownedIdWhere(owner, draft.goalId) })
+      : null
+    if (draft.goalId && !goal) throw new OwnedResourceNotFoundError()
+    const options = {
       constraints: constraintsFromDraft(draft),
       timezone: draft.timezone,
-      goalId: goal.id,
-    })
+    }
+    if (goal)
+      await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+        ...options,
+        goalId: goal.id,
+      })
+    else await assessRunningFitness(owner, tx, options)
     return tx.planDraft.update({
       where: { id: draft.id },
       data: {
@@ -186,7 +206,7 @@ export async function validateGeneratedPlan(owner: OwnerContext, command: unknow
       where: { id: draft.id },
       data: {
         state: 'VALIDATED',
-        validatedGoalUpdatedAt: prepared.goal.updatedAt,
+        validatedGoalUpdatedAt: prepared.goal?.updatedAt ?? null,
         version: { increment: 1 },
       },
     })
@@ -198,6 +218,7 @@ export async function approvePlanDraft(
   command: unknown,
   transaction?: Prisma.TransactionClient,
   context?: {
+    initialPlanName?: string | null
     initialAssessment?: z.infer<typeof assessmentMetadataSchema>
     prePlanAssessmentId?: string
     calibration?: z.infer<typeof calibrationProvenanceSchema>
@@ -215,11 +236,17 @@ export async function approvePlanDraft(
     if (draft.state !== 'VALIDATED') throw new PlanStateError()
     if (parsed.expectedRevisionId !== draft.baseRevisionId) throw new PlanConflictError()
     const p = await prepareApproval(tx, owner, draft)
-    if (draft.validatedGoalUpdatedAt?.getTime() !== p.goal.updatedAt.getTime())
+    if (p.plan && context?.initialPlanName != null)
+      throw new PlanStateError('Rename the current plan separately.')
+    if (!p.plan) await assertNoActivePlan(tx, owner)
+    if (draft.validatedGoalUpdatedAt?.getTime() !== p.goal?.updatedAt.getTime())
       throw new PlanConflictError()
     const linkedAssessment = !p.plan
       ? await tx.goalAssessment.findFirst({
-          where: ownedWhere(owner, { goalId: draft.goalId, status: 'READY_TO_PLAN' }),
+          where: ownedWhere(owner, {
+            setup: { goalId: draft.goalId, draftId: draft.id },
+            status: 'READY_TO_PLAN',
+          }),
           orderBy: { updatedAt: 'desc' },
         })
       : null
@@ -227,7 +254,7 @@ export async function approvePlanDraft(
       ? await tx.goalAssessment.findFirst({
           where: ownedWhere(owner, {
             id: context.prePlanAssessmentId,
-            goalId: draft.goalId,
+            setup: { goalId: draft.goalId, draftId: draft.id },
             status: { in: ['READY_TO_PLAN', 'PLAN_CREATED'] },
           }),
         })
@@ -239,6 +266,8 @@ export async function approvePlanDraft(
         data: {
           userId,
           goalId: draft.goalId,
+          purpose: draft.purpose,
+          name: planNameSchema.parse(context?.initialPlanName ?? null),
           ...(linkedAssessment ? { goalAssessmentId: linkedAssessment.id } : {}),
         },
       }))
@@ -251,6 +280,7 @@ export async function approvePlanDraft(
       snapshot: {
         schemaVersion: p.content.schemaVersion,
         goal: p.goalSnapshot,
+        ...(draft.purpose === 'RUNNING_FITNESS' ? { purpose: 'RUNNING_FITNESS' } : {}),
         constraints: p.constraints,
         macroPlan: p.content.macroPlan,
         detailWindow: p.content.detailWindow,
@@ -301,17 +331,22 @@ export async function createPlanRefreshDraft(owner: OwnerContext, input: unknown
     if (plan.currentRevisionId !== base.id) throw new PlanConflictError()
     const snapshot = z.object({ constraints: z.unknown() }).parse(base.snapshot)
     const constraints = planConstraintsSchema.parse(snapshot.constraints)
-    const goal = await tx.goal.findFirst({ where: ownedIdWhere(owner, plan.goalId) })
-    if (!goal) throw new OwnedResourceNotFoundError()
-    await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
-      constraints,
-      timezone: constraints.timezone,
-      goalId: goal.id,
-    })
+    const goal = plan.goalId
+      ? await tx.goal.findFirst({ where: ownedIdWhere(owner, plan.goalId) })
+      : null
+    if (plan.goalId && !goal) throw new OwnedResourceNotFoundError()
+    if (goal)
+      await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+        constraints,
+        timezone: constraints.timezone,
+        goalId: goal.id,
+      })
+    else await assessRunningFitness(owner, tx, { constraints, timezone: constraints.timezone })
     return tx.planDraft.create({
       data: {
         userId,
         goalId: plan.goalId,
+        purpose: plan.purpose,
         planId: plan.id,
         baseRevisionId: base.id,
         ...constraints,

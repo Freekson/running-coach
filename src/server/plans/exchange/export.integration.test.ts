@@ -82,6 +82,10 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
         },
       },
     })
+    const assessment = await startPrePlanAssessment(owner, {
+      goalId,
+      browserTimezone: 'Asia/Tokyo',
+    })
     await prisma.activity.createMany({
       data: [
         {
@@ -120,10 +124,6 @@ describe.skipIf(!enabled)('RUN-35 persisted exports and tenant foreign keys in P
     })
     const run = await prisma.activity.findFirstOrThrow({
       where: { userId: a.id, garminAccountId: 'synthetic-export-current-account' },
-    })
-    const assessment = await startPrePlanAssessment(owner, {
-      goalId,
-      browserTimezone: 'Asia/Tokyo',
     })
     await prisma.goalAssessment.update({
       where: { id: assessment.id },

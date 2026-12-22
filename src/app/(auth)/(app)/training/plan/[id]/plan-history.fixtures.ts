@@ -9,10 +9,6 @@ export const historyFixture: PlanHistoryData = {
   planId: '00000000-0000-4000-8000-000000000500',
   currentRevisionId: currentVersionId,
   canUpdate: true,
-  versions: [
-    { id: currentVersionId, number: 2 },
-    { id: oldVersionId, number: 1 },
-  ],
   revision: {
     id: currentVersionId,
     number: 2,

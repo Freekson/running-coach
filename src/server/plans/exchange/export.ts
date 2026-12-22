@@ -20,7 +20,11 @@ import {
 } from '@/schemas/plan-exchange.v1'
 import { athleteReportSchema } from '@/schemas/training-context.v1'
 import { trainingEvidenceSchema } from '@/schemas/training-context.v1'
-import { assertGoalFeasible, feasibilityGoalFromRecord } from '@/server/goals/feasibility'
+import {
+  assessRunningFitness,
+  assertGoalFeasible,
+  feasibilityGoalFromRecord,
+} from '@/server/goals/feasibility'
 import { macroPlanSchema } from '@/schemas/plan-content.v1'
 import {
   ownedWhere,
@@ -36,7 +40,7 @@ import {
   PlanConflictError,
   PlanStateError,
   RefreshWindowError,
-  ExistingApprovedPlanError,
+  assertNoActivePlan,
 } from '../transaction'
 import { buildTrainingEvidence, readTrainingEvidence } from './evidence'
 import { createPlanExchangePackage, PLAN_EXCHANGE_OUTPUT_INSTRUCTIONS } from './package'
@@ -48,6 +52,7 @@ import {
 import { readStoredActivityCoverage, readStoredRecovery } from './stored-context'
 import { PlanExportValidationError } from './export-errors'
 import { planCalibrationForExport } from '../assessment/service'
+import { bindAssessmentSetup } from '../assessment/plan-setup'
 import { resolvePrePlanAssessmentId } from '../assessment/preplan-link'
 import { prePlanAssessmentContextSchema } from '@/lib/plan-assessment'
 import {
@@ -77,23 +82,13 @@ export async function openPlanExport(
   const userId = ownerId(owner)
   const { goalId, browserTimezone } = openExportSchema.parse(input)
   return planTransaction(async (tx) => {
-    const goal = await tx.goal.findFirst({
-      where: ownedWhere(owner, { id: goalId, archived: false }),
-    })
-    if (!goal) throw new OwnedResourceNotFoundError()
+    const goal = goalId
+      ? await tx.goal.findFirst({ where: ownedWhere(owner, { id: goalId, archived: false }) })
+      : null
+    if (goalId && !goal) throw new OwnedResourceNotFoundError()
     const profile = await tx.athleteProfile.findUnique({ where: { userId } })
     const initialOnly = options && 'initialOnly' in options
-    if (initialOnly && options.preventDuplicate) {
-      const existing = await tx.trainingPlan.findFirst({
-        where: ownedWhere(owner, {
-          goalId,
-          status: 'ACTIVE' as const,
-          currentRevisionId: { not: null },
-        }),
-        select: { id: true },
-      })
-      if (existing) throw new ExistingApprovedPlanError()
-    }
+    if (initialOnly) await assertNoActivePlan(tx, owner)
     const selected = options && 'planId' in options ? options : null
     const plan = initialOnly
       ? null
@@ -112,6 +107,7 @@ export async function openPlanExport(
       : null
     if (selected && (!plan || !base)) throw new OwnedResourceNotFoundError()
     if (selected && base?.id !== selected.expectedRevisionId) throw new PlanConflictError()
+    if (!base) await assertAssessmentResolved(tx, owner, goalId)
     if (!base) await assertSkippedAssessmentPublicationSettled(tx, owner, goalId)
     if (base)
       readApprovedMacroStrategy(
@@ -147,6 +143,7 @@ export async function openPlanExport(
         data: {
           userId,
           goalId,
+          purpose: goalId ? 'GOAL' : 'RUNNING_FITNESS',
           planId: base ? plan!.id : null,
           baseRevisionId: base?.id ?? null,
           ...constraints,
@@ -155,22 +152,26 @@ export async function openPlanExport(
         },
       })
     }
-    const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
-      timezone: draft.timezone,
-      goalId: goal.id,
-    })
+    if (!draft.baseRevisionId) await bindAssessmentSetup(tx, owner, goalId, draft.id)
+    const feasibility = goal
+      ? await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+          timezone: draft.timezone,
+          goalId: goal.id,
+        })
+      : await assessRunningFitness(owner, tx, { timezone: draft.timezone })
     if (!draft.baseRevisionId)
       await assertRequiredAssessment(
         tx,
         owner,
-        goal.id,
+        goalId,
         feasibility.assessment.assessmentRecommendation,
+        draft.id,
       )
     return {
       feasibilityContext: feasibility.context,
       runningBackground: feasibility.context.background,
       mode: base ? 'refresh' : 'initial',
-      goalName: goal.name,
+      goalName: goal?.name ?? 'Running fitness',
       draftId: draft.id,
       version: draft.version,
       constraints: constraintsFromDraft(draft),
@@ -196,10 +197,10 @@ export async function issuePlanExport(
       await assertAssessmentResolved(tx, owner, draft.goalId)
       await assertSkippedAssessmentPublicationSettled(tx, owner, draft.goalId)
     }
-    const goal = await tx.goal.findFirst({
-      where: ownedWhere(owner, { id: draft.goalId, archived: false }),
-    })
-    if (!goal) throw new OwnedResourceNotFoundError()
+    const goal = draft.goalId
+      ? await tx.goal.findFirst({ where: ownedWhere(owner, { id: draft.goalId, archived: false }) })
+      : null
+    if (draft.goalId && !goal) throw new OwnedResourceNotFoundError()
     const constraints = constraintsFromDraft(draft)
     const timezone = constraints.timezone
     const today = healthLocalDay(now.toISOString(), timezone)
@@ -226,22 +227,28 @@ export async function issuePlanExport(
         (reportedNovice && savedBackground.runningBackground !== 'new_runner'))
     )
       throw new PlanExportValidationError('background_changed')
-    const feasibility = await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+    const feasibilityOptions = {
       now,
       constraints: {
         ...constraints,
         startDate: draft.baseRevisionId ? constraints.startDate : window.startDate,
       },
       timezone,
-      goalId: goal.id,
-      ...(reportedNovice ? { background: 'new_runner' } : {}),
-    })
+      ...(reportedNovice ? { background: 'new_runner' as const } : {}),
+    } as const
+    const feasibility = goal
+      ? await assertGoalFeasible(owner, feasibilityGoalFromRecord(goal), tx, {
+          ...feasibilityOptions,
+          goalId: goal.id,
+        })
+      : await assessRunningFitness(owner, tx, feasibilityOptions)
     if (!draft.baseRevisionId)
       await assertRequiredAssessment(
         tx,
         owner,
-        goal.id,
+        draft.goalId,
         feasibility.assessment.assessmentRecommendation,
+        draft.id,
       )
     // Retain a known legacy report independently of future AI-sharing choices.
     if (feasibility.context.background === 'new_runner')
@@ -258,7 +265,7 @@ export async function issuePlanExport(
       throw new PlanExportValidationError('goal_date')
     const consent = {
       ...selection.consent,
-      assessmentFeedback: selection.consent.assessmentFeedback ?? false,
+      assessmentFeedback: true,
       activityHeartRate:
         selection.consent.recordedActivityMetrics && selection.consent.activityHeartRate,
       recordedLaps: selection.consent.recordedActivityMetrics && selection.consent.recordedLaps,
@@ -350,7 +357,7 @@ export async function issuePlanExport(
     const refreshPlan =
       draft.baseRevisionId && draft.planId
         ? await tx.trainingPlan.findFirst({
-            where: ownedWhere(owner, { id: draft.planId, goalId: goal.id }),
+            where: ownedWhere(owner, { id: draft.planId, goalId: draft.goalId }),
           })
         : null
     const refreshBase =
@@ -363,7 +370,7 @@ export async function issuePlanExport(
       refreshPlan && refreshBase
         ? await resolvePrePlanAssessmentId(tx, owner, {
             planId: refreshPlan.id,
-            goalId: goal.id,
+            goalId: draft.goalId,
             snapshot: refreshBase.snapshot,
             linkedId: refreshPlan.goalAssessmentId,
           })
@@ -372,10 +379,10 @@ export async function issuePlanExport(
       draft.baseRevisionId && !draft.planId
         ? null
         : !draft.baseRevisionId
-          ? await latestInitialAssessment(tx, owner, goal.id)
+          ? await latestInitialAssessment(tx, owner, draft.goalId, draft.id)
           : await tx.goalAssessment.findFirst({
               where: ownedWhere(owner, {
-                goalId: goal.id,
+                setup: { goalId: draft.goalId },
                 status: { in: ['READY_TO_PLAN', 'PLAN_CREATED', 'SKIPPED'] },
                 ...(draft.baseRevisionId && draft.planId
                   ? prePlanId
@@ -421,23 +428,26 @@ export async function issuePlanExport(
         })
       : undefined
     const common = {
-      schemaVersion: 2,
+      schemaVersion: goal ? 2 : 3,
+      ...(goal ? {} : { purpose: 'RUNNING_FITNESS' }),
       requestId: randomUUID(),
       generatedAt: now.toISOString(),
       athleteLocalDate: today,
       timezone,
       measurementSystem: normalizeMeasurementSystem(profile?.measurementSystem),
-      goal: goalInputSchema.parse({
-        name: goal.name,
-        type: goal.type,
-        distanceMeters: goal.distanceMeters?.toNumber() ?? null,
-        targetTimeSeconds: goal.targetTimeSeconds,
-        targetCount: goal.targetCount,
-        measurementWindow: goal.measurementWindow,
-        durationWeeks: goal.durationWeeks,
-        surface: goal.surface,
-        elevationGainM: goal.elevationGainM,
-      }),
+      goal: goal
+        ? goalInputSchema.parse({
+            name: goal.name,
+            type: goal.type,
+            distanceMeters: goal.distanceMeters?.toNumber() ?? null,
+            targetTimeSeconds: goal.targetTimeSeconds,
+            targetCount: goal.targetCount,
+            measurementWindow: goal.measurementWindow,
+            durationWeeks: goal.durationWeeks,
+            surface: goal.surface,
+            elevationGainM: goal.elevationGainM,
+          })
+        : null,
       draft: { draftId: draft.id, version: draft.version, constraints },
       allowedDetailWindow: window,
       lockedDates: [] as string[],
@@ -486,7 +496,11 @@ export async function issuePlanExport(
       })
       if (!plan || plan.currentRevisionId !== draft.baseRevisionId) throw new PlanConflictError()
       const base = await tx.planRevision.findFirst({
-        where: ownedWhere(owner, { id: draft.baseRevisionId, planId: plan.id, goalId: goal.id }),
+        where: ownedWhere(owner, {
+          id: draft.baseRevisionId,
+          planId: plan.id,
+          goalId: draft.goalId,
+        }),
       })
       if (!base) throw new OwnedResourceNotFoundError()
       const approvedConstraints = planConstraintsSchema.parse(
@@ -611,7 +625,7 @@ export async function issuePlanExport(
       data: {
         id: request.requestId,
         userId,
-        goalId: goal.id,
+        goalId: draft.goalId,
         draftId: draft.id,
         draftVersion: draft.version,
         schemaVersion: request.schemaVersion,
@@ -674,15 +688,16 @@ export async function validatePlanExportArtifact(
         id: row.draftId,
         goalId: row.goalId,
         state: { not: 'APPROVED' },
-        goal: { archived: false },
+        OR: [{ goalId: null }, { goal: { archived: false } }],
       }),
     })
     if (!draft || draft.version !== row.draftVersion) return null
     const snapshot = exchangeRequestSchema.parse(row.snapshot)
-    const goal = await tx.goal.findFirst({
-      where: ownedWhere(owner, { id: row.goalId, archived: false }),
-    })
-    if (!goal || !exchangeGoalIsCurrent(snapshot, goal)) return null
+    const goal = row.goalId
+      ? await tx.goal.findFirst({ where: ownedWhere(owner, { id: row.goalId, archived: false }) })
+      : null
+    if (row.goalId ? !goal || !exchangeGoalIsCurrent(snapshot, goal) : snapshot.schemaVersion !== 3)
+      return null
     const today = healthLocalDay(now.toISOString(), snapshot.timezone)
     if (
       snapshot.allowedDetailWindow.startDate < today ||
@@ -721,7 +736,7 @@ export async function validatePlanExportArtifact(
       if (draft.baseRevisionId || snapshot.mode !== 'initial') return null
       const pending = await tx.goalAssessment.findFirst({
         where: ownedWhere(owner, {
-          goalId: draft.goalId,
+          setup: { goalId: draft.goalId },
           status: { in: ['PENDING', 'NO_DATA', 'RECORDED'] },
         }),
         select: { id: true },
@@ -771,10 +786,10 @@ export async function validatePlanExportArtifact(
         return null
     }
     const assessment = !draft.planId
-      ? await latestInitialAssessment(tx, owner, draft.goalId)
+      ? await latestInitialAssessment(tx, owner, draft.goalId, draft.id)
       : await tx.goalAssessment.findFirst({
           where: ownedWhere(owner, {
-            goalId: draft.goalId,
+            setup: { goalId: draft.goalId },
             status: { in: ['READY_TO_PLAN', 'PLAN_CREATED', 'SKIPPED'] },
             ...(draft.planId
               ? linkedAssessmentId

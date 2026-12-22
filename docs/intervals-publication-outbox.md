@@ -15,9 +15,10 @@ From the current approved plan's history page, choose **Review Intervals.icu
 changes** to read saved per-workout statuses and preview pending operations.
 The saved-status list includes settled publications that no longer appear in the
 pending diff, and survives reopening the page. Workouts with no receipt explicitly
-show local approval or local cancellation only. Queued, running, published, failed,
-uncertain, superseded and cancelled receipts remain distinct. Expired running
-leases appear uncertain in both the saved list and pending diff.
+show local approval or local cancellation only. Publication receipts use four
+statuses: `PENDING`, `RUNNING`, `SUCCESS`, and `FAILED`. The operation distinguishes
+a successful cancellation from a successful publication. Expired running leases
+appear as failed in both the saved list and pending diff.
 
 The displayed date is the current approved local date. A receipt from an earlier
 revision is labeled as such; it cannot confirm publication of the new revision.
@@ -52,7 +53,7 @@ repeat expansion before an explicit Publish/Update/Reschedule/Cancel action.
 Approval, import, page visits and provider connection must never call `queue`
 or `dispatch`. The server actions authenticate, issue an owner context,
 validate a small request, and delegate; Next.js enforces same-origin writes. Configure a
-sufficient request duration for the bounded pace preflight and calendar/FIT
+sufficient request duration for the bounded pace preflight and calendar
 requests; no continuation is scheduled when the request ends.
 
 ## Manual protocol
@@ -91,7 +92,7 @@ publishRevision })` claims that single receipt. Retry calls the same method.
    a stale numeric ID's absence alone never establishes cancellation. Reject
    mismatched numeric/external identities, duplicate matches and failed lookups.
    Nullable provider fields on unrelated calendar entries are accepted, while
-   the app's own calendar event must still match the intended fields and FIT.
+   the app's own calendar event must still match the intended fields.
    Create/update/reschedule use calendar bulk upsert with a unique per-write
    `running-coach-write:<UUID>` tag persisted before the request. Cancellation
    targets the verified **numeric** event ID, so a delayed delete cannot remove
@@ -99,12 +100,12 @@ publishRevision })` claims that single receipt. Retry calls the same method.
    intent, and is recovered by readback on explicit retry. No blind second POST
    is issued when readback already matches.
 7. Pace workouts reuse RUN-40's owner-bound preflight. A successful calendar
-   write returns the created or updated event; the exported FIT prescription is
-   checked before publication is confirmed. If the response is lost, the stable
+   write returns the created or updated event. A matching acknowledged event
+   confirms publication without a separate FIT download. If the response is lost, the stable
    identity and write marker allow a read-only recovery check. A newer approval supersedes old
    intent only after any pending write is resolved, without resending its
    prescription. The owner then explicitly queues the new revision.
-   A matching event and verified FIT advance the confirmed payload. When a superseded
+   A matching event advances the confirmed payload. When a superseded
    effect is proven by matching remote readback, its observed payload becomes
    the baseline for the separately confirmed successor.
 
@@ -119,19 +120,43 @@ server errors, malformed responses and missing markers retain uncertainty.
 `list(owner)` reads local status only, returns at most the 100 most recently
 changed receipts, and exposes no credential bindings, provider body or raw error.
 Its DTO and browser-safe status copy are in `src/lib/workout-publication.ts`.
-An expired running receipt is presented as uncertain. Locally approved with no
+An expired running receipt is presented as failed. Locally approved with no
 receipt remains a separate state in the planning UI.
 
 ## Truthful downstream status
 
-Queued, failed, uncertain, superseded, cancelled and published are distinct.
-`PUBLISHED` means the matching Intervals calendar event was accepted or recovered
-and its FIT prescription was verified.
+`SUCCESS` with a create, update or reschedule operation means the matching Intervals
+calendar event was accepted or recovered without independently verifying its exported
+FIT prescription. `SUCCESS` with a cancel operation confirms removal from Intervals.
+`FAILED` with `OBSOLETE_INTENT` or `OBSOLETE_BASELINE_VERIFIED` identifies an old
+intent that must not be replayed; these codes are distinct from a stale request error.
 `garminConnect` and `watch` remain `UNVERIFIED` in every response.
 The UI uses the supplied status labels and downstream guidance:
 connect Garmin Connect in Intervals Settings, enable **Upload planned workouts**,
 inspect Garmin Connect, sync the watch and verify the workout on the device.
 Cancellation in Intervals also does not prove removal from the watch.
+
+## Four-status migration and deployment
+
+`20261220090000_plan_and_publication` atomically converts existing receipts and
+attempts, retains cancellation in the operation field, records obsolete-intent error
+codes, and adds a four-status database constraint. An older unresolved receipt without
+a write marker is backfilled with `LEGACY`, which prevents a blind retry; an operator
+may need to investigate it if readback cannot prove that write finished. Ownership,
+provider IDs, approved payloads and confirmed baselines are not rewritten.
+
+This migration is **not compatible with a running old application**. The current CI
+workflow migrates before deploying, so do not run that deployment automatically for
+this release. Coordinate a maintenance window: pause publication and other app traffic,
+drain in-flight requests, verify a recoverable backup, run the guarded migration sequence
+in [Database operations](database-operations.md), deploy the matching application, then
+resume traffic. Table updates and constraint changes take locks and may delay concurrent
+database work. Apply and test on fresh and seeded isolated databases first.
+
+Rolling back to old application code requires pausing traffic and restoring a compatible
+database backup or preparing a separately reviewed reverse migration. Restoring a backup
+can discard changes made after it; preserve and reconcile any external effects before
+recovery. Historical migration files remain unchanged for Prisma checksum integrity.
 
 ## Provider assumptions and limits
 
@@ -247,8 +272,8 @@ Review follow-up fixed two confirmed recovery defects:
   and allows a later approved cancellation to remove the recreated event. A
   PostgreSQL/HTTP regression verifies the complete sequence and repeated cancel.
 - Unrelated calendar entries can contain nullable provider fields. Readback now
-  accepts those nulls, while exact prescription matching and FIT verification
-  remain required before publication succeeds. Adapter and PostgreSQL/HTTP
+  accepts those nulls, while exact event prescription matching remains required
+  before publication succeeds. Adapter and PostgreSQL/HTTP
   regressions cover coexistence with unrelated nullable workouts, identity
   mismatches, and lookup errors that must never be interpreted as absence.
 

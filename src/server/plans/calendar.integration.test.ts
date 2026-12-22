@@ -24,7 +24,7 @@ import {
   saveGeneratedPlan,
   validateGeneratedPlan,
 } from './revisions'
-import { PlanConflictError } from './transaction'
+import { PlanConflictError, TerminalPlanError } from './transaction'
 import { skipCalendarWorkout } from './calendar-skip'
 import { previewRevisionPublication, readApprovedPlanWorkout } from './publication'
 import { planContentSchema } from './content'
@@ -32,6 +32,7 @@ import { addCalendarDays } from '@/lib/training-calendar'
 import { constraintsFixture, contentFixture } from './fixtures'
 import { CalendarEditError, getTrainingCalendar, rescheduleCalendarWorkout } from './calendar'
 import { seedRecordedAssessment } from './assessment/preplan.integration.fixtures'
+import { cleanupEndedPlan, endTrainingPlan } from './lifecycle'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -51,8 +52,12 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
   const now = new Date('2089-12-31T12:00:00Z')
   beforeAll(async () => {
     prisma = await getPrismaClient()
-    const a = await prisma.user.create({ data: { authSubject: `${prefix}-a` } })
-    const b = await prisma.user.create({ data: { authSubject: `${prefix}-b`, role: 'ADMIN' } })
+  }, 30000)
+  beforeEach(async () => {
+    const a = await prisma.user.create({ data: { authSubject: `${prefix}-${randomUUID()}` } })
+    const b = await prisma.user.create({
+      data: { authSubject: `${prefix}-${randomUUID()}`, role: 'ADMIN' },
+    })
     owner = getOwnerContext({ id: a.id, role: 'USER', email: null })
     other = getOwnerContext({ id: b.id, role: 'ADMIN', email: null })
     goalId = (
@@ -68,9 +73,6 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
       })
     ).id
   }, 30000)
-  beforeEach(async () => {
-    await prisma.athleteProfile.deleteMany({ where: { userId: owner.userId } })
-  })
   afterAll(async () => {
     if (!prisma) return
     await prisma.user.deleteMany({ where: { authSubject: { startsWith: prefix } } })
@@ -91,6 +93,19 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
       expectedRevisionId: null,
       approve: true,
     })
+  }
+
+  async function cancelAndClean(planId: string, revisionId: string) {
+    await endTrainingPlan(owner, {
+      planId,
+      expectedRevisionId: revisionId,
+      status: 'CANCELED',
+      removeRemoteWorkouts: true,
+      confirm: true,
+    })
+    expect(
+      await cleanupEndedPlan(owner, { planId, expectedRevisionId: revisionId, confirm: true }),
+    ).toEqual({ finished: true })
   }
   const command = (
     revision: { id: string; planId: string },
@@ -484,16 +499,17 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
   })
 
   it('rejects foreign ADMIN access, mixed nested resources and forged ownership contexts', async () => {
+    const another = await approve()
+    await cancelAndClean(another.planId, another.id)
     const content = contentFixture(),
-      revision = await approve(content),
-      another = await approve()
+      revision = await approve(content)
     await expect(
       rescheduleCalendarWorkout(other, command(revision, content.workouts[0].workoutId), now),
     ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
     expect((await read('2090-01-05', now, other)).days.flatMap((d) => d.workouts)).toHaveLength(0)
     await expect(
       rescheduleCalendarWorkout(owner, command(another, content.workouts[0].workoutId), now),
-    ).rejects.toBeInstanceOf(OwnedResourceNotFoundError)
+    ).rejects.toBeInstanceOf(TerminalPlanError)
     await expect(getTrainingCalendar({ userId: owner.userId })).rejects.toBeInstanceOf(
       InvalidOwnerContextError,
     )
@@ -518,6 +534,9 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     expect(results.find((r) => r.status === 'rejected')).toMatchObject({
       reason: expect.any(PlanConflictError),
     })
+    const current = await prisma.trainingPlan.findUniqueOrThrow({ where: { id: revision.planId } })
+    if (!current.currentRevisionId) throw new Error('Missing active revision')
+    await cancelAndClean(revision.planId, current.currentRevisionId)
     const c = contentFixture(),
       r = await approve(c),
       id = c.workouts[0].workoutId
@@ -646,6 +665,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     await expect(
       rescheduleCalendarWorkout(owner, command(revision, id), now),
     ).rejects.toBeInstanceOf(CalendarEditError)
+    await cancelAndClean(revision.planId, revision.id)
     const second = await approve()
     const member = (await getPlanRevision(owner, second.planId, second.id)).workouts[0]
     await expect(
@@ -789,7 +809,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
         publishRevision: 1,
         externalId: `synthetic:${randomUUID()}`,
         operation: 'CREATE',
-        status: 'PUBLISHED',
+        status: 'SUCCESS',
         remoteEventId: 71,
         payloadHash: 'a'.repeat(64),
         payload,
@@ -804,7 +824,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     expect(skipped.providerCancellationRequired).toBe(true)
     expect(
       (await prisma.workoutPublication.findUniqueOrThrow({ where: { id: receipt.id } })).status,
-    ).toBe('PUBLISHED')
+    ).toBe('SUCCESS')
     expect(
       (await read()).days.flatMap((day) => day.workouts).find((w) => w.id === workoutId),
     ).toMatchObject({ status: 'skipped', providerCancellationRequired: true })
@@ -818,7 +838,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
     await prisma.workoutPublication.update({
       where: { id: receipt.id },
       data: {
-        status: 'CANCELLED',
+        status: 'SUCCESS',
         operation: 'CANCEL',
         payload: { ...payload, revisionId: skipped.revisionId, cancelled: true },
       },
@@ -888,7 +908,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
             publicationId: queued.id,
             publishRevision: queued.publishRevision,
           }),
-        ).toMatchObject({ status: 'PUBLISHED', localWorkoutId: workoutId })
+        ).toMatchObject({ status: 'SUCCESS', localWorkoutId: workoutId })
         expect(provider.events.get(key)?.size).toBe(1)
       } finally {
         vi.useRealTimers()
@@ -922,7 +942,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
       })
       expect(
         await service.dispatch(owner, { publicationId: published.id, publishRevision: 1 }),
-      ).toMatchObject({ status: 'PUBLISHED' })
+      ).toMatchObject({ status: 'SUCCESS' })
       expect(provider.events.get(key)?.size).toBe(1)
 
       vi.setSystemTime(new Date('2090-01-05T14:59:00Z'))
@@ -953,7 +973,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
       expect(provider.calls).toHaveLength(calls)
       provider.control.rejectNextWrite = true
       expect(await service.dispatch(owner, command)).toMatchObject({
-        status: 'UNCERTAIN',
+        status: 'FAILED',
         errorCode: 'RATE_LIMITED',
       })
       expect(provider.events.get(key)?.size).toBe(1)
@@ -967,7 +987,7 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
       expect((await previewRevisionPublication(owner, input)).changes[0]).toMatchObject({
         operation: 'CANCEL',
       })
-      expect(await service.dispatch(owner, command)).toMatchObject({ status: 'CANCELLED' })
+      expect(await service.dispatch(owner, command)).toMatchObject({ status: 'SUCCESS' })
       expect(provider.events.get(key)?.size).toBe(0)
       expect(
         (await read('2090-01-05', new Date())).days

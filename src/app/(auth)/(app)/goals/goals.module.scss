@@ -123,6 +123,10 @@
 .typeFilter {
   width: min(300px, 100%);
   min-width: 0;
+
+  div {
+    gap: 0px;
+  }
 }
 
 .grid {

@@ -61,7 +61,8 @@ export function GoalsController({
       onStartAssessment={async (goalId) => {
         const result = await startAssessmentFromPlanningAction({ goalId, restartSkipped: true })
         if (!result.success) throw new Error(result.error)
-        router.push(`/goals/${goalId}/assessment`)
+        if ('assessmentId' in result.value)
+          router.push(`/training/assessment/${result.value.assessmentId}`)
       }}
       key={state.base.ownerId}
       goals={goalStateRecords(state).map(goalView)}

@@ -66,21 +66,26 @@ describe.skipIf(!enabled)('RUN-47 persistent owner-scoped plan reminders in Post
     await prisma.$disconnect()
   })
 
-  async function approve(content = contentFixture(), base?: { planId: string; id: string }) {
-    if (!base) await seedRecordedAssessment(prisma, owner, goalId)
+  async function approve(
+    content = contentFixture(),
+    base?: { planId: string; id: string },
+    who = owner,
+    targetGoal = goalId,
+  ) {
     const draft = base
-      ? await createPlanRefreshDraft(owner, { planId: base.planId, baseRevisionId: base.id })
-      : await createPlanDraft(owner, { goalId, constraints: constraintsFixture })
+      ? await createPlanRefreshDraft(who, { planId: base.planId, baseRevisionId: base.id })
+      : await createPlanDraft(who, { goalId: targetGoal, constraints: constraintsFixture })
+    if (!base) await seedRecordedAssessment(prisma, who, targetGoal)
     const generated = await saveGeneratedPlan(
-      owner,
+      who,
       { draftId: draft.id, expectedVersion: 0 },
       content,
     )
-    const validated = await validateGeneratedPlan(owner, {
+    const validated = await validateGeneratedPlan(who, {
       draftId: draft.id,
       expectedVersion: generated.version,
     })
-    return approvePlanDraft(owner, {
+    return approvePlanDraft(who, {
       draftId: draft.id,
       expectedVersion: validated.version,
       expectedRevisionId: base?.id ?? null,
@@ -244,17 +249,28 @@ describe.skipIf(!enabled)('RUN-47 persistent owner-scoped plan reminders in Post
     expect(await prisma.planReminderState.count({ where: { userId: owner.userId } })).toBe(0)
   })
 
-  it('suppresses one plan without hiding another due plan', async () => {
+  it('suppresses one owner’s reminder without hiding another owner’s due plan', async () => {
     await approve()
-    await approve()
-    const events = await getPlanReminders(owner, now)
-    expect(events).toHaveLength(2)
+    const foreignGoal = await prisma.goal.create({
+      data: {
+        userId: other.userId,
+        name: 'Other owner goal',
+        type: 'COMPLETION',
+        distanceMeters: 12500,
+        surface: 'ANY',
+      },
+    })
+    await approve(contentFixture(), undefined, other, foreignGoal.id)
+    const [event] = await getPlanReminders(owner, now)
+    const foreignEvents = await getPlanReminders(other, now)
+    expect(foreignEvents).toHaveLength(1)
     await respondToPlanReminder(
       owner,
-      { planId: events[0].planId, fingerprint: events[0].fingerprint, action: 'dismiss' },
+      { planId: event.planId, fingerprint: event.fingerprint, action: 'dismiss' },
       now,
     )
-    expect(await getPlanReminders(owner, now)).toEqual([events[1]])
+    expect(await getPlanReminders(owner, now)).toEqual([])
+    expect(await getPlanReminders(other, now)).toEqual(foreignEvents)
   })
 
   it('preserves dismissal when two tabs concurrently snooze and dismiss the same event', async () => {

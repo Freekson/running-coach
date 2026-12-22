@@ -22,15 +22,20 @@ vi.mock('@/server/auth/current-user', () => ({
   isVerifiedCurrentUser: () => true,
 }))
 vi.mock('@/server/athlete/browser-timezone', () => ({ getBrowserTimezone: async () => 'UTC' }))
-vi.mock('@/server/plans/assessment/preplan', () => ({
-  getPrePlanAssessment: mocks.assessment,
-  reschedulePrePlanAssessment: mocks.reschedule,
-  preparePrePlanAssessmentPublication: mocks.prepare,
-  skipPrePlanAssessmentForGoal: mocks.skip,
-  recordPrePlanAssessmentActivity: mocks.record,
-  startPrePlanAssessment: mocks.start,
-  PrePlanAssessmentUnavailableError: class extends Error {},
-}))
+vi.mock('@/server/plans/assessment/preplan', () => {
+  class PrePlanAssessmentUnavailableError extends Error {}
+  class PrePlanAssessmentDurationError extends PrePlanAssessmentUnavailableError {}
+  return {
+    getPrePlanAssessment: mocks.assessment,
+    reschedulePrePlanAssessment: mocks.reschedule,
+    preparePrePlanAssessmentPublication: mocks.prepare,
+    skipPrePlanAssessmentForGoal: mocks.skip,
+    recordPrePlanAssessmentActivity: mocks.record,
+    startPrePlanAssessment: mocks.start,
+    PrePlanAssessmentUnavailableError,
+    PrePlanAssessmentDurationError,
+  }
+})
 vi.mock('@/server/plans/publication', () => ({ cancelPrePlanAssessmentPublication: mocks.cancel }))
 import {
   rescheduleAssessmentAction,
@@ -67,10 +72,33 @@ it('returns to the same draft after recording the assessment', async () => {
   form.set('activityId', '00000000-0000-4000-8000-000000000666')
   mocks.record.mockResolvedValueOnce(undefined)
   await expect(matchAssessmentAction(form)).rejects.toThrow(
-    `redirect:/goals/${goalId}/assessment?draftId=${draftId}`,
+    `redirect:/training/assessment/${assessmentId}?recorded=1&draftId=${draftId}`,
   )
   expect(mocks.record).toHaveBeenCalledOnce()
   expect(mocks.revalidate).toHaveBeenCalledWith('/plans')
+  expect(mocks.revalidate).toHaveBeenCalledWith('/training/plan/new')
+})
+it('returns a fitness assessment to its saved draft after recording', async () => {
+  const draftId = '00000000-0000-4000-8000-000000000555'
+  const form = data()
+  form.delete('goalId')
+  form.set('draftId', draftId)
+  form.set('activityId', '00000000-0000-4000-8000-000000000666')
+  mocks.record.mockResolvedValueOnce(undefined)
+  await expect(matchAssessmentAction(form)).rejects.toThrow(
+    `redirect:/training/assessment/${assessmentId}?recorded=1&draftId=${draftId}`,
+  )
+})
+it('keeps the fitness draft when recording fails', async () => {
+  const draftId = '00000000-0000-4000-8000-000000000555'
+  const form = data()
+  form.delete('goalId')
+  form.set('draftId', draftId)
+  form.set('activityId', '00000000-0000-4000-8000-000000000666')
+  mocks.record.mockRejectedValueOnce(new Error('Activity unavailable'))
+  await expect(matchAssessmentAction(form)).rejects.toThrow(
+    `redirect:/training/assessment/${assessmentId}?error=record&draftId=${draftId}`,
+  )
 })
 it('keeps the same draft and offers recovery when recording a run fails', async () => {
   const draftId = '00000000-0000-4000-8000-000000000555'
@@ -127,11 +155,19 @@ it('keeps the athlete on assessment recovery when remote cancellation fails', as
   )
   expect(mocks.cancel).toHaveBeenCalledOnce()
 })
+it('does not cancel or skip an assessment that has already started', async () => {
+  const { AssessmentPendingError } = await import('@/server/plans/assessment/skipped-publication')
+  mocks.skip.mockRejectedValueOnce(new AssessmentPendingError())
+  await expect(skipAndCreatePlanAction(data())).rejects.toThrow(
+    `redirect:/goals/${goalId}/assessment?error=assessment-required`,
+  )
+  expect(mocks.cancel).not.toHaveBeenCalled()
+})
 it('starts or resumes the selected owned assessment directly with conservative defaults', async () => {
   mocks.start.mockResolvedValue({ id: assessmentId, status: 'PENDING' })
   expect(await startAssessmentFromPlanningAction({ goalId })).toEqual({
     success: true,
-    value: null,
+    value: { assessmentId },
   })
   expect(mocks.start).toHaveBeenCalledWith(
     expect.objectContaining({ userId: '00000000-0000-4000-8000-000000000333' }),
@@ -145,15 +181,27 @@ it('passes the selected draft through the direct assessment start', async () => 
   const draftId = '00000000-0000-4000-8000-000000000555'
   const form = data()
   form.set('draftId', draftId)
-  form.set('continuousRunning', 'unsure')
-  form.set('maxSessionMinutes', '20')
+  form.set('continuousRunning', 'no')
+  form.set('maxSessionMinutes', '5')
   mocks.start.mockResolvedValue({ id: assessmentId, status: 'PENDING' })
   await expect(startAssessmentAction(form)).rejects.toThrow(
     `redirect:/goals/${goalId}/assessment?draftId=${draftId}`,
   )
   expect(mocks.start).toHaveBeenCalledWith(
     expect.anything(),
-    expect.objectContaining({ goalId, draftId }),
+    expect.objectContaining({
+      goalId,
+      draftId,
+      continuousRunning: 'unsure',
+      maxSessionMinutes: 20,
+    }),
+  )
+})
+it('explains a draft limit shorter than 20 minutes', async () => {
+  const { PrePlanAssessmentDurationError } = await import('@/server/plans/assessment/preplan')
+  mocks.start.mockRejectedValueOnce(new PrePlanAssessmentDurationError())
+  await expect(startAssessmentAction(data())).rejects.toThrow(
+    `redirect:/goals/${goalId}/assessment?error=duration`,
   )
 })
 it('rejects unsigned or foreign assessment starts and preserves pending cancellations', async () => {

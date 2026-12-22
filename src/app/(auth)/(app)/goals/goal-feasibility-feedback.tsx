@@ -13,23 +13,47 @@ const labels = {
 
 export function GoalFeasibilityFeedback({
   assessment,
+  assessmentRecorded = false,
+  recentActivity = false,
   onAlternative,
   disabled = false,
 }: {
   assessment: GoalFeasibility
+  assessmentRecorded?: boolean
+  recentActivity?: boolean
   onAlternative?: (alternative: GoalFeasibility['alternatives'][number]) => void
   disabled?: boolean
 }) {
   const paceSeconds = Math.round(assessment.requiredPaceSecondsPerKm ?? 0)
+  const recordedWithLimitedHistory =
+    assessmentRecorded && assessment.status === 'insufficient_evidence'
+  const recentWithLimitedHistory =
+    recentActivity && !assessmentRecorded && assessment.status === 'insufficient_evidence'
+  if (
+    recentWithLimitedHistory &&
+    assessment.requiredPaceSecondsPerKm === null &&
+    (!onAlternative || assessment.alternatives.length === 0)
+  )
+    return null
   return (
     <section
       aria-label="Goal feasibility"
       className={styles.feasibility}
       data-status={assessment.status}
     >
-      <strong>{labels[assessment.status]}</strong>
-      <p role="status">{assessment.message}</p>
-      {assessment.assessmentRecommendation === 'optional_easy_session' && (
+      {!recentWithLimitedHistory && (
+        <>
+          <strong>
+            {recordedWithLimitedHistory ? 'Assessment recorded' : labels[assessment.status]}
+          </strong>
+          <p role="status">
+            {recordedWithLimitedHistory
+              ? 'Your assessment run is recorded. Your recent running history is still limited.'
+              : assessment.message}
+          </p>
+        </>
+      )}
+      {!assessmentRecorded && assessment.assessmentRecommendation === 'optional_easy_session' && (
         <p>A short, easy assessment gathers current evidence to guide training.</p>
       )}
       {assessment.requiredPaceSecondsPerKm !== null && (

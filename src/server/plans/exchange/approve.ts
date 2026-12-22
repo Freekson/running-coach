@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { skippedWorkoutIds } from '@/lib/plan-snapshot'
 
 import { z } from 'zod'
+import { planNameSchema } from '@/lib/plan-name'
 import { planImportCommandSchema } from '@/lib/plan-import'
 import { ownerId, ownedWhere, type OwnerContext } from '@/server/authorization/ownership'
 import { approvePlanDraft } from '../revisions'
@@ -27,7 +28,7 @@ function receiptHash(requestId: string, text: string) {
 export async function findPlanApprovalReceipt(
   tx: import('@prisma/client').Prisma.TransactionClient,
   owner: OwnerContext,
-  input: { goalId: string; draftId: string; requestId: string },
+  input: { goalId: string | null; draftId: string; requestId: string },
   text: string,
 ) {
   if (Buffer.byteLength(text, 'utf8') > EXCHANGE_LIMITS.responseBytes) return null
@@ -55,8 +56,14 @@ export async function recoverPlanApproval(owner: OwnerContext, command: unknown,
 }
 
 /** Revalidate the original response and commit local approval in one serializable view. */
-export async function approvePlanImport(owner: OwnerContext, command: unknown, text: string) {
+export async function approvePlanImport(
+  owner: OwnerContext,
+  command: unknown,
+  text: string,
+  rawPlanName?: unknown,
+) {
   ownerId(owner)
+  const initialPlanName = rawPlanName === undefined ? undefined : planNameSchema.parse(rawPlanName)
   const { approve, ...input } = approvalSchema.parse(command)
   return planTransaction(async (tx) => {
     const receipt = await findPlanApprovalReceipt(tx, owner, input, text)
@@ -83,10 +90,12 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
       throw new PlanConflictError()
     if (response.mode === 'refresh' && (!draft.planId || !draft.baseRevisionId))
       throw new PlanStateError()
-    const goal = await tx.goal.findFirstOrThrow({
-      where: ownedWhere(owner, { id: input.goalId, archived: false }),
-      select: { updatedAt: true },
-    })
+    const goal = input.goalId
+      ? await tx.goal.findFirstOrThrow({
+          where: ownedWhere(owner, { id: input.goalId, archived: false }),
+          select: { updatedAt: true },
+        })
+      : null
     const base = draft.baseRevisionId
       ? await tx.planRevision.findFirstOrThrow({
           where: ownedWhere(owner, { id: draft.baseRevisionId, planId: draft.planId! }),
@@ -95,7 +104,7 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
       : null
     const assessment =
       request.mode === 'initial' && request.trainingContext.prePlanAssessment
-        ? await latestInitialAssessment(tx, owner, draft.goalId)
+        ? await latestInitialAssessment(tx, owner, draft.goalId, draft.id)
         : null
     if (
       request.mode === 'initial' &&
@@ -122,7 +131,7 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
         content,
         approvalReceiptHash: receiptHash(input.requestId, text),
         state: 'VALIDATED',
-        validatedGoalUpdatedAt: goal.updatedAt,
+        validatedGoalUpdatedAt: goal?.updatedAt ?? null,
         version: { increment: 1 },
       },
     })
@@ -136,6 +145,7 @@ export async function approvePlanImport(owner: OwnerContext, command: unknown, t
       },
       tx,
       {
+        ...(initialPlanName !== undefined ? { initialPlanName } : {}),
         ...(assessment ? { prePlanAssessmentId: assessment.id } : {}),
         ...(request.mode === 'initial' && request.assessmentChoice
           ? {

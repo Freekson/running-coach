@@ -18,7 +18,7 @@ import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from
 
 const resumeSchema = z.strictObject({
   draftId: planUuidSchema,
-  goalId: planUuidSchema,
+  goalId: planUuidSchema.nullable(),
   planId: planUuidSchema.nullable(),
   expectedRevisionId: planUuidSchema.nullable().optional(),
 })
@@ -64,10 +64,12 @@ export async function readPlanDraftResume(
       const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, draft.planId) })
       if (!plan || plan.currentRevisionId !== draft.baseRevisionId) throw new PlanConflictError()
     } else if (draft.baseRevisionId) throw new PlanConflictError()
-    const goal = await tx.goal.findFirst({
-      where: { ...ownedIdWhere(owner, draft.goalId), archived: false },
-    })
-    if (!goal) throw new OwnedResourceNotFoundError()
+    const goal = draft.goalId
+      ? await tx.goal.findFirst({
+          where: { ...ownedIdWhere(owner, draft.goalId), archived: false },
+        })
+      : null
+    if (draft.goalId && !goal) throw new OwnedResourceNotFoundError()
     const profile = await tx.athleteProfile.findUnique({ where: { userId } })
     return {
       goalId: draft.goalId,
@@ -75,7 +77,7 @@ export async function readPlanDraftResume(
         mode: draft.planId ? 'refresh' : 'initial',
         runningBackground:
           runningBackgroundSchema.safeParse(profile?.runningBackground).data ?? 'unknown',
-        goalName: goal.name,
+        goalName: goal?.name ?? 'Running fitness',
         draftId: draft.id,
         version: draft.version,
         constraints: constraintsFromDraft(draft),

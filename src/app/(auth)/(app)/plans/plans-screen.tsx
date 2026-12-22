@@ -5,7 +5,6 @@ import { Badge } from '@/components/ui/Badge'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { Dialog } from '@/components/ui/Dialog'
-import { Checkbox } from '@/components/ui/Checkbox'
 import { Select } from '@/components/ui/Select'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { EmptyState } from '@/components/ui/States'
@@ -14,24 +13,33 @@ import { useToast } from '@/components/ui/Toast'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { PlansOverview } from '@/lib/plans-overview'
 import type { LifecycleActions } from '@/lib/plan-lifecycle'
+import type { PublicationActions } from '../training/plan/revision-publication'
 import { BrowserDraftsPanel } from './browser-drafts-panel'
 import { PlanCard } from './plan-card'
 import { AssessmentPlanCard } from './assessment-plan-card'
+import { browserDrafts, removeBrowserDrafts, type BrowserDraft } from './browser-drafts'
+import { wizardGoalStorageKey, wizardStorageKey } from '../training/plan/new/wizard-state'
 import styles from './plans.module.scss'
 type Plan = PlansOverview['plans'][number]
-type Choice = { kind: 'cancel' | 'cleanup'; plan: Plan }
+type Choice =
+  | { kind: 'cancel' | 'cleanup'; plan: Plan }
+  | { kind: 'delete-assessment'; assessment: PlansOverview['assessments'][number] }
 export function PlansScreen({
   data,
   ownerId,
   loading = false,
   actions,
   onChanged,
+  publicationActions,
+  publicationDisconnected,
 }: {
   data?: PlansOverview
   ownerId?: string
   loading?: boolean
   actions?: LifecycleActions
   onChanged?: () => void
+  publicationActions?: PublicationActions
+  publicationDisconnected?: boolean
 }) {
   const locale = useBrowserLocale(),
     notify = useToast()
@@ -39,15 +47,21 @@ export function PlansScreen({
   const [filter, setFilter] = useState<'ALL' | 'COMPLETED' | 'CANCELED'>('ALL')
   const [page, setPage] = useState(1),
     [choice, setChoice] = useState<Choice>()
-  const [remote, setRemote] = useState(false),
-    [pending, setPending] = useState(false)
+  const [pending, setPending] = useState(false)
   const [removedDrafts, setRemovedDrafts] = useState<string[]>([])
-  const plans = (data?.plans ?? []).filter((plan) =>
+  const [removedAssessments, setRemovedAssessments] = useState<string[]>([])
+  const plans = (data?.plans ?? []).filter((plan) => {
+    const retryCancellation = plan.status === 'CANCELED' && plan.cleanup === 'pending'
+    return view === 'active'
+      ? plan.status === 'ACTIVE' || retryCancellation
+      : plan.status !== 'ACTIVE' &&
+          !retryCancellation &&
+          (filter === 'ALL' || plan.status === filter)
+  })
+  const assessments =
     view === 'active'
-      ? plan.status === 'ACTIVE'
-      : plan.status !== 'ACTIVE' && (filter === 'ALL' || plan.status === filter),
-  )
-  const assessments = view === 'active' ? (data?.assessments ?? []) : []
+      ? (data?.assessments ?? []).filter((item) => !removedAssessments.includes(item.assessmentId))
+      : []
   const items = [
     ...assessments.map((assessment) => ({ kind: 'assessment' as const, assessment })),
     ...plans.map((plan) => ({ kind: 'plan' as const, plan })),
@@ -55,13 +69,97 @@ export function PlansScreen({
   const pages = Math.max(1, Math.ceil(items.length / 9)),
     currentPage = Math.min(page, pages)
   const shown = items.slice((currentPage - 1) * 9, currentPage * 9)
+  const singleCurrentPlan = view === 'active' && items.length === 1
   const drafts = data?.drafts.filter((draft) => !removedDrafts.includes(draft.id)) ?? []
   function choose(next: Choice) {
-    setRemote(false)
     setChoice(next)
   }
+  async function retryCancellation(plan: Plan) {
+    if (!actions || !plan.revisionId || pending) return
+    setPending(true)
+    try {
+      const result = await actions.onCleanup({
+        planId: plan.id,
+        expectedRevisionId: plan.revisionId,
+        confirm: true,
+      })
+      if (!result.success) notify('error', result.error)
+      else
+        notify(
+          'success',
+          'The plan was canceled and its future workouts were removed from Intervals.icu.',
+        )
+      onChanged?.()
+    } catch {
+      notify('error', 'Workouts could not be removed from Intervals.icu. Please retry.')
+    } finally {
+      setPending(false)
+    }
+  }
   async function confirm() {
-    if (!choice?.plan.revisionId || !actions || pending) return
+    if (!choice || !actions || pending) return
+    if (choice.kind === 'delete-assessment') {
+      setPending(true)
+      try {
+        let browserCopies: BrowserDraft[] | null = null
+        if (ownerId) {
+          try {
+            browserCopies = browserDrafts(localStorage, ownerId)
+          } catch {
+            // The server-side deletion can still proceed when storage is unavailable.
+          }
+        }
+        const result = await actions.onDeleteAssessment({
+          assessmentId: choice.assessment.assessmentId,
+          draftId: choice.assessment.draftId,
+          confirm: true,
+        })
+        if (!result.success) {
+          notify('error', result.error)
+          onChanged?.()
+          return
+        }
+        if (ownerId) {
+          try {
+            if (!browserCopies) throw new Error('Browser storage unavailable')
+            const draftId = result.draftId
+            const selected = !draftId
+              ? [
+                  wizardStorageKey(ownerId),
+                  ...(choice.assessment.goalId
+                    ? [wizardGoalStorageKey(ownerId, choice.assessment.goalId)]
+                    : []),
+                ]
+                  .map((key) => browserCopies?.find((entry) => entry.key === key))
+                  .find(
+                    (entry) =>
+                      entry && !entry.draftId && entry.goalId === (choice.assessment.goalId ?? ''),
+                  )
+              : undefined
+            const copies = browserCopies.filter((entry) =>
+              draftId
+                ? entry.draftId === draftId
+                : !!selected && !entry.draftId && entry.raw === selected.raw,
+            )
+            removeBrowserDrafts(localStorage, ownerId, copies, result.draftId ?? undefined)
+          } catch {
+            notify('warning', 'The plan was deleted, but browser draft storage is unavailable.')
+          }
+        }
+        setRemovedAssessments((previous) => [...previous, choice.assessment.assessmentId])
+        if (result.draftId) setRemovedDrafts((previous) => [...previous, result.draftId!])
+        setChoice(undefined)
+        onChanged?.()
+        notify('success', 'Plan deleted.')
+      } catch {
+        notify('error', 'The plan could not be deleted. Please retry.')
+        onChanged?.()
+      } finally {
+        setPending(false)
+      }
+      return
+    }
+    if (!choice.plan.revisionId) return
     setPending(true)
     try {
       const command = {
@@ -75,7 +173,7 @@ export function PlansScreen({
           : await actions.onEnd({
               ...command,
               status: 'CANCELED',
-              removeRemoteWorkouts: remote,
+              removeRemoteWorkouts: true,
             })
       if (!result.success) {
         notify('error', result.error)
@@ -83,7 +181,12 @@ export function PlansScreen({
       }
       setChoice(undefined)
       onChanged?.()
-      notify('success', 'Plan updated locally. Check its remote cleanup status in Past plans.')
+      notify(
+        'success',
+        choice.kind === 'cleanup'
+          ? 'Future workouts were removed from Intervals.icu.'
+          : 'The plan was canceled and its future workouts were removed from Intervals.icu.',
+      )
     } catch {
       notify('error', 'The action could not be confirmed. Reload Plans before retrying.')
     } finally {
@@ -97,27 +200,30 @@ export function PlansScreen({
           <h1>Plans</h1>
           <p>Build your training plan and manage its next weeks.</p>
         </div>
-        {!loading && (
-          <ButtonLink href="/training/plan/new">
-            <Plus size={18} strokeWidth={2} aria-hidden="true" />
-            Create plan
-          </ButtonLink>
-        )}
+        {!loading &&
+          !data?.assessments.length &&
+          !data?.plans.some(
+            (plan) =>
+              plan.status === 'ACTIVE' ||
+              (plan.status === 'CANCELED' && plan.cleanup === 'pending'),
+          ) && (
+            <ButtonLink href="/training/plan/new">
+              <Plus size={18} strokeWidth={2} aria-hidden="true" />
+              Create plan
+            </ButtonLink>
+          )}
       </header>
       {loading ? (
         <SkeletonRegion label="Loading your plans" className={styles.section}>
           <Skeleton shape="control" />
-          <div className={`${styles.planGrid} ${styles.list}`}>
-            {[1, 2, 3].map((id) => (
-              <Card key={id} className={styles.planCard}>
-                <Skeleton shape="title" />
-                <Skeleton shape="short" />
-                <Skeleton shape="value" />
-                <Skeleton />
-                <Skeleton />
-                <Skeleton shape="control" />
-              </Card>
-            ))}
+          <div className={styles.list}>
+            <Card className={`${styles.planCard} ${styles.featuredPlan}`}>
+              <Skeleton shape="title" />
+              <Skeleton shape="short" />
+              <Skeleton shape="value" />
+              <Skeleton />
+              <Skeleton shape="control" />
+            </Card>
           </div>
         </SkeletonRegion>
       ) : !data ? (
@@ -161,18 +267,22 @@ export function PlansScreen({
               <div className={styles.sectionHeading}>
                 <h2 id="plans-list-title">
                   {view === 'active'
-                    ? assessments.length
-                      ? 'Plans in progress'
-                      : 'Active plans'
+                    ? items.length <= 1
+                      ? 'Current plan'
+                      : assessments.length
+                        ? 'Plans in progress'
+                        : 'Active plans'
                     : 'Past plans'}
                 </h2>
-                <Badge aria-label={`${items.length} plans`}>{items.length}</Badge>
+                {(view === 'past' || items.length > 1) && (
+                  <Badge aria-label={`${items.length} plans`}>{items.length}</Badge>
+                )}
               </div>
               {view === 'past' && (
                 <div className={styles.filter}>
                   <Select
                     id="past-plan-status"
-                    label="Outcome"
+                    label="Plan status"
                     value={filter}
                     options={[
                       { value: 'ALL', label: 'All past plans' },
@@ -196,27 +306,54 @@ export function PlansScreen({
                   }
                 />
               )}
-              <ul className={`${styles.list} ${styles.planGrid}`}>
+              <ul
+                className={`${styles.list} ${singleCurrentPlan ? styles.currentList : styles.planGrid}`}
+              >
                 {shown.map((item) => (
                   <li
                     key={
                       item.kind === 'plan'
                         ? `plan:${item.plan.id}`
-                        : `assessment:${item.assessment.goalId}`
+                        : `assessment:${item.assessment.assessmentId}`
                     }
                   >
                     {item.kind === 'assessment' ? (
-                      <AssessmentPlanCard assessment={item.assessment} locale={locale} />
+                      <AssessmentPlanCard
+                        assessment={item.assessment}
+                        locale={locale}
+                        pending={pending}
+                        featured={singleCurrentPlan}
+                        onDelete={
+                          actions
+                            ? () =>
+                                choose({ kind: 'delete-assessment', assessment: item.assessment })
+                            : undefined
+                        }
+                      />
                     ) : (
                       <PlanCard
                         plan={item.plan}
                         locale={locale}
                         pending={pending}
+                        featured={singleCurrentPlan}
+                        publicationActions={publicationActions}
+                        publicationDisconnected={publicationDisconnected}
+                        onPublicationChanged={onChanged}
+                        onRename={actions?.onRename}
                         onCancel={
                           actions ? () => choose({ kind: 'cancel', plan: item.plan }) : undefined
                         }
                         onCleanup={
-                          actions ? () => choose({ kind: 'cleanup', plan: item.plan }) : undefined
+                          actions
+                            ? () => {
+                                if (
+                                  item.plan.status === 'CANCELED' &&
+                                  item.plan.cleanup === 'pending'
+                                )
+                                  void retryCancellation(item.plan)
+                                else choose({ kind: 'cleanup', plan: item.plan })
+                              }
+                            : undefined
                         }
                       />
                     )}
@@ -252,14 +389,18 @@ export function PlansScreen({
         <Dialog
           open
           title={
-            choice.kind === 'cleanup'
-              ? 'Remove future workouts from Intervals.icu?'
-              : `Cancel "${choice.plan.goalName}"?`
+            choice.kind === 'delete-assessment'
+              ? `Delete "${choice.assessment.goalName}"?`
+              : choice.kind === 'cleanup'
+                ? 'Remove future workouts from Intervals.icu?'
+                : `Cancel "${choice.plan.name ?? choice.plan.goalName}"?`
           }
           description={
-            choice.kind === 'cleanup'
-              ? 'Only future, uncompleted and unlocked sessions are eligible for removal.'
-              : 'Future sessions will leave your active calendar and reminders. Recorded activities and saved versions stay intact. Goal achievement is evaluated separately from completed activities.'
+            choice.kind === 'delete-assessment'
+              ? 'The plan draft and assessment will be deleted. Its published workout will also be removed from Intervals.icu. Your goal and recorded activities will remain.'
+              : choice.kind === 'cleanup'
+                ? 'Only future, uncompleted and unlocked sessions are eligible for removal.'
+                : 'The plan will be canceled and its published future workouts removed from Intervals.icu. Recorded activities and saved versions stay intact.'
           }
           pending={pending}
           onClose={() => setChoice(undefined)}
@@ -269,24 +410,20 @@ export function PlansScreen({
                 Keep plan
               </Button>
               <Button
-                variant={choice.kind === 'cancel' ? 'destructive' : 'primary'}
+                variant={choice.kind === 'cleanup' ? 'primary' : 'destructive'}
                 loading={pending}
                 onClick={() => void confirm()}
               >
-                {choice.kind === 'cleanup' ? 'Confirm remote cleanup' : 'Cancel plan'}
+                {choice.kind === 'delete-assessment'
+                  ? 'Delete plan'
+                  : choice.kind === 'cleanup'
+                    ? 'Confirm remote cleanup'
+                    : 'Cancel plan'}
               </Button>
             </>
           }
         >
-          {choice.kind !== 'cleanup' && (
-            <Checkbox
-              label="Also remove published future workouts from Intervals.icu"
-              hint="Otherwise published workouts stay there. Removal may need reconnection or a manual retry."
-              checked={remote}
-              disabled={pending}
-              onChange={(event) => setRemote(event.target.checked)}
-            />
-          )}
+          {null}
         </Dialog>
       )}
     </main>

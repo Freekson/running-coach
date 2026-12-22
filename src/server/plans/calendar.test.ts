@@ -316,7 +316,7 @@ it.each(['completed', 'locked', 'past', 'cancelled'] as const)(
 it('keeps provider cancellation pending and blocks unresolved publication effects', async () => {
   const input = { planId: ids.planId, expectedRevisionId: ids.revisionId, workoutId: ids.workoutId }
   tx.workoutPublication.findUnique.mockResolvedValue({
-    status: 'PUBLISHED',
+    status: 'SUCCESS',
     remoteEventId: 41,
     pendingWrite: null,
     leaseToken: null,
@@ -326,7 +326,7 @@ it('keeps provider cancellation pending and blocks unresolved publication effect
   ).resolves.toMatchObject({ providerCancellationRequired: true })
   append.mockClear()
   tx.workoutPublication.findUnique.mockResolvedValue({
-    status: 'UNCERTAIN',
+    status: 'FAILED',
     remoteEventId: 41,
     pendingWrite: {},
     leaseToken: null,

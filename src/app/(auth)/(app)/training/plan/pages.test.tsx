@@ -10,13 +10,13 @@ const mocks = vi.hoisted(() => ({
   plans: vi.fn(),
   goals: vi.fn(),
   plan: vi.fn(),
-  revisions: vi.fn(),
   revision: vi.fn(),
   measurement: vi.fn(),
   resume: vi.fn(),
   feasibility: vi.fn(),
   browserTimezone: vi.fn(),
   assessments: vi.fn(),
+  activePlan: vi.fn(),
 }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: mocks.user,
@@ -37,7 +37,10 @@ vi.mock('next/navigation', () => ({
     throw new Error(`Redirect ${path}`)
   },
 }))
-vi.mock('@/server/plans/refresh', () => ({ listApprovedPlans: mocks.plans }))
+vi.mock('@/server/plans/refresh', () => ({
+  listApprovedPlans: mocks.plans,
+  getActiveTrainingPlan: mocks.activePlan,
+}))
 vi.mock('@/server/plans/assessment/preplan', async (original) => ({
   ...(await original<typeof import('@/server/plans/assessment/preplan')>()),
   listPrePlanAssessmentStates: mocks.assessments,
@@ -56,7 +59,6 @@ vi.mock('@/server/provider/vault', async (original) => ({
 vi.mock('@/server/plans/exchange/resume', () => ({ readPlanDraftResume: mocks.resume }))
 vi.mock('@/server/plans/revisions', () => ({
   getTrainingPlan: mocks.plan,
-  listPlanRevisions: mocks.revisions,
   getPlanRevision: mocks.revision,
 }))
 vi.mock('@/server/goals/goals', () => ({ listGoals: mocks.goals }))
@@ -66,6 +68,7 @@ import NewPage from './new/page'
 import HistoryPage from './[id]/page'
 import HistoryLoading from './[id]/loading'
 import WizardLoading from './new/loading'
+import RefreshLoading from './refresh/loading'
 import { PlanWizardRoute } from './new/plan-wizard-route'
 import { refreshChoice, refreshPreview } from './refresh/plan-refresh.fixtures'
 import { wizardGoal, wizardSetup } from './new/plan-wizard.fixtures'
@@ -82,6 +85,7 @@ beforeEach(() => {
   mocks.measurement.mockResolvedValue('METRIC')
   mocks.browserTimezone.mockResolvedValue('America/New_York')
   mocks.assessments.mockResolvedValue([])
+  mocks.activePlan.mockResolvedValue(null)
   mocks.feasibility.mockResolvedValue(undefined)
   mocks.plan.mockResolvedValue({
     status: 'ACTIVE',
@@ -127,7 +131,6 @@ beforeEach(() => {
       },
     ],
   }
-  mocks.revisions.mockResolvedValue([revision])
   mocks.revision.mockResolvedValue(revision)
 })
 
@@ -175,16 +178,27 @@ it('uses a protected plan form skeleton without loading private draft data', asy
   expect(html).toContain('data-plan-wizard-skeleton')
   expect(html).toContain('aria-busy="true"')
   expect(html).toContain('Loading your plan draft')
-  expect(html.match(/data-skeleton-field/g)).toHaveLength(4)
-  expect(html.match(/data-skeleton-weekday/g)).toHaveLength(7)
+  expect(html).toContain('Create training plan')
+  expect(html).toContain('Focus &amp; schedule')
+  expect(html).toContain('Preparing your plan')
+  expect(html).not.toContain('data-skeleton-field')
+  expect(html).not.toContain('data-skeleton-weekday')
   expect(mocks.goals).not.toHaveBeenCalled()
+  expect(mocks.plan).not.toHaveBeenCalled()
+})
+it('labels the refresh loading page correctly without reading a plan', async () => {
+  const page = await RefreshLoading()
+  const html = renderToStaticMarkup(page.props.children)
+  expect(html).toContain('Update training plan')
+  expect(html).toContain('Plan &amp; window')
+  expect(html).not.toContain('Create training plan')
   expect(mocks.plan).not.toHaveBeenCalled()
 })
 it('uses a protected calendar skeleton for revision history without reading a revision', async () => {
   const page = await HistoryLoading()
   const html = renderToStaticMarkup(page.props.children)
   expect(html).toContain('data-calendar-skeleton="week"')
-  expect(html).toContain('Loading plan history')
+  expect(html).toContain('Loading training plan')
   expect(mocks.revision).not.toHaveBeenCalled()
   expect(mocks.plan).not.toHaveBeenCalled()
 })
@@ -246,7 +260,7 @@ it('reads the exact owned historical revision and offers a recoverable snapshot'
     refreshChoice.revisionId,
   )
   const html = renderToStaticMarkup(page.props.children)
-  expect(html).toContain('Download plan version')
+  expect(html).toContain('Download plan')
   expect(html).not.toContain('Original approved snapshot JSON')
   expect(html).not.toContain('<textarea')
   expect(html).toContain('role="radiogroup"')

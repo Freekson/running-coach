@@ -17,12 +17,14 @@ import { planTransaction, PlanConflictError } from './transaction'
 
 /** Strategy estimates and workout checkmarks are never evidence of Goal achievement. */
 export function planCompletionReached(
-  goal: GoalRecord,
+  goal: GoalRecord | null,
   achieved: boolean,
   startDate: string,
   timezone: string,
   now: Date,
 ) {
+  // A general-fitness plan has no finish line and stays active until canceled.
+  if (!goal) return false
   if (goal.type !== 'CONSISTENCY') return achieved
   return (
     !goal.needsMeasurementRepair &&
@@ -70,6 +72,8 @@ export async function reconcilePlanCompletion(
   })
   if (!plan) throw new OwnedResourceNotFoundError()
   if (plan.status === 'CANCELED') return
+  if (plan.purpose === 'RUNNING_FITNESS') return
+  if (!plan.goal) throw new OwnedResourceNotFoundError()
   const snapshot = planSnapshotSchema.safeParse(plan.currentRevision?.snapshot)
   const initial = planSnapshotSchema.safeParse(plan.revisions[0]?.snapshot)
   const goal = snapshot.success
@@ -94,6 +98,13 @@ export async function reconcilePlanCompletion(
   }
   if (complete === (plan.status === 'COMPLETED') && (!complete || plan.completionSource === 'AUTO'))
     return
+  if (!complete && plan.status === 'COMPLETED') {
+    const active = await tx.trainingPlan.findFirst({
+      where: ownedWhere(owner, { status: 'ACTIVE' as const, id: { not: id } }),
+      select: { id: true },
+    })
+    if (active) return
+  }
   const changed = await tx.trainingPlan.updateMany({
     where: ownedWhere(owner, {
       id,

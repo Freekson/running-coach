@@ -3,7 +3,12 @@ import type { Prisma } from '@prisma/client'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
-const mocks = vi.hoisted(() => ({ client: vi.fn(), context: vi.fn(), observation: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  client: vi.fn(),
+  context: vi.fn(),
+  observation: vi.fn(),
+  feasibility: vi.fn(),
+}))
 vi.mock('@/server/db/client', () => ({ getPrismaClient: mocks.client }))
 vi.mock('./preplan-observation', async (original) => ({
   ...(await original<typeof import('./preplan-observation')>()),
@@ -12,6 +17,7 @@ vi.mock('./preplan-observation', async (original) => ({
 vi.mock('@/server/goals/feasibility', async (original) => ({
   ...(await original<typeof import('@/server/goals/feasibility')>()),
   readGoalFeasibilityContext: mocks.context,
+  assertGoalFeasible: mocks.feasibility,
 }))
 
 import { estimateWorkout } from '@/lib/workout-estimate'
@@ -23,6 +29,7 @@ import {
 } from '@/server/intervals/publication-contract'
 import {
   preparePrePlanAssessmentPublication,
+  getPrePlanAssessmentById,
   skipPrePlanAssessmentForGoal,
   startPrePlanAssessment,
 } from './preplan'
@@ -40,7 +47,8 @@ const now = new Date('2026-12-19T12:00:00Z')
 const assessment = {
   id: assessmentId,
   userId,
-  goalId,
+  setupId: assessmentId,
+  setup: { goalId },
   status: 'PENDING',
   scheduledDate: new Date('2026-12-20T00:00:00Z'),
   timezone: 'UTC',
@@ -83,7 +91,8 @@ const publishedPayload = publicationPayloadSchema.parse({
   schedule: { localDate: '2026-12-18', timeZone: 'UTC' },
 })
 const settledSuperseded = {
-  status: 'SUPERSEDED',
+  status: 'FAILED',
+  errorCode: 'OBSOLETE_INTENT',
   localWorkoutId: assessmentId,
   payload: publishedPayload,
   payloadHash: publicationPayloadHash(publishedPayload),
@@ -95,7 +104,10 @@ const tx = {
   $queryRaw: vi.fn(),
   goal: { findFirst: vi.fn() },
   planDraft: { findFirst: vi.fn(), update: vi.fn() },
-  goalAssessment: { findFirst: vi.fn(), update: vi.fn() },
+  planSetup: { create: vi.fn(), update: vi.fn() },
+  goalAssessment: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
+  athleteProfile: { findUnique: vi.fn() },
+  trainingPlan: { findFirst: vi.fn() },
   workoutPublication: { findUnique: vi.fn() },
 }
 
@@ -103,12 +115,25 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.client.mockResolvedValue({
     $transaction: (operation: (value: typeof tx) => unknown) => operation(tx),
+    goalAssessment: tx.goalAssessment,
+    planDraft: tx.planDraft,
   })
   mocks.context.mockResolvedValue({ background: 'unknown' })
   mocks.observation.mockResolvedValue(null)
+  mocks.feasibility.mockResolvedValue({
+    assessment: { assessmentRecommendation: 'optional_easy_session' },
+    context: { background: 'unknown' },
+  })
+  tx.athleteProfile.findUnique.mockResolvedValue(null)
+  tx.planSetup.create.mockResolvedValue({ id: assessmentId })
+  tx.planSetup.update.mockResolvedValue({ id: assessmentId })
+  tx.trainingPlan.findFirst.mockResolvedValue(null)
   tx.goal.findFirst.mockResolvedValue({ id: goalId, archived: false })
   tx.planDraft.findFirst.mockImplementation(({ where }) =>
-    where.userId === userId && where.id === selectedDraftId ? draft : null,
+    where.userId === userId &&
+    (where.id === selectedDraftId || where.setups?.some?.id === assessmentId)
+      ? draft
+      : null,
   )
   tx.goalAssessment.findFirst.mockResolvedValue(assessment)
   tx.workoutPublication.findUnique.mockResolvedValue(null)
@@ -116,6 +141,48 @@ beforeEach(() => {
 })
 
 describe('assessment recovery and draft limits', () => {
+  it('resolves an assessment by ID only for its owner', async () => {
+    const other = getOwnerContext({
+      id: '00000000-0000-4000-8000-000000000999',
+      role: 'USER',
+      email: null,
+    })
+    tx.goalAssessment.findFirst.mockImplementation(({ where }) =>
+      where.userId === userId && where.id === assessmentId ? assessment : null,
+    )
+    await expect(getPrePlanAssessmentById(owner, assessmentId)).resolves.toMatchObject({
+      id: assessmentId,
+      goalId,
+    })
+    await expect(getPrePlanAssessmentById(other, assessmentId)).rejects.toThrow()
+  })
+  it('creates a 20-minute assessment even if a shorter duration is submitted', async () => {
+    tx.goal.findFirst.mockResolvedValue({
+      id: goalId,
+      archived: false,
+      type: 'COMPLETION',
+      distanceMeters: null,
+      targetTimeSeconds: null,
+      targetCount: null,
+      measurementWindow: null,
+    })
+    tx.goalAssessment.findFirst.mockResolvedValue(null)
+    tx.goalAssessment.create.mockImplementation(({ data }) => data)
+    const result = await startPrePlanAssessment(owner, { goalId, maxSessionMinutes: 5 }, now)
+    expect(
+      estimateWorkout(workoutDefinitionSchema.parse(result.definition)).durationSeconds.max,
+    ).toBe(1200)
+    expect(result.result).toMatchObject({ assessmentSetup: { maxSessionMinutes: 20 } })
+  })
+
+  it('rejects a draft limit shorter than the assessment without writing a workout', async () => {
+    tx.goalAssessment.findFirst.mockResolvedValue(null)
+    await expect(
+      startPrePlanAssessment(owner, { goalId, draftId: selectedDraftId }, now),
+    ).rejects.toThrow(/at least 20 minutes/)
+    expect(tx.goalAssessment.create).not.toHaveBeenCalled()
+  })
+
   it('does not restart a saved skip during automatic setup', async () => {
     const skipped = { ...assessment, status: 'SKIPPED' }
     tx.goalAssessment.findFirst.mockResolvedValue(skipped)
@@ -125,20 +192,47 @@ describe('assessment recovery and draft limits', () => {
     expect(tx.goalAssessment.update).not.toHaveBeenCalled()
   })
 
-  it.each(['RECORDED', 'READY_TO_PLAN'])(
-    'allows skipping %s without erasing the activity',
+  it.each(['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'])(
+    'rejects skipping an assessment already in %s',
     async (status) => {
       const recorded = { ...assessment, status, activityId: 'activity-id' }
       tx.goalAssessment.findFirst.mockResolvedValue(recorded)
-      tx.goalAssessment.update.mockImplementation(({ data }) => ({ ...recorded, ...data }))
-      const result = await skipPrePlanAssessmentForGoal(owner, goalId)
-      expect(result).toMatchObject({ status: 'SKIPPED', activityId: 'activity-id' })
-      expect(tx.goalAssessment.update).toHaveBeenCalledWith({
-        where: { userId_id: { userId, id: assessmentId } },
-        data: { status: 'SKIPPED' },
-      })
+      await expect(skipPrePlanAssessmentForGoal(owner, goalId)).rejects.toThrow(
+        /complete your easy assessment/i,
+      )
+      expect(tx.goalAssessment.update).not.toHaveBeenCalled()
     },
   )
+
+  it('keeps an earlier skip idempotent without changing the saved assessment', async () => {
+    const skipped = { ...assessment, status: 'SKIPPED' }
+    tx.goalAssessment.findFirst.mockResolvedValue(skipped)
+    await expect(skipPrePlanAssessmentForGoal(owner, goalId)).resolves.toEqual(skipped)
+    expect(tx.goalAssessment.update).not.toHaveBeenCalled()
+  })
+
+  it('allows an explicit skip before an assessment has been started', async () => {
+    tx.goalAssessment.findFirst.mockResolvedValue(null)
+    tx.goalAssessment.create.mockImplementation(({ data }) => data)
+    const skipped = await skipPrePlanAssessmentForGoal(owner, goalId, 'UTC', now)
+    expect(skipped).toMatchObject({ userId, setupId: assessmentId, status: 'SKIPPED' })
+    expect(tx.planSetup.create).toHaveBeenCalledWith({ data: { userId, goalId } })
+    expect(tx.goalAssessment.update).not.toHaveBeenCalled()
+  })
+
+  it('rejects a different user before modifying an assessment', async () => {
+    const other = getOwnerContext({
+      id: '00000000-0000-4000-8000-000000000999',
+      role: 'USER',
+      email: null,
+    })
+    tx.goal.findFirst.mockImplementation(({ where }) =>
+      where.userId === userId ? { id: goalId, archived: false } : null,
+    )
+    await expect(skipPrePlanAssessmentForGoal(other, goalId)).rejects.toThrow()
+    expect(tx.goalAssessment.update).not.toHaveBeenCalled()
+    expect(tx.goalAssessment.create).not.toHaveBeenCalled()
+  })
 
   it('rejects skipping a ready assessment with a usable observation', async () => {
     tx.goalAssessment.findFirst.mockResolvedValue({ ...assessment, status: 'READY_TO_PLAN' })
@@ -165,7 +259,7 @@ describe('assessment recovery and draft limits', () => {
         },
         0,
       ),
-    ).rejects.toThrow(/shorten or skip/i)
+    ).rejects.toThrow(/complete the pending assessment/i)
     expect(tx.planDraft.update).not.toHaveBeenCalled()
   })
 
@@ -180,9 +274,8 @@ describe('assessment recovery and draft limits', () => {
     ).resolves.toBeNull()
     expect(tx.planDraft.findFirst).toHaveBeenCalledWith({
       where: {
-        id: selectedDraftId,
         userId,
-        goalId,
+        setups: { some: { id: assessmentId, userId } },
         planId: null,
         state: { not: 'APPROVED' },
       },
@@ -190,7 +283,7 @@ describe('assessment recovery and draft limits', () => {
     })
   })
 
-  it('reschedules a missed over-limit assessment after its publication is reconciled', async () => {
+  it('reschedules a missed over-limit assessment without shortening it', async () => {
     let current = {
       ...assessment,
       scheduledDate: new Date('2026-12-18T00:00:00Z'),
@@ -213,18 +306,19 @@ describe('assessment recovery and draft limits', () => {
       now,
     )
     expect(saved.assessmentId).not.toBe(assessmentId)
-    const updated = await startPrePlanAssessment(owner, { goalId, draftId: selectedDraftId }, now)
-    expect(updated.scheduledDate.toISOString()).toBe('2026-12-20T00:00:00.000Z')
+    await expect(
+      startPrePlanAssessment(owner, { goalId, draftId: selectedDraftId }, now),
+    ).rejects.toThrow(/at least 20 minutes/)
+    expect(current.scheduledDate.toISOString()).toBe('2026-12-20T00:00:00.000Z')
     expect(
-      estimateWorkout(workoutDefinitionSchema.parse(updated.definition)).durationSeconds.max,
-    ).toBe(600)
-    expect(updated.result).toMatchObject({
-      assessmentSetup: { draftId: selectedDraftId, maxSessionMinutes: 10 },
+      estimateWorkout(workoutDefinitionSchema.parse(current.definition)).durationSeconds.max,
+    ).toBe(1200)
+    expect(current.result).toMatchObject({
       missedSessions: [expect.objectContaining({ id: assessmentId, date: '2026-12-18' })],
     })
   })
 
-  it.each(['PUBLISHED', 'SUPERSEDED'])(
+  it.each(['SUCCESS', 'FAILED'])(
     'keeps the assessment identity when a %s remote workout is still upcoming',
     async (status) => {
       const futurePayload = {
@@ -279,7 +373,7 @@ describe('assessment recovery and draft limits', () => {
     })
     tx.workoutPublication.findUnique.mockResolvedValue({
       ...settledSuperseded,
-      errorCode: 'STALE_BASELINE_VERIFIED',
+      errorCode: 'OBSOLETE_BASELINE_VERIFIED',
       lastConfirmedPayload: {
         ...publishedPayload,
         schedule: { localDate: '2026-12-17', timeZone: 'UTC' },
@@ -294,7 +388,7 @@ describe('assessment recovery and draft limits', () => {
   })
 
   it.each([
-    ['an uncertain receipt', { status: 'UNCERTAIN' }],
+    ['an unresolved legacy write', { status: 'FAILED', pendingWrite: { kind: 'LEGACY' } }],
     ['a pending write', { pendingWrite: { kind: 'LEGACY' } }],
     ['an active lease', { leaseToken: '00000000-0000-4000-8000-000000000999' }],
     ['a missing confirmed payload', { lastConfirmedPayload: null }],
@@ -327,21 +421,16 @@ describe('assessment recovery and draft limits', () => {
 })
 
 describe('resuming an assessment for another draft', () => {
-  it('keeps the date and answer while applying the stricter owned draft limit', async () => {
-    const result = await startPrePlanAssessment(owner, { goalId, draftId: selectedDraftId }, now)
-    expect(result.id).toBe(assessmentId)
-    expect(result.scheduledDate).toEqual(assessment.scheduledDate)
-    expect(result.continuousRunning).toBe('yes')
-    expect(
-      estimateWorkout(workoutDefinitionSchema.parse(result.definition)).durationSeconds.max,
-    ).toBe(600)
-    expect(result.result).toMatchObject({
-      assessmentSetup: { draftId: selectedDraftId, maxSessionMinutes: 10 },
-    })
+  it('does not shorten an assessment to fit another draft', async () => {
+    await expect(
+      startPrePlanAssessment(owner, { goalId, draftId: selectedDraftId }, now),
+    ).rejects.toThrow(/at least 20 minutes/)
+    expect(tx.goalAssessment.update).not.toHaveBeenCalled()
   })
 
-  it('keeps a run-walk assessment when the saved profile has changed', async () => {
-    tx.goalAssessment.findFirst.mockResolvedValue({
+  it('does not move an assessment from its existing draft to another draft', async () => {
+    tx.planDraft.findFirst.mockResolvedValue({ ...draft, maxSessionMinutes: 20 })
+    const runWalk = {
       ...assessment,
       definition: {
         ...assessment.definition,
@@ -364,11 +453,14 @@ describe('resuming an assessment for another draft', () => {
           },
         ],
       },
-    })
-    const result = await startPrePlanAssessment(owner, { goalId, draftId: selectedDraftId }, now)
-    const definition = workoutDefinitionSchema.parse(result.definition)
-    expect(definition.steps.some((step) => step.type === 'repeat')).toBe(true)
-    expect(estimateWorkout(definition).durationSeconds.max).toBe(600)
+    }
+    tx.goalAssessment.findFirst.mockResolvedValue(runWalk)
+    tx.goalAssessment.update.mockImplementation(({ data }) => ({ ...runWalk, ...data }))
+    await expect(
+      startPrePlanAssessment(owner, { goalId, draftId: selectedDraftId }, now),
+    ).rejects.toThrow()
+    expect(tx.planSetup.update).not.toHaveBeenCalled()
+    expect(tx.goalAssessment.update).not.toHaveBeenCalled()
   })
 
   it('rejects a foreign or unavailable draft even when an assessment already exists', async () => {
@@ -379,7 +471,15 @@ describe('resuming an assessment for another draft', () => {
   })
 
   it('does not change an assessment while an external write is unresolved', async () => {
-    tx.workoutPublication.findUnique.mockResolvedValue({ status: 'UNCERTAIN' })
+    tx.planDraft.findFirst.mockResolvedValue({ ...draft, maxSessionMinutes: 20 })
+    tx.goalAssessment.findFirst.mockResolvedValue({
+      ...assessment,
+      result: { assessmentSetup: { maxSessionMinutes: 20 } },
+    })
+    tx.workoutPublication.findUnique.mockResolvedValue({
+      status: 'FAILED',
+      pendingWrite: { kind: 'LEGACY' },
+    })
     await expect(
       startPrePlanAssessment(owner, { goalId, draftId: selectedDraftId }, now),
     ).rejects.toThrow()

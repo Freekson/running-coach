@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   evaluateGoalFeasibility as evaluate,
+  evaluateRunningFitnessReadiness,
   type FeasibilityContext,
   type FeasibilityGoal,
 } from './goal-feasibility'
@@ -62,6 +63,26 @@ const marathon: FeasibilityGoal & { eventDate?: string | null } = {
   measurementWindow: null,
   eventDate: '2026-12-12',
 }
+
+describe('general running fitness readiness', () => {
+  it('requests an easy assessment when current training evidence is insufficient', () => {
+    expect(evaluateRunningFitnessReadiness(unknown)).toMatchObject({
+      status: 'insufficient_evidence',
+      confidence: 'low',
+      assessmentRecommendation: 'optional_easy_session',
+      requiredPaceSecondsPerKm: null,
+    })
+  })
+
+  it('uses sufficient current history without inventing a target', () => {
+    expect(evaluateRunningFitnessReadiness(experienced)).toMatchObject({
+      status: 'allowed',
+      assessmentRecommendation: 'not_indicated',
+      requiredPaceSecondsPerKm: null,
+      alternatives: [],
+    })
+  })
+})
 describe('RUN-97 shared goal feasibility', () => {
   it('blocks planning for legacy Performance definitions until the owner sets a target time', () => {
     expect(
@@ -110,14 +131,14 @@ describe('RUN-97 shared goal feasibility', () => {
       )
     }
   })
-  it('RUN-98 considers consistency and falling load as well as recency; one recent run does not prove readiness', () => {
+  it('does not request another assessment just because consistency or load is limited', () => {
     const current = { ...experienced, background: 'returning_runner' as const }
     expect(
       evaluateGoalFeasibility(marathon, {
         ...current,
         evidence: { ...current.evidence, daysSinceLastRecordedRun: 1, recentWeeksWithRuns: 1 },
       }).assessmentRecommendation,
-    ).toBe('optional_easy_session')
+    ).toBe('not_indicated')
     expect(
       evaluateGoalFeasibility(marathon, {
         ...current,
@@ -127,7 +148,22 @@ describe('RUN-97 shared goal feasibility', () => {
           recentToOlderDistanceRatio: 0.2,
         },
       }).assessmentRecommendation,
-    ).toBe('optional_easy_session')
+    ).toBe('not_indicated')
+  })
+  it.each([
+    [0, 'not_indicated'],
+    [1, 'not_indicated'],
+    [14, 'not_indicated'],
+    [15, 'optional_easy_session'],
+    [null, 'optional_easy_session'],
+  ] as const)('uses activity recency of %s days for assessment selection', (days, expected) => {
+    const context = {
+      ...unknown,
+      evidence: { ...unknown.evidence, daysSinceLastRecordedActivity: days },
+    }
+    expect(evaluateGoalFeasibility(marathon, context).assessmentRecommendation).toBe(expected)
+    expect(evaluateRunningFitnessReadiness(context).assessmentRecommendation).toBe(expected)
+    expect(evaluateGoalFeasibility(marathon, context).status).toBe('insufficient_evidence')
   })
   it('blocks next-week marathon only for a confirmed novice and offers optional staged/later targets', () => {
     const result = evaluateGoalFeasibility(marathon, novice)

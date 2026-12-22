@@ -80,7 +80,7 @@ it('server-renders distinct noninteractive page, table, form and chart layouts b
         "calendar": 7,
         "cards": 4,
         "charts": 0,
-        "fields": 8,
+        "fields": 6,
         "rows": 0,
       },
       "invitation": {

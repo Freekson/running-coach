@@ -27,9 +27,8 @@ workload preview or prior warning acknowledgements can be accepted.
 pipeline for manual responses and a future generation adapter. It reuses RUN-34
 Zod contracts and RUN-28 canonical WorkoutDefinition semantics. There is no
 alternative provider-specific validation or threshold configuration. The shared
-validator defaults to the export date for reproducible request-relative checks;
-the authenticated service supplies today's athlete-local date so evidence ages
-correctly even when the user waits before importing.
+validator defaults to the export date for reproducible warning identifiers;
+the authenticated service supplies today's athlete-local date when importing.
 
 - Incoming text is capped at 128 KiB UTF-8 before parsing. Arbitrary JSON nesting
   is limited to 32 levels, counting outside escaped strings. Canonical workout
@@ -60,53 +59,21 @@ Errors never include submitted values, unknown property names, source health/GPS
 context, original JSON or infrastructure exception text. At most 40 contract
 errors enter a repair prompt.
 
-## Recorded workload method
+## Proposed training summary
 
-`training-load.ts` publishes `LOAD_METHOD_VERSION = recorded-load-v1` and the
-reviewable constants in `LOAD_REVIEW_RULES`. These are triage heuristics, not
-clinically validated limits or promises about a safe percentage increase. A valid
-preview is never a medical or physiological safety judgement.
+`training-load.ts` retains `LOAD_METHOD_VERSION = recorded-load-v1` and calculates
+proposed running sessions and totals for successive seven-day periods in the detail
+window. Scheduling capacity still uses local Monday-Sunday calendar weeks. Repeated
+step totals include only their prescribed target and do not establish intensity.
+The review no longer generates warnings based on recent frequency, weekly load,
+longest runs or approximate repeat spacing: recorded history can be incomplete and
+these comparisons cannot establish that a plan is unsafe. The existing validation
+of schedule constraints, feasibility and protected history remains in force.
 
-Proposed totals cover successive seven-day periods anchored to the 14–28-day
-detail window, including a labelled final partial period. Scheduling capacity
-still uses local Monday–Sunday calendar weeks. Observed comparisons use the last
-four completed seven-day evidence windows in the issued snapshot. Only complete
-weekly metrics contribute to frequency/duration/distance averages; partial or
-missing totals remain unknown. Warning evidence includes proposed and observed
-values/units, affected session IDs, period and available complete-week count.
-
-The v1 review rules flag:
-
-- Frequency above 1.5 times the available recent weekly average **and** at least
-  two extra sessions.
-- Weekly minimum duration/distance above 1.75 times that average **and** at least
-  1,800 seconds / 5,000 metres extra, respectively.
-- Longest proposed sessions above 1.75 times recent observations **and** at least
-  1,200 seconds / 3,000 metres extra. Distance uses complete weekly longest-run
-  metrics plus recent samples; partial evidence lowers confidence. Duration uses
-  selected samples and is always low confidence because the sample can omit
-  another long session. Historical PBs and runs outside the recent 28 days never
-  establish these baselines.
-- Three sessions with at least 300 seconds or 1,000 metres of targeted repeat
-  work in a proposed week; also targeted-repeat sessions less than two calendar
-  days apart. Repeats include recovery and are not asserted to be hard workouts.
-  Interval seconds/metres are shown, while historical hard-work volume remains
-  unknown rather than inferred from average HR, laps or workout names.
-
-Sufficient, fresh coverage with four complete recent metric weeks can produce
-moderate confidence volume/frequency warnings. Partial, absent, withheld or stale
-history lowers confidence and adds an explicit uncertainty warning. A recording
-gap over 14 days is described as a recording gap, never proof of inactivity.
-Missing HR/pace/laps/HRV do not block a plan. Old PBs, volunteered fatigue and
-recovery metrics do not set hard limits or produce diagnoses.
-
-Canonical v1 prescriptions lack session-specific terrain, climate, effort and
-sensor-reliability evidence. Even paired historical whole-run pace/HR cannot
-prove comparable easy versus interval conditions. Paced prescriptions therefore
-receive a low-confidence comparability caution; v1 does not assert an aggressive
-pace mismatch or invent threshold pace from easy runs or delivery-only
-Intervals.icu settings. Any future numerical pace comparison needs an explicit,
-validated comparable-evidence contract and new method version.
+When a selected session time limit cannot be checked because a workout uses
+unbounded distance or lap steps, review identifies the affected sessions and the
+selected limit. A measurable duration contradiction remains a blocking error.
+A valid preview is not a medical or physiological safety judgement.
 
 ## Explicit review and publication
 
@@ -134,10 +101,9 @@ to AI request/repair payloads by the preview service.
 
 ## Verification
 
-`pnpm test` includes synthetic novice, returning runner, established runner,
-incomplete history, old PBs, hills, missing HR/laps, easy-only observations,
-high/modest load, invalid nesting/byte sizes/repeat expansion, typed repair paths,
-date/weekday/duration constraints, DST and warning acknowledgement tests.
+`pnpm test` covers different recorded histories, proposed session totals,
+invalid nesting/byte sizes/repeat expansion, typed repair paths, date/weekday/
+duration constraints, DST and acknowledgement of an uncheckable time limit.
 Mocked serializable retries recheck newly acquired locks. The guarded
 `import.integration.test.ts`, included in `pnpm test:db`, exercises real PostgreSQL
 ownership, superseded exports, changed draft constraints, concurrent refresh

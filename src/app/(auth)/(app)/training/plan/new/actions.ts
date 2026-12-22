@@ -103,6 +103,7 @@ export async function skipAssessmentAndOpenDraftAction(input: unknown) {
     const { createNewPlan, ...selection } = openExportSchema
       .extend({ createNewPlan: z.boolean().optional() })
       .parse(input)
+    if (!selection.goalId) throw new PlanStateError('Complete the assessment before continuing.')
     const assessment = await skipPrePlanAssessmentForGoal(
       owner,
       selection.goalId,
@@ -151,10 +152,10 @@ export async function openRefreshDraftAction(input: unknown) {
   })
 }
 
-export async function approveWizardPlanAction(command: unknown, text: unknown) {
+export async function approveWizardPlanAction(command: unknown, text: unknown, planName?: unknown) {
   return run(async (owner) => {
     if (typeof text !== 'string') throw new PlanStateError()
-    const result = await approvePlanImport(owner, command, text)
+    const result = await approvePlanImport(owner, command, text, planName)
     if (result.approved) {
       revalidatePath('/calendar')
       revalidatePath('/training')

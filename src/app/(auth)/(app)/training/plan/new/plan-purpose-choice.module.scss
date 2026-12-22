@@ -1,0 +1,14 @@
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--card-gap);
+  min-width: 0;
+}
+
+.choice {
+  display: grid;
+  align-content: space-between;
+  gap: var(--card-gap);
+  min-width: 0;
+  padding: var(--card-padding);
+}

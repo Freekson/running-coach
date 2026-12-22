@@ -191,6 +191,13 @@ it('sends only the verified numeric cancellation target and reads its absence in
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
 
+it('accepts an HTTP 204 cancellation without a response body', async () => {
+  const client = intervalsPublicationClient('synthetic-client-key', {
+    fetcher: vi.fn().mockResolvedValue(new Response(null, { status: 204 })),
+  })
+  await expect(client.cancel(42)).resolves.toBeUndefined()
+})
+
 it.each([401, 403, 429, 503])(
   'distinguishes definitive HTTP %s write rejection from uncertain server failure',
   async (status) => {

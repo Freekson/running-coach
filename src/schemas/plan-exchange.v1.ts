@@ -83,181 +83,194 @@ export const refreshRequestSchema = z.strictObject({
   allowedWorkoutIds: z.array(planUuidSchema).max(EXCHANGE_LIMITS.workouts),
   allowedCreateWorkoutIds: z.array(planUuidSchema).max(EXCHANGE_LIMITS.workouts),
 })
-export const exchangeRequestSchema = z
-  .discriminatedUnion('mode', [initialRequestSchema, refreshRequestSchema])
-  .superRefine((request, ctx) => {
-    if (
-      !timezoneSchema.safeParse(request.timezone).success ||
-      !z.iso.datetime({ offset: true }).safeParse(request.generatedAt).success
+const fitnessInitialRequestSchema = initialRequestSchema.extend({
+  schemaVersion: z.literal(3),
+  goal: z.null(),
+  purpose: z.literal('RUNNING_FITNESS'),
+})
+const fitnessRefreshRequestSchema = refreshRequestSchema.extend({
+  schemaVersion: z.literal(3),
+  goal: z.null(),
+  purpose: z.literal('RUNNING_FITNESS'),
+})
+const legacyRequestUnion = z.discriminatedUnion('mode', [
+  initialRequestSchema,
+  refreshRequestSchema,
+])
+export const exchangeFitnessRequestV3Schema = z.discriminatedUnion('mode', [
+  fitnessInitialRequestSchema,
+  fitnessRefreshRequestSchema,
+])
+const requestUnion = z.discriminatedUnion('schemaVersion', [
+  legacyRequestUnion,
+  exchangeFitnessRequestV3Schema,
+])
+const validateExchangeRequest = (request: z.infer<typeof requestUnion>, ctx: z.RefinementCtx) => {
+  if (
+    !timezoneSchema.safeParse(request.timezone).success ||
+    !z.iso.datetime({ offset: true }).safeParse(request.generatedAt).success
+  )
+    return
+  const issue = (path: (string | number)[], message: string) =>
+    ctx.addIssue({ code: 'custom', path, message })
+  if (request.schemaVersion === 2 && !goalInputSchema.safeParse(request.goal).success)
+    issue(['goal'], 'Version 2 requires a deadline-free goal with an explicit consistency duration')
+  const window = request.allowedDetailWindow
+  if (request.schemaVersion === 3 && request.draft.constraints.eventDate)
+    issue(['draft', 'constraints', 'eventDate'], 'A fitness plan does not have an event date')
+  if (request.draft.constraints.eventDate && window.endDate > request.draft.constraints.eventDate)
+    issue(['allowedDetailWindow'], 'The detail window must fit the confirmed Plan event date')
+  const length = days(window.endDate) - days(window.startDate) + 1
+  if (
+    length < 14 ||
+    length > 28 ||
+    window.startDate < request.athleteLocalDate ||
+    (request.mode === 'refresh' && window.startDate === request.athleteLocalDate)
+  )
+    issue(
+      ['allowedDetailWindow'],
+      'Detail window must be 14–28 local days, starting today or later for a new plan, or tomorrow or later for an update',
     )
-      return
-    const issue = (path: (string | number)[], message: string) =>
-      ctx.addIssue({ code: 'custom', path, message })
-    if (request.schemaVersion === 2 && !goalInputSchema.safeParse(request.goal).success)
-      issue(
-        ['goal'],
-        'Version 2 requires a deadline-free goal with an explicit consistency duration',
-      )
-    const window = request.allowedDetailWindow
-    if (request.draft.constraints.eventDate && window.endDate > request.draft.constraints.eventDate)
-      issue(['allowedDetailWindow'], 'The detail window must fit the confirmed Plan event date')
-    const length = days(window.endDate) - days(window.startDate) + 1
-    if (
-      length < 14 ||
-      length > 28 ||
-      window.startDate < request.athleteLocalDate ||
-      (request.mode === 'refresh' && window.startDate === request.athleteLocalDate)
-    )
-      issue(
-        ['allowedDetailWindow'],
-        'Detail window must be 14–28 local days, starting today or later for a new plan, or tomorrow or later for an update',
-      )
-    if (
-      request.timezone !== request.draft.constraints.timezone ||
-      request.timezone !== request.trainingContext.recentTrainingSummary.timezone ||
-      request.timezone !== request.trainingContext.activityHistoryCoverage.timezone
-    )
-      issue(['timezone'], 'All request calendar boundaries must use the athlete timezone')
-    if (localDateAt(request.generatedAt, request.timezone) !== request.athleteLocalDate)
-      issue(['athleteLocalDate'], 'Local date must match generation instant and timezone')
-    const context = request.trainingContext
-    if (context.planCalibration) {
-      if (
-        !request.consent.recordedActivityMetrics &&
-        (context.planCalibration.observations.length || context.planCalibration.activityIds.length)
-      )
-        issue(['trainingContext', 'planCalibration'], 'Calibration observations were not selected')
-      if (!request.consent.assessmentFeedback && context.planCalibration.feedback?.length)
-        issue(
-          ['trainingContext', 'planCalibration', 'feedback'],
-          'Workout feedback was not selected',
-        )
-      for (const observation of context.planCalibration.observations) {
-        if (
-          !request.consent.activityHeartRate &&
-          [
-            observation.averageHrBpm,
-            observation.maxHrBpm,
-            ...observation.splits.map((lap) => lap.averageHrBpm),
-          ].some((value) => value !== null)
-        )
-          issue(['trainingContext', 'planCalibration'], 'Assessment heart rate was not selected')
-        if (!request.consent.recordedLaps && observation.splits.length)
-          issue(['trainingContext', 'planCalibration'], 'Assessment splits were not selected')
-      }
-    }
-    if (
-      request.mode === 'initial' &&
-      (request.assessmentChoice === 'included') !== !!request.initialAssessment
-    )
-      issue(['initialAssessment'], 'An included assessment needs its issued canonical prescription')
+  if (
+    request.timezone !== request.draft.constraints.timezone ||
+    request.timezone !== request.trainingContext.recentTrainingSummary.timezone ||
+    request.timezone !== request.trainingContext.activityHistoryCoverage.timezone
+  )
+    issue(['timezone'], 'All request calendar boundaries must use the athlete timezone')
+  if (localDateAt(request.generatedAt, request.timezone) !== request.athleteLocalDate)
+    issue(['athleteLocalDate'], 'Local date must match generation instant and timezone')
+  const context = request.trainingContext
+  if (context.planCalibration) {
     if (
       !request.consent.recordedActivityMetrics &&
-      (context.recentRunSamples.length ||
-        context.lastRecordedRunAt !== null ||
-        context.daysSinceLastRecordedRun.value !== null ||
-        context.recentTrainingSummary.weeks.some((week) =>
-          [
-            week.distance,
-            week.completedSessions,
-            week.duration,
-            ...(week.movingDuration ? [week.movingDuration] : []),
-            week.longestRun,
-            week.daysWithoutRecordedRuns,
-          ].some((metric) => metric.value !== null),
-        ) ||
-        context.recentTrainingSummary.rollingTotals.some((total) =>
-          [
-            total.distance,
-            total.completedSessions,
-            total.duration,
-            ...(total.movingDuration ? [total.movingDuration] : []),
-          ].some((metric) => metric.value !== null),
-        ) ||
-        context.recentTrainingSummary.recentToOlderDistanceRatio.value !== null)
+      (context.planCalibration.observations.length || context.planCalibration.activityIds.length)
     )
-      issue(['trainingContext'], 'Recorded activity metrics were not selected')
-    for (const field of [
-      'eligibleRuns',
-      'truncatedRuns',
-      'excludedDuplicateCandidates',
-      'truncatedLaps',
-    ] as const) {
-      if (!request.consent.recordedActivityMetrics && context.selection[field] !== 0)
-        issue(
-          ['trainingContext', 'selection', field],
-          'Activity selection counts were not selected',
-        )
-    }
-    if (!request.consent.recordedLaps && context.selection.truncatedLaps !== 0)
-      issue(
-        ['trainingContext', 'selection', 'truncatedLaps'],
-        'Lap selection counts were not selected',
-      )
-    if (!request.consent.athleteReport && context.athleteReport)
-      issue(['trainingContext', 'athleteReport'], 'Athlete report was not selected')
-    if (!request.consent.limitationsOrFatigue && context.athleteReport?.limitationsOrFatigue)
-      issue(
-        ['trainingContext', 'athleteReport', 'limitationsOrFatigue'],
-        'Limitations were not selected',
-      )
-    if (!request.consent.recovery && context.recoveryContext)
-      issue(['trainingContext', 'recoveryContext'], 'Recovery was not selected')
-    context.recentRunSamples.forEach((run, index) => {
+      issue(['trainingContext', 'planCalibration'], 'Calibration observations were not selected')
+    if (!request.consent.assessmentFeedback && context.planCalibration.feedback?.length)
+      issue(['trainingContext', 'planCalibration', 'feedback'], 'Workout feedback was not selected')
+    for (const observation of context.planCalibration.observations) {
       if (
         !request.consent.activityHeartRate &&
-        [run.averageHr, run.maxHr, ...(run.lapSamples ?? []).map((lap) => lap.averageHr)].some(
-          (metric) => metric.value !== null,
-        )
+        [
+          observation.averageHrBpm,
+          observation.maxHrBpm,
+          ...observation.splits.map((lap) => lap.averageHrBpm),
+        ].some((value) => value !== null)
       )
-        issue(['trainingContext', 'recentRunSamples', index], 'Activity HR was not selected')
-      if (!request.consent.recordedLaps && run.lapSamples !== null)
+        issue(['trainingContext', 'planCalibration'], 'Assessment heart rate was not selected')
+      if (!request.consent.recordedLaps && observation.splits.length)
+        issue(['trainingContext', 'planCalibration'], 'Assessment splits were not selected')
+    }
+  }
+  if (
+    request.mode === 'initial' &&
+    (request.assessmentChoice === 'included') !== !!request.initialAssessment
+  )
+    issue(['initialAssessment'], 'An included assessment needs its issued canonical prescription')
+  if (
+    !request.consent.recordedActivityMetrics &&
+    (context.recentRunSamples.length ||
+      context.lastRecordedRunAt !== null ||
+      context.daysSinceLastRecordedRun.value !== null ||
+      context.recentTrainingSummary.weeks.some((week) =>
+        [
+          week.distance,
+          week.completedSessions,
+          week.duration,
+          ...(week.movingDuration ? [week.movingDuration] : []),
+          week.longestRun,
+          week.daysWithoutRecordedRuns,
+        ].some((metric) => metric.value !== null),
+      ) ||
+      context.recentTrainingSummary.rollingTotals.some((total) =>
+        [
+          total.distance,
+          total.completedSessions,
+          total.duration,
+          ...(total.movingDuration ? [total.movingDuration] : []),
+        ].some((metric) => metric.value !== null),
+      ) ||
+      context.recentTrainingSummary.recentToOlderDistanceRatio.value !== null)
+  )
+    issue(['trainingContext'], 'Recorded activity metrics were not selected')
+  for (const field of [
+    'eligibleRuns',
+    'truncatedRuns',
+    'excludedDuplicateCandidates',
+    'truncatedLaps',
+  ] as const) {
+    if (!request.consent.recordedActivityMetrics && context.selection[field] !== 0)
+      issue(['trainingContext', 'selection', field], 'Activity selection counts were not selected')
+  }
+  if (!request.consent.recordedLaps && context.selection.truncatedLaps !== 0)
+    issue(
+      ['trainingContext', 'selection', 'truncatedLaps'],
+      'Lap selection counts were not selected',
+    )
+  if (!request.consent.athleteReport && context.athleteReport)
+    issue(['trainingContext', 'athleteReport'], 'Athlete report was not selected')
+  if (!request.consent.limitationsOrFatigue && context.athleteReport?.limitationsOrFatigue)
+    issue(
+      ['trainingContext', 'athleteReport', 'limitationsOrFatigue'],
+      'Limitations were not selected',
+    )
+  if (!request.consent.recovery && context.recoveryContext)
+    issue(['trainingContext', 'recoveryContext'], 'Recovery was not selected')
+  context.recentRunSamples.forEach((run, index) => {
+    if (
+      !request.consent.activityHeartRate &&
+      [run.averageHr, run.maxHr, ...(run.lapSamples ?? []).map((lap) => lap.averageHr)].some(
+        (metric) => metric.value !== null,
+      )
+    )
+      issue(['trainingContext', 'recentRunSamples', index], 'Activity HR was not selected')
+    if (!request.consent.recordedLaps && run.lapSamples !== null)
+      issue(['trainingContext', 'recentRunSamples', index, 'lapSamples'], 'Laps were not selected')
+  })
+  if (request.mode === 'refresh') {
+    if (
+      request.currentApprovedRevision.workouts.some(
+        (workout) => !timezoneSchema.safeParse(workout.timezone).success,
+      )
+    )
+      return
+    if (context.lifecycle.firstPlanForAthlete || context.lifecycle.firstWorkoutInPlan)
+      issue(['trainingContext', 'lifecycle'], 'Refresh must refer to an existing approved plan')
+    const prior = new Map(
+      request.currentApprovedRevision.workouts.map((workout) => [workout.workoutId, workout]),
+    )
+    if (prior.size !== request.currentApprovedRevision.workouts.length)
+      issue(['currentApprovedRevision', 'workouts'], 'Commitment IDs must be unique')
+    const allAllowed = [...request.allowedWorkoutIds, ...request.allowedCreateWorkoutIds]
+    if (new Set(allAllowed).size !== allAllowed.length)
+      issue(['allowedWorkoutIds'], 'Allowed operation IDs must be unique and disjoint')
+    request.allowedWorkoutIds.forEach((id, index) => {
+      const workout = prior.get(id)
+      if (
+        !workout ||
+        protectedWorkout(workout, request) ||
+        workout.cancelled ||
+        workout.scheduledDate < window.startDate ||
+        workout.scheduledDate > window.endDate
+      )
         issue(
-          ['trainingContext', 'recentRunSamples', index, 'lapSamples'],
-          'Laps were not selected',
+          ['allowedWorkoutIds', index],
+          'Only editable approved workouts in the allowed future window may be changed',
         )
     })
-    if (request.mode === 'refresh') {
-      if (
-        request.currentApprovedRevision.workouts.some(
-          (workout) => !timezoneSchema.safeParse(workout.timezone).success,
-        )
-      )
-        return
-      if (context.lifecycle.firstPlanForAthlete || context.lifecycle.firstWorkoutInPlan)
-        issue(['trainingContext', 'lifecycle'], 'Refresh must refer to an existing approved plan')
-      const prior = new Map(
-        request.currentApprovedRevision.workouts.map((workout) => [workout.workoutId, workout]),
-      )
-      if (prior.size !== request.currentApprovedRevision.workouts.length)
-        issue(['currentApprovedRevision', 'workouts'], 'Commitment IDs must be unique')
-      const allAllowed = [...request.allowedWorkoutIds, ...request.allowedCreateWorkoutIds]
-      if (new Set(allAllowed).size !== allAllowed.length)
-        issue(['allowedWorkoutIds'], 'Allowed operation IDs must be unique and disjoint')
-      request.allowedWorkoutIds.forEach((id, index) => {
-        const workout = prior.get(id)
-        if (
-          !workout ||
-          protectedWorkout(workout, request) ||
-          workout.cancelled ||
-          workout.scheduledDate < window.startDate ||
-          workout.scheduledDate > window.endDate
-        )
-          issue(
-            ['allowedWorkoutIds', index],
-            'Only editable approved workouts in the allowed future window may be changed',
-          )
-      })
-      if (request.allowedCreateWorkoutIds.some((id) => prior.has(id)))
-        issue(['allowedCreateWorkoutIds'], 'New identities must not refer to approved workouts')
-    }
-  })
+    if (request.allowedCreateWorkoutIds.some((id) => prior.has(id)))
+      issue(['allowedCreateWorkoutIds'], 'New identities must not refer to approved workouts')
+  }
+}
+export const exchangeRequestLegacySchema = legacyRequestUnion.superRefine(validateExchangeRequest)
+export const exchangeRequestSchema = requestUnion.superRefine(validateExchangeRequest)
 const responseFields = {
   schemaVersion: z.union([z.literal(1), z.literal(2)]),
   requestId: planUuidSchema,
   draftVersion: z.number().int().nonnegative(),
   macroPlan: macroPlanSchema,
   detailWindow: dateWindowSchema,
+  // Accepted for responses exported before warnings were removed from new packages.
   warnings: z.array(z.string().min(1).max(1000)).max(20).optional(),
 }
 export const exchangeRequestV2Schema = z.discriminatedUnion('mode', [
@@ -269,7 +282,7 @@ export const workoutOperationSchema = z.discriminatedUnion('operation', [
   exchangeWorkoutSchema.extend({ operation: z.literal('update') }),
   z.strictObject({ operation: z.literal('cancel'), workoutId: planUuidSchema }),
 ])
-export const exchangeResponseSchema = z.discriminatedUnion('mode', [
+export const exchangeResponseLegacySchema = z.discriminatedUnion('mode', [
   z.strictObject({
     ...responseFields,
     mode: z.literal('initial'),
@@ -284,13 +297,31 @@ export const exchangeResponseSchema = z.discriminatedUnion('mode', [
   }),
 ])
 export const exchangeResponseV2Schema = z.discriminatedUnion('mode', [
-  exchangeResponseSchema.options[0].extend({
+  exchangeResponseLegacySchema.options[0].extend({
     schemaVersion: z.literal(2),
     macroPlan: adaptiveMacroPlanSchema,
   }),
-  exchangeResponseSchema.options[1].extend({
+  exchangeResponseLegacySchema.options[1].extend({
     schemaVersion: z.literal(2),
     macroPlan: adaptiveMacroPlanSchema,
+  }),
+])
+export const exchangeResponseV3Schema = z.discriminatedUnion('mode', [
+  exchangeResponseLegacySchema.options[0].extend({
+    schemaVersion: z.literal(3),
+    macroPlan: adaptiveMacroPlanSchema,
+  }),
+  exchangeResponseLegacySchema.options[1].extend({
+    schemaVersion: z.literal(3),
+    macroPlan: adaptiveMacroPlanSchema,
+  }),
+])
+export const exchangeResponseSchema = z.discriminatedUnion('mode', [
+  exchangeResponseLegacySchema.options[0].extend({
+    schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  }),
+  exchangeResponseLegacySchema.options[1].extend({
+    schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   }),
 ])
 export type ExchangeRequest = z.infer<typeof exchangeRequestSchema>
@@ -341,7 +372,7 @@ export function responseSchemaForRequest(input: unknown) {
     )
       issue(['macroPlan', 'startDate'], 'Refresh must preserve the approved Plan start date')
     if (
-      request.schemaVersion === 2 &&
+      request.schemaVersion !== 1 &&
       request.mode === 'initial' &&
       macro.startDate !==
         (request.draft.constraints.startDate ?? request.allowedDetailWindow.startDate)
@@ -349,7 +380,7 @@ export function responseSchemaForRequest(input: unknown) {
       issue(['macroPlan', 'startDate'], 'A new strategy must use the selected real Plan start date')
     if (response.schemaVersion !== request.schemaVersion)
       issue(['schemaVersion'], 'Response version must match the issued request')
-    if (request.schemaVersion === 2 && !adaptiveMacroPlanSchema.safeParse(macro).success)
+    if (request.schemaVersion !== 1 && !adaptiveMacroPlanSchema.safeParse(macro).success)
       issue(
         ['macroPlan'],
         'Version 2 requires relative adaptive estimates; calendar end dates are legacy only',

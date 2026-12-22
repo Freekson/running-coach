@@ -28,6 +28,7 @@ export type FeasibilityContext = {
     recentToOlderDistanceRatio: number | null
     recentWeeksWithRuns?: number
     daysSinceLastRecordedRun?: number | null
+    daysSinceLastRecordedActivity?: number | null
   }
   constraints?: {
     eventDate?: string | null
@@ -69,6 +70,46 @@ export class GoalFeasibilityFeedbackError extends Error {
 
 export function isConfirmedNovice(context: FeasibilityContext) {
   return context.background === 'new_runner'
+}
+
+export const assessmentInactivityDays = 14
+
+export function hasRecentRecordedActivity(context: FeasibilityContext) {
+  const e = context.evidence
+  const days = e.daysSinceLastRecordedActivity ?? e.daysSinceLastRecordedRun
+  if (days !== undefined && days !== null)
+    return Number.isFinite(days) && days >= 0 && days <= assessmentInactivityDays
+  // Older callers may only have a count within the rolling recent window.
+  return (
+    e.daysSinceLastRecordedActivity === undefined &&
+    e.daysSinceLastRecordedRun === undefined &&
+    e.recentRuns > 0
+  )
+}
+
+/** Assess training evidence without inventing a target distance or Goal. */
+export function evaluateRunningFitnessReadiness(context: FeasibilityContext): GoalFeasibility {
+  const e = context.evidence
+  const limited = e.recentRuns < 3
+  return {
+    rulesVersion: 'goal-feasibility-v1',
+    status: limited ? 'insufficient_evidence' : 'allowed',
+    message: limited
+      ? 'Recent running evidence is limited. Start conservatively and review progress as records become available.'
+      : 'Build gradually from recorded training and review progress as new evidence becomes available.',
+    confidence:
+      e.recentRuns >= 6 && e.coverage === 'sufficient' ? 'high' : limited ? 'low' : 'moderate',
+    assessmentRecommendation: hasRecentRecordedActivity(context)
+      ? 'not_indicated'
+      : 'optional_easy_session',
+    reasons: limited ? ['limited_history'] : [],
+    requiredPaceSecondsPerKm: null,
+    progression: [
+      'Build gradually from recorded recent training.',
+      'Missing records do not establish zero training or beginner status.',
+    ],
+    alternatives: [],
+  }
 }
 
 // Fastest published benchmarks, reviewed 2026-12-05. This shared product
@@ -380,17 +421,7 @@ export function evaluateGoalFeasibility(
         : 'Recent running evidence is limited. Use your reported background to start conservatively and review progress as records become available.'
     result.reasons.push('limited_history')
   }
-  const adequateRecentTraining =
-    e.recentRuns >= 3 &&
-    e.coverage === 'sufficient' &&
-    (e.weeklyRuns ?? 0) >= 1 &&
-    (e.recentWeeksWithRuns === undefined || e.recentWeeksWithRuns >= 2) &&
-    (e.daysSinceLastRecordedRun === undefined ||
-      (e.daysSinceLastRecordedRun !== null && e.daysSinceLastRecordedRun <= 14)) &&
-    (context.background !== 'returning_runner' ||
-      e.recentToOlderDistanceRatio === null ||
-      e.recentToOlderDistanceRatio >= 0.5)
-  if (!adequateRecentTraining) {
+  if (!hasRecentRecordedActivity(context)) {
     result.assessmentRecommendation = 'optional_easy_session'
     result.progression.push(
       'Consider an optional short, controlled easy run or run–walk assessment, not an all-out test. A single result cannot waive hard goal restrictions or justify rapid progression. Re-evaluate later revisions with additional recorded evidence.',

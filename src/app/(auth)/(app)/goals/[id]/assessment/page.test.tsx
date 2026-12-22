@@ -5,8 +5,22 @@ vi.mock('server-only', () => ({}))
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
   useRouter: () => ({ refresh: vi.fn() }),
+  redirect: (path: string) => {
+    throw new Error(`redirect:${path}`)
+  },
 }))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => vi.fn() }))
+vi.mock('@/components/ui/Select', () => ({
+  Select: ({ label, options }: { label: string; options: { value: string; label: string }[] }) => (
+    <div>
+      <span>{label}</span>
+      {options.map((option) => (
+        <span key={option.value}>{option.label}</span>
+      ))}
+    </div>
+  ),
+}))
 vi.mock('../../../access', () => ({
   getAppUser: async () => ({
     id: '123e4567-e89b-42d3-a456-426614174000',
@@ -37,6 +51,21 @@ const { getAssessment, findDraft, listActivities } = vi.hoisted(() => ({
   findDraft: vi.fn().mockResolvedValue(null),
   listActivities: vi.fn().mockResolvedValue([]),
 }))
+const { getGarminSync } = vi.hoisted(() => ({
+  getGarminSync: vi.fn().mockResolvedValue({
+    connection: 'connected',
+    streams: ['activities', 'daily_summary', 'sleep'].map((streamId) => ({
+      streamId,
+      status: 'idle',
+      reason: null,
+      lastSuccessAt: null,
+      retryAt: null,
+    })),
+  }),
+}))
+vi.mock('@/server/garmin/incremental-sync', () => ({
+  getGarminIncrementalSyncState: getGarminSync,
+}))
 vi.mock('@/server/plans/assessment/preplan', () => ({
   getPrePlanAssessment: getAssessment,
   listPrePlanAssessmentActivities: listActivities,
@@ -61,7 +90,7 @@ vi.mock('./reschedule-assessment', () => ({
   RescheduleAssessment: () => <button>Reschedule assessment</button>,
 }))
 
-import GoalAssessmentPage from './page'
+import GoalAssessmentPage from './assessment-page'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -90,6 +119,34 @@ const pendingAssessment = {
   },
 }
 
+it('renders a fitness assessment without requiring a goal', async () => {
+  const selectedAssessment = {
+    ...pendingAssessment,
+    userId: '123e4567-e89b-42d3-a456-426614174000',
+    setupId: '123e4567-e89b-42d3-a456-426614174003',
+    goalId: null,
+    policyVersion: 'initial-assessment-v2',
+    createdAt: new Date('2026-12-15T00:00:00Z'),
+    activityId: null,
+    result: null,
+    effort: null,
+    discomfort: null,
+    stoppedEarly: null,
+    setup: null,
+    plan: null,
+    draftLimitConflict: false,
+  }
+  const html = renderToStaticMarkup(
+    await GoalAssessmentPage({
+      params: Promise.resolve({ id: null }),
+      selectedAssessment,
+    }),
+  )
+  expect(html).toContain('Your easy assessment')
+  expect(html).toContain('purpose=RUNNING_FITNESS')
+  expect(html).not.toContain('Skip assessment and create plan')
+})
+
 it('renders its content inside the existing Goals shell without a second navigation', async () => {
   const html = renderToStaticMarkup(
     await GoalAssessmentPage({
@@ -104,7 +161,7 @@ it('renders its content inside the existing Goals shell without a second navigat
   expect(html).toContain('Skip assessment and create plan')
 })
 
-it('shows publication, date and Garmin sync in the requested order', async () => {
+it('shows the assessment date, publication and Garmin sync in order', async () => {
   getAssessment.mockResolvedValueOnce(pendingAssessment)
   const html = renderToStaticMarkup(
     await GoalAssessmentPage({
@@ -113,13 +170,80 @@ it('shows publication, date and Garmin sync in the requested order', async () =>
   )
   expect(html).toContain('up to 20 minutes')
   expect(html).toContain('Publish to Intervals.icu')
+  expect(html).toContain(
+    'Send this workout to Intervals.icu for Garmin Connect, then sync your watch.',
+  )
   expect(html).toContain('Garmin Sync')
   expect(html).toContain('Review publication')
   expect(html).toContain('Reschedule assessment')
-  expect(html).toContain('Open Garmin Sync')
-  expect(html).toContain('Skip assessment and create plan')
-  expect(html.indexOf('Review publication')).toBeLessThan(html.indexOf('Reschedule assessment'))
-  expect(html.indexOf('Reschedule assessment')).toBeLessThan(html.indexOf('Open Garmin Sync'))
+  expect(html).not.toContain('Adjust assessment')
+  expect(html).not.toContain('Maximum time for this session')
+  expect(html).toContain('Sync Garmin activities')
+  expect(html).not.toContain('Skip assessment and create plan')
+  expect(html.indexOf('Reschedule assessment')).toBeLessThan(html.indexOf('Review publication'))
+  expect(html.indexOf('Review publication')).toBeLessThan(html.indexOf('Sync Garmin activities'))
+  expect(getGarminSync).toHaveBeenCalledWith(
+    expect.objectContaining({ userId: '123e4567-e89b-42d3-a456-426614174000' }),
+  )
+})
+
+it('keeps the assessment available when Garmin status cannot be read', async () => {
+  getAssessment.mockResolvedValueOnce(pendingAssessment)
+  getGarminSync.mockRejectedValueOnce(new Error('Storage unavailable'))
+  const html = renderToStaticMarkup(
+    await GoalAssessmentPage({
+      params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
+    }),
+  )
+  expect(html).toContain('Sync Garmin activities')
+  expect(html).toContain('Review publication')
+})
+
+it('lets the athlete choose a synced run and confirm it explicitly', async () => {
+  getAssessment.mockResolvedValueOnce(pendingAssessment)
+  listActivities.mockResolvedValueOnce([
+    {
+      id: 'synced-run',
+      startedAt: new Date('2026-12-16T00:00:00Z'),
+      activityTitle: 'Morning run',
+      distanceMeters: null,
+    },
+  ])
+  const html = renderToStaticMarkup(
+    await GoalAssessmentPage({
+      params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
+    }),
+  )
+  expect(html).toContain('Choose the Garmin run you completed')
+  expect(html).toContain('Select a recorded run')
+  expect(html).toContain('How did it feel? (optional)')
+  expect(html).not.toContain('Did you stop early?')
+  expect(html).not.toContain('Did you notice discomfort?')
+  expect(html).toContain('Record selected activity')
+})
+
+it.each(['PENDING', 'NO_DATA', 'RECORDED', 'READY_TO_PLAN'])(
+  'does not offer skipping after an assessment has entered %s',
+  async (status) => {
+    getAssessment.mockResolvedValueOnce({ ...pendingAssessment, status, result: null })
+    const html = renderToStaticMarkup(
+      await GoalAssessmentPage({
+        params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
+      }),
+    )
+    expect(html).not.toContain('Skip assessment and create plan')
+  },
+)
+
+it('explains a stale skip request after an assessment has started', async () => {
+  getAssessment.mockResolvedValueOnce(pendingAssessment)
+  const html = renderToStaticMarkup(
+    await GoalAssessmentPage({
+      params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
+      searchParams: Promise.resolve({ error: 'assessment-required' }),
+    }),
+  )
+  expect(html).toContain('Complete the assessment and record your run')
 })
 
 it('prevents using an assessment with an unrelated draft before reconciling it', async () => {
@@ -137,7 +261,7 @@ it('prevents using an assessment with an unrelated draft before reconciling it',
   expect(html).toContain('This assessment belongs to a different draft')
   expect(html).toContain('Open existing assessment')
   expect(html).not.toContain('Review publication')
-  expect(html).toContain('Skip assessment and create plan')
+  expect(html).not.toContain('Skip assessment and create plan')
 })
 
 it('keeps the recovery path available when recorded activity is no longer usable', async () => {
@@ -149,13 +273,26 @@ it('keeps the recovery path available when recorded activity is no longer usable
   const html = renderToStaticMarkup(
     await GoalAssessmentPage({
       params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
+      searchParams: Promise.resolve({ recorded: '1' }),
     }),
   )
   expect(html).toContain('Choose another recorded run.')
-  expect(html).toContain('Open Garmin Sync')
-  expect(html).toContain('Skip assessment and create plan')
+  expect(html).toContain('Sync Garmin activities')
+  expect(html).not.toContain('Skip assessment and create plan')
   expect(html).not.toContain('Review publication')
   expect(html).not.toContain('Create training plan')
+})
+
+it('stays on assessment recovery when the recorded run has no usable data', async () => {
+  getAssessment.mockResolvedValueOnce({ ...pendingAssessment, status: 'NO_DATA', result: null })
+  const html = renderToStaticMarkup(
+    await GoalAssessmentPage({
+      params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
+      searchParams: Promise.resolve({ recorded: '1' }),
+    }),
+  )
+  expect(html).toContain('No usable or consistent activity data was recorded')
+  expect(html).toContain('Sync Garmin activities')
 })
 
 it('lets a previously recorded run be reviewed without losing the selected draft', async () => {
@@ -183,11 +320,11 @@ it('lets a previously recorded run be reviewed without losing the selected draft
   expect(html).toContain('Easy run')
   expect(html).toContain(`name="draftId" value="${draftId}"`)
   expect(html).toContain('Record selected activity')
-  expect(html).toContain('Skip assessment and create plan')
+  expect(html).not.toContain('Skip assessment and create plan')
   expect(html).not.toContain('Review publication')
 })
 
-it('blocks the old duration and offers an update when the saved draft limit changed', async () => {
+it('asks for a compatible plan limit when the saved draft limit changed', async () => {
   const draftId = '123e4567-e89b-42d3-a456-426614174123'
   getAssessment.mockResolvedValueOnce({
     ...pendingAssessment,
@@ -202,14 +339,14 @@ it('blocks the old duration and offers an update when the saved draft limit chan
     }),
   )
   expect(html).toContain('longer than the saved draft limit')
-  expect(html).toContain('Update assessment')
+  expect(html).toContain('Increase the session limit')
   expect(html).toContain('Reschedule assessment')
   expect(html).not.toContain('Save a new assessment date before updating')
-  expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Update assessment/)
+  expect(html).not.toContain('Update assessment')
   expect(html).not.toContain('Try up to 20 minutes')
 })
 
-it('lets a missed over-limit assessment be rescheduled and explains a failed update', async () => {
+it('lets a missed over-limit assessment be rescheduled', async () => {
   const draftId = '123e4567-e89b-42d3-a456-426614174123'
   getAssessment.mockResolvedValueOnce({
     ...pendingAssessment,
@@ -223,12 +360,10 @@ it('lets a missed over-limit assessment be rescheduled and explains a failed upd
       searchParams: Promise.resolve({ draftId, error: 'start' }),
     }),
   )
-  expect(html).toContain('Save a new assessment date before updating the workout')
-  expect(html).toContain('The assessment could not be updated')
+  expect(html).toContain('Increase the session limit')
   expect(html).toContain('Reschedule assessment')
-  expect(html).toMatch(/<button[^>]*disabled[^>]*>Update assessment/)
-  expect(html).toContain(`name="draftId" value="${draftId}"`)
-  expect(html).toContain('Skip assessment and create plan')
+  expect(html).not.toContain('Update assessment')
+  expect(html).not.toContain('Skip assessment and create plan')
 })
 
 it('explains how to retry when a run cannot be recorded', async () => {
@@ -243,37 +378,78 @@ it('explains how to retry when a run cannot be recorded', async () => {
   expect(html).toContain('Sync Garmin and choose an available run')
 })
 
-it('keeps the result and plan action visible after recording an assessment', async () => {
+it('returns a completed assessment to plan setup with a confirmation', async () => {
   getAssessment.mockResolvedValueOnce({
     ...pendingAssessment,
     status: 'READY_TO_PLAN',
-    result: { durationSeconds: 900, distanceMeters: 2000 },
+    result: {
+      activityId: '123e4567-e89b-42d3-a456-426614174005',
+      startedAt: '2026-12-16T00:00:00Z',
+      source: 'GARMIN' as const,
+      durationSeconds: 900,
+      durationBasis: 'timer' as const,
+      elapsedDurationSeconds: 900,
+      movingDurationSeconds: 900,
+      distanceMeters: 2000,
+      paceSecondsPerKm: 450,
+      averageHrBpm: null,
+      maxHrBpm: null,
+      splits: [],
+      reliability: 'paired_observation' as const,
+    },
   })
-  const html = renderToStaticMarkup(
-    await GoalAssessmentPage({
+  await expect(
+    GoalAssessmentPage({
       params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
+      searchParams: Promise.resolve({ recorded: '1' }),
     }),
+  ).rejects.toThrow(
+    'redirect:/training/plan/new?goalId=123e4567-e89b-42d3-a456-426614174001&fromAssessment=1&notice=assessment-recorded',
   )
-  expect(html).toContain('Assessment recorded.')
-  expect(html).toContain('15 min')
-  expect(html).toContain('2.00 km')
-  expect(html).toContain('Create training plan')
-  expect(html).not.toContain('Review publication')
 })
 
-it('formats recorded pace after rounding total seconds', async () => {
-  getAssessment.mockResolvedValueOnce({
+it('returns a completed fitness assessment to its saved draft', async () => {
+  const draftId = '123e4567-e89b-42d3-a456-426614174123'
+  const selectedAssessment = {
     ...pendingAssessment,
+    userId: '123e4567-e89b-42d3-a456-426614174000',
+    setupId: '123e4567-e89b-42d3-a456-426614174003',
+    goalId: null,
+    policyVersion: 'initial-assessment-v2',
+    createdAt: new Date('2026-12-15T00:00:00Z'),
+    activityId: '123e4567-e89b-42d3-a456-426614174005',
     status: 'READY_TO_PLAN',
-    result: { durationSeconds: 600, distanceMeters: 1600, paceSecondsPerKm: 359.6 },
-  })
-  const html = renderToStaticMarkup(
-    await GoalAssessmentPage({
-      params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
+    result: {
+      activityId: '123e4567-e89b-42d3-a456-426614174005',
+      startedAt: '2026-12-16T00:00:00Z',
+      source: 'GARMIN' as const,
+      durationSeconds: 900,
+      durationBasis: 'timer' as const,
+      elapsedDurationSeconds: 900,
+      movingDurationSeconds: 900,
+      distanceMeters: 2000,
+      paceSecondsPerKm: 450,
+      averageHrBpm: null,
+      maxHrBpm: null,
+      splits: [],
+      reliability: 'paired_observation' as const,
+    },
+    effort: null,
+    discomfort: null,
+    stoppedEarly: null,
+    setup: { draftId, maxSessionMinutes: 20 },
+    plan: null,
+    draftLimitConflict: false,
+  }
+  await expect(
+    GoalAssessmentPage({
+      params: Promise.resolve({ id: null }),
+      selectedAssessment,
+      searchParams: Promise.resolve({ recorded: '1' }),
     }),
+  ).rejects.toThrow(
+    `redirect:/training/plan/new?purpose=RUNNING_FITNESS&fromAssessment=1&draftId=${draftId}&notice=assessment-recorded`,
   )
-  expect(html).toContain('6:00 /km')
-  expect(html).not.toContain('5:60')
 })
 
 it('shows candidate dates in the assessment timezone and distance in the selected units', async () => {
@@ -296,25 +472,25 @@ it('shows candidate dates in the assessment timezone and distance in the selecte
   expect(html).toContain('1.00 mi')
 })
 
-it('preserves the selected draft through assessment and offers it after recording', async () => {
+it('returns to the selected draft after recording', async () => {
   const draftId = '123e4567-e89b-42d3-a456-426614174123'
   getAssessment.mockResolvedValueOnce({
     ...pendingAssessment,
     status: 'READY_TO_PLAN',
     result: { durationSeconds: 900, distanceMeters: 2000 },
   })
-  const html = renderToStaticMarkup(
-    await GoalAssessmentPage({
+  await expect(
+    GoalAssessmentPage({
       params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
-      searchParams: Promise.resolve({ draftId }),
+      searchParams: Promise.resolve({ draftId, recorded: '1' }),
     }),
+  ).rejects.toThrow(
+    `redirect:/training/plan/new?goalId=123e4567-e89b-42d3-a456-426614174001&fromAssessment=1&draftId=${draftId}&notice=assessment-recorded`,
   )
-  expect(html).toContain(`fromAssessment=1&amp;draftId=${draftId}`)
-  expect(html).toContain(`goalId=123e4567-e89b-42d3-a456-426614174001&amp;draftId=${draftId}`)
   expect(findDraft).not.toHaveBeenCalled()
 })
 
-it('finds the existing initial draft when opening a recorded assessment from the calendar', async () => {
+it('finds the initial draft when reopening a completed assessment', async () => {
   const draftId = '123e4567-e89b-42d3-a456-426614174123'
   findDraft.mockResolvedValueOnce(draftId)
   getAssessment.mockResolvedValueOnce({
@@ -322,10 +498,11 @@ it('finds the existing initial draft when opening a recorded assessment from the
     status: 'READY_TO_PLAN',
     result: { durationSeconds: 900, distanceMeters: 2000 },
   })
-  const html = renderToStaticMarkup(
-    await GoalAssessmentPage({
+  await expect(
+    GoalAssessmentPage({
       params: Promise.resolve({ id: '123e4567-e89b-42d3-a456-426614174001' }),
     }),
+  ).rejects.toThrow(
+    `redirect:/training/plan/new?goalId=123e4567-e89b-42d3-a456-426614174001&fromAssessment=1&draftId=${draftId}`,
   )
-  expect(html).toContain(`draftId=${draftId}`)
 })

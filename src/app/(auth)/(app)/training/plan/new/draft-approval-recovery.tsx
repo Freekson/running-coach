@@ -1,4 +1,4 @@
-'use client'
+﻿'use client'
 
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -38,7 +38,7 @@ export function DraftApprovalRecovery({
         if (!parsed.success || !parsed.data.exportState?.result || !parsed.data.setup) continue
         const result = await recoverWizardApprovalAction(
           {
-            goalId: parsed.data.goalId,
+            goalId: parsed.data.goalId || null,
             draftId: parsed.data.setup.draftId,
             requestId: parsed.data.exportState.result.requestId,
           },

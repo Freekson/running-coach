@@ -12,6 +12,8 @@ import {
 export const wizardStateSchema = z.object({
   version: z.literal(1),
   goalId: z.string().max(36),
+  purpose: z.enum(['GOAL', 'RUNNING_FITNESS']).optional(),
+  planName: z.string().max(160).optional(),
   step: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   setup: z
     .object({
@@ -48,7 +50,7 @@ export function readResumedWizard(
   for (const key of [
     exactKey,
     wizardStorageKey(ownerId, planId),
-    wizardGoalStorageKey(ownerId, resume.goalId),
+    ...(resume.goalId ? [wizardGoalStorageKey(ownerId, resume.goalId)] : []),
   ]) {
     let saved: WizardState
     try {
@@ -58,7 +60,7 @@ export function readResumedWizard(
       continue
     }
     if (
-      saved.goalId === resume.goalId &&
+      saved.goalId === (resume.goalId ?? '') &&
       saved.setup?.draftId === resume.setup.draftId &&
       saved.setup.version === resume.setup.version
     )
@@ -67,9 +69,15 @@ export function readResumedWizard(
           name: resume.setup.goalName,
         }),
         setup: resume.setup,
+        purpose: resume.goalId ? 'GOAL' : 'RUNNING_FITNESS',
       }
   }
-  return { ...emptyWizard, goalId: resume.goalId, setup: resume.setup }
+  return {
+    ...emptyWizard,
+    goalId: resume.goalId ?? '',
+    purpose: resume.goalId ? 'GOAL' : 'RUNNING_FITNESS',
+    setup: resume.setup,
+  }
 }
 
 export function readWizard(storage: Pick<Storage, 'getItem'>, key: string): WizardState {

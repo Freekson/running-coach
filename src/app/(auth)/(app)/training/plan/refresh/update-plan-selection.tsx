@@ -80,7 +80,7 @@ export function UpdatePlanSelection({
               </ButtonLink>
               {selected && (
                 <ButtonLink href={`/training/plan/${selected.id}`} variant="secondary">
-                  View plan history
+                  View plan
                 </ButtonLink>
               )}
             </div>

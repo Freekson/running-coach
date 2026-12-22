@@ -2,6 +2,7 @@ import 'server-only'
 import type { Prisma, WorkoutPublication } from '@prisma/client'
 import { ownerId, type OwnerContext } from '@/server/authorization/ownership'
 import { PlanStateError } from '../transaction'
+import { assertNoPendingAssessmentDeletion } from './deletion-state'
 import { isCurrentPrePlanObservation, readPrePlanObservation } from './preplan-observation'
 
 export class AssessmentCancellationPendingError extends PlanStateError {
@@ -22,26 +23,27 @@ export class AssessmentPendingError extends PlanStateError {
 export async function assertRequiredAssessment(
   tx: Prisma.TransactionClient,
   owner: OwnerContext,
-  goalId: string,
+  goalId: string | null,
   recommendation: string | undefined,
+  draftId: string,
 ) {
-  if (recommendation !== 'optional_easy_session') return
   const assessment = await tx.goalAssessment.findFirst({
     where: {
       userId: ownerId(owner),
-      goalId,
-      status: { in: ['READY_TO_PLAN', 'PLAN_CREATED', 'SKIPPED'] },
+      setup: { goalId, draftId },
+      status: { in: ['READY_TO_PLAN', 'SKIPPED'] },
     },
     select: { status: true, activityId: true, timezone: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   })
+  if (!assessment && recommendation !== 'optional_easy_session') return
   if (assessment?.status === 'SKIPPED') return
+  if (!assessment?.activityId) throw new AssessmentPendingError()
+  const observation = await readPrePlanObservation(tx, owner, assessment.activityId)
   if (
-    !assessment?.activityId ||
-    !isCurrentPrePlanObservation(
-      await readPrePlanObservation(tx, owner, assessment.activityId),
-      assessment.timezone,
-    )
+    !observation ||
+    (recommendation === 'optional_easy_session' &&
+      !isCurrentPrePlanObservation(observation, assessment.timezone))
   )
     throw new AssessmentPendingError()
 }
@@ -50,12 +52,15 @@ export async function assertRequiredAssessment(
 export async function assertAssessmentResolved(
   tx: Prisma.TransactionClient,
   owner: OwnerContext,
-  goalId: string,
+  goalId: string | null,
 ) {
+  await assertNoPendingAssessmentDeletion(tx, owner)
   const userId = ownerId(owner)
-  await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${goalId}::uuid FOR UPDATE`
+  if (goalId)
+    await tx.$queryRaw`SELECT id FROM goals WHERE user_id = ${userId}::uuid AND id = ${goalId}::uuid FOR UPDATE`
+  else await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`
   const assessment = await tx.goalAssessment.findFirst({
-    where: { userId, goalId, status: { in: ['PENDING', 'NO_DATA', 'RECORDED'] } },
+    where: { userId, status: { in: ['PENDING', 'NO_DATA', 'RECORDED'] } },
     select: { id: true },
   })
   if (assessment) throw new AssessmentPendingError()
@@ -87,11 +92,14 @@ export function hasNoAssessmentPublicationEffect(
 export async function assertSkippedAssessmentPublicationSettled(
   tx: Prisma.TransactionClient,
   owner: OwnerContext,
-  goalId: string,
+  goalId: string | null,
 ) {
   const userId = ownerId(owner)
   const assessment = await tx.goalAssessment.findFirst({
-    where: { userId, goalId },
+    where: {
+      userId,
+      setup: { goalId, OR: [{ draftId: null }, { draft: { state: { not: 'APPROVED' } } }] },
+    },
     select: { id: true, status: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   })
@@ -107,7 +115,12 @@ export async function assertSkippedAssessmentPublicationSettled(
   })
   if (
     receipt &&
-    !(receipt.status === 'CANCELLED' && !receipt.pendingWrite && !receipt.leaseToken) &&
+    !(
+      receipt.status === 'SUCCESS' &&
+      receipt.operation === 'CANCEL' &&
+      !receipt.pendingWrite &&
+      !receipt.leaseToken
+    ) &&
     !hasNoAssessmentPublicationEffect(receipt)
   ) {
     throw new AssessmentCancellationPendingError()

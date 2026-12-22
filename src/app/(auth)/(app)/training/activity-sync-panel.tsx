@@ -201,8 +201,6 @@ export function ActivitySyncPanel({
   const needsConnection =
     state.status === 'NOT_CONNECTED' || (state.status === 'ACTION_REQUIRED' && !verify)
   const timestamp = state.lastSuccessAt ?? savedAt
-  const stale =
-    clientReady && timestamp != null && observedAt - Date.parse(timestamp) > 24 * 3_600_000
   return (
     <section className={styles.panel} aria-label="Garmin activity sync">
       <div className={styles.topline} aria-busy={pending}>
@@ -248,8 +246,6 @@ export function ActivitySyncPanel({
           </Button>
         )}
       </div>
-      {stale && <p role="status">Saved history may be out of date.</p>}
-      {verify && <p>Verify your saved Garmin key before importing activities.</p>}
       {!pending && state.status === 'SYNCING' && (
         <p role="status">An activity sync is already running.</p>
       )}

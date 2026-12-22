@@ -49,13 +49,14 @@ export default async function RefreshPlanPage({
         <DraftUnavailable
           ownerId={user.id}
           draftId={typeof query.draftId === 'string' ? query.draftId : undefined}
-          goalId={selected?.goalId}
+          goalId={selected?.goalId ?? undefined}
           planId={typeof planId === 'string' ? planId : undefined}
         />
-      ) : selected && selectedGoal ? (
+      ) : selected && (selectedGoal || selected.goalId === null) ? (
         <PlanWizardRoute
           ownerId={user.id}
-          goals={[selectedGoal]}
+          goals={selectedGoal ? [selectedGoal] : []}
+          initialPurpose={selected.goalId === null ? 'RUNNING_FITNESS' : undefined}
           refresh={selected}
           resume={resume.value}
           feasibilityContext={feasibility.status === 'fulfilled' ? feasibility.value : undefined}

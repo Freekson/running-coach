@@ -41,7 +41,7 @@ function paths(schema: z.ZodType, input: unknown) {
 }
 
 describe('RUN-34 versioned initial/refresh contracts', () => {
-  it('allows today in the athlete timezone for initial requests and sessions, while refresh stays future-only', () => {
+  it('allows today in the athlete timezone for initial requests and lets refresh windows begin today', () => {
     const initial = initialFixture(owner)
     initial.generatedAt = '2026-11-15T15:05:00Z'
     initial.athleteLocalDate = '2026-11-16'
@@ -60,7 +60,7 @@ describe('RUN-34 versioned initial/refresh contracts', () => {
     refresh.generatedAt = initial.generatedAt
     refresh.athleteLocalDate = initial.athleteLocalDate
     refresh.allowedDetailWindow = initial.allowedDetailWindow
-    expect(paths(exchangeRequestSchema, refresh)).toContain('allowedDetailWindow')
+    expect(exchangeRequestSchema.safeParse(refresh).success).toBe(true)
   })
   it('accepts 201 feedback entries while rejecting oversized requests without truncation', () => {
     const request = refreshFixture(owner)
@@ -237,6 +237,46 @@ describe('RUN-34 versioned initial/refresh contracts', () => {
     request.currentApprovedRevision.workouts[0].outcome = 'missed'
     expect(exchangeRequestSchema.safeParse(request).success).toBe(false)
   })
+  it('allows replacing an unfinished workout today but blocks a second workout after completion', () => {
+    const request = refreshFixture(owner)
+    if (request.mode !== 'refresh') throw new Error('Expected refresh request')
+    request.generatedAt = '2026-11-17T03:00:00Z'
+    request.athleteLocalDate = '2026-11-17'
+    request.allowedDetailWindow = { startDate: '2026-11-17', endDate: '2026-12-13' }
+    const response = refreshResponseFixture()
+    response.detailWindow = request.allowedDetailWindow
+    const replacementDefinition = structuredClone(initialResponseFixture().workouts[0].definition)
+    response.operations = [
+      {
+        operation: 'create',
+        workoutId: fixtureId(203),
+        scheduledDate: request.athleteLocalDate,
+        definition: replacementDefinition,
+      },
+    ]
+    expect(responseSchemaForRequest(request).safeParse(response).success).toBe(true)
+
+    const completedRequest = structuredClone(request)
+    const completed = completedRequest.currentApprovedRevision.workouts[0]
+    completed.completedAt = '2026-11-17T02:00:00Z'
+    completed.outcome = 'completed'
+    completedRequest.allowedWorkoutIds = []
+    expect(responseSchemaForRequest(completedRequest).safeParse(response).success).toBe(false)
+
+    const explicitlyReplaced = structuredClone(request)
+    const replacement = refreshResponseFixture()
+    replacement.detailWindow = explicitlyReplaced.allowedDetailWindow
+    replacement.operations = [
+      { operation: 'cancel', workoutId: fixtureId(200) },
+      {
+        operation: 'create',
+        workoutId: fixtureId(203),
+        scheduledDate: explicitlyReplaced.athleteLocalDate,
+        definition: structuredClone(replacementDefinition),
+      },
+    ]
+    expect(responseSchemaForRequest(explicitlyReplaced).safeParse(replacement).success).toBe(true)
+  })
   it('rejects identity reuse, duplicate operations and unsafe schedule constraints', () => {
     const request = initialFixture(owner)
     const response = initialResponseFixture()
@@ -254,8 +294,7 @@ describe('RUN-34 versioned initial/refresh contracts', () => {
     request.draft.constraints.availableWeekdays = [1, 3, 5]
     expect(paths(responseSchemaForRequest(request), response)).toContain('workouts')
     request.draft.constraints.availableWeekdays = [0, 1, 2, 3, 4, 5, 6]
-    request.draft.constraints.maxSessionMinutes = 5
-    expect(paths(responseSchemaForRequest(request), response)).toContain('workouts')
+    expect(responseSchemaForRequest(request).safeParse(response).success).toBe(true)
     const refresh = refreshFixture(owner)
     if (refresh.mode !== 'refresh') throw new Error('Wrong fixture')
     expect(
@@ -306,17 +345,14 @@ describe('RUN-34 versioned initial/refresh contracts', () => {
     )
     expect(paths(exchangeRequestSchema, { ...request, timezone: 'UTC' })).toContain('timezone')
   })
-  it('checks full macro coverage and counts retained future locked commitments in frequency', () => {
+  it('checks full macro coverage without imposing a fixed weekly frequency', () => {
     const request = initialFixture(owner)
     const response = initialResponseFixture()
     const gap = structuredClone(response)
     gap.macroPlan.phases[0].startDate = '2026-11-17'
     expect(paths(responseSchemaForRequest(request), gap)).toContain('macroPlan.phases.0')
     const refresh = refreshFixture(owner)
-    refresh.draft.constraints.sessionsPerWeek = 1
-    expect(paths(responseSchemaForRequest(refresh), refreshResponseFixture())).toContain(
-      'operations',
-    )
+    expect(responseSchemaForRequest(refresh).safeParse(refreshResponseFixture()).success).toBe(true)
   })
   it('returns typed errors for malformed dates/timezones and short arrays', () => {
     const request = initialFixture(owner, [runFixture(owner.userId)], 'sufficient')

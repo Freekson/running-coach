@@ -35,6 +35,7 @@ import { useActivityCharts } from './use-activity-charts'
 import { ActivityChartsPanel } from './activity-charts'
 import { ActivityRoute } from './activity-route'
 import { HeartRateZones } from './heart-rate-zones'
+import { ActivityMatchDialog, type MatchActivityAction } from '../activity-match-dialog'
 import styles from './activity-detail.module.scss'
 
 const tabs = ['Overview', 'Charts', 'Laps', 'Source'] as const
@@ -53,9 +54,11 @@ function Metric({ label, value, icon: Icon }: { label: string; value: string; ic
 export function ActivityDetailView({
   activity,
   backHref = '/training',
+  onMatchAction,
 }: {
   activity: ActivityDetail
   backHref?: string
+  onMatchAction?: MatchActivityAction
 }) {
   const { system } = useMeasurementSystem()
   const timezone = useAthleteTimezone() ?? undefined
@@ -233,11 +236,13 @@ export function ActivityDetailView({
           <h1>Activity details</h1>
         </div>
         <div className={styles.headerActions} aria-busy={fit.pending || undefined}>
-          {activity.provider === 'GARMIN' && (
-            <ButtonLink variant="secondary" href={`/training/${activity.id}/match`}>
-              Match planned session
-            </ButtonLink>
-          )}
+          {onMatchAction &&
+            activity.matching &&
+            !activity.matching.linked &&
+            !activity.matching.duplicateLinked &&
+            activity.matching.ambiguous && (
+              <ActivityMatchDialog data={activity.matching} onMatchAction={onMatchAction} />
+            )}
           {canLoad && (
             <Button
               variant="secondary"
@@ -293,6 +298,9 @@ export function ActivityDetailView({
                 )}
               </span>
               <span>{sport}</span>
+              {activity.matching?.linked?.comparison && (
+                <span>Matched: {activity.matching.linked.comparison.name}</span>
+              )}
             </div>
           </div>
         </div>

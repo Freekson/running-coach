@@ -11,7 +11,7 @@ import { assessmentMetadataSchema, calibrationProvenanceSchema } from '@/lib/pla
 import { assertConservativeCalibration } from './assessment/policy'
 import { calibrationMustStayConservative } from './assessment/service'
 
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { goalInputSchema } from '@/lib/goals'
 import { planConstraintsSchema } from '@/lib/plan-constraints'
@@ -29,6 +29,7 @@ import {
   mergePlanWorkouts,
   planContentSchema,
   planUuidSchema,
+  planWorkoutReplacementOptions,
   scheduledPlanWorkoutSchema,
   validatePlanContent,
   PlanValidationError,
@@ -46,9 +47,12 @@ import {
   requireDraftVersion,
   PlanConflictError,
   PlanStateError,
+  PlanPauseCleanupPendingError,
   assertActivePlan,
+  assertRefreshablePlan,
   assertNoActivePlan,
 } from './transaction'
+import { closePlanPause } from './pause-period'
 
 const draftCommandSchema = z.strictObject({
   draftId: planUuidSchema,
@@ -62,7 +66,7 @@ const approvalSchema = draftCommandSchema.extend({
 async function requirePlan(tx: Prisma.TransactionClient, owner: OwnerContext, planId: string) {
   const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, planId) })
   if (!plan) throw new OwnedResourceNotFoundError()
-  assertActivePlan(plan)
+  assertRefreshablePlan(plan)
   return plan
 }
 
@@ -115,7 +119,13 @@ async function prepareApproval(
     content.macroPlan.startDate !== planSnapshotSchema.parse(base.snapshot).macroPlan.startDate
   )
     throw new PlanValidationError('Refresh must preserve the approved Plan start date')
-  const previous = (base?.workouts ?? []).map((w) => ({
+  const locks = plan
+    ? await tx.plannedWorkout.findMany({ where: ownedWhere(owner, { planId: plan.id }) })
+    : []
+  const removed = new Set(locks.filter((w) => w.removedByPause).map((w) => w.id))
+  if (content.workouts.some((w) => removed.has(w.workoutId)))
+    throw new PlanValidationError('Generate new workouts for the resumed plan')
+  const approvedWorkouts = (base?.workouts ?? []).map((w) => ({
     ...scheduledPlanWorkoutSchema.parse({
       workoutId: w.workoutId,
       scheduledDate: w.scheduledDate.toISOString().slice(0, 10),
@@ -125,22 +135,26 @@ async function prepareApproval(
     timezone: w.timezone,
     ...(base && skippedWorkoutIds(base.snapshot).includes(w.workoutId) ? { skipped: true } : {}),
   }))
-  const locks = plan
-    ? await tx.plannedWorkout.findMany({ where: ownedWhere(owner, { planId: plan.id }) })
-    : []
+  const previous = approvedWorkouts.filter((w) => !removed.has(w.workoutId))
   // A proposed UUID can be new, or an existing logical workout in this plan only.
   const knownIds = new Set(locks.map((w) => w.id))
   const newIds = content.workouts.map((w) => w.workoutId).filter((id) => !knownIds.has(id))
   if (newIds.length && (await tx.plannedWorkout.count({ where: { id: { in: newIds } } })))
     throw new OwnedResourceNotFoundError()
   const initial = draft.planId === null && draft.baseRevisionId === null
-  const workouts = mergePlanWorkouts(previous, content, constraints, locks, new Date(), {
-    allowNewToday: initial,
-  })
-  assertFeasibleProgression(feasibility, workouts, { includeToday: initial })
+  const now = new Date()
+  const replacement = planWorkoutReplacementOptions(
+    previous,
+    locks,
+    constraints.timezone,
+    now,
+    initial,
+  )
+  const workouts = mergePlanWorkouts(previous, content, constraints, locks, now, replacement)
+  assertFeasibleProgression(feasibility, workouts, { includeToday: replacement.allowNewToday })
   if (base)
     assertConservativeCalibration(
-      previous,
+      approvedWorkouts,
       workouts,
       content.detailWindow,
       await calibrationMustStayConservative(tx, owner, base.planId),
@@ -272,6 +286,26 @@ export async function approvePlanDraft(
         },
       }))
     const inherited = p.base ? planSnapshotSchema.safeParse(p.base.snapshot).data : undefined
+    if (plan.status === 'PAUSED') {
+      if (!plan.remoteCleanupFinishedAt) throw new PlanPauseCleanupPendingError()
+      await reconcilePlanCompletion(tx, owner, plan.id)
+      const resumed = await tx.trainingPlan.updateMany({
+        where: ownedWhere(owner, {
+          id: plan.id,
+          currentRevisionId: plan.currentRevisionId,
+          status: 'PAUSED' as const,
+          remoteCleanupFinishedAt: { not: null },
+        }),
+        data: {
+          status: 'ACTIVE',
+          remoteCleanupRequested: false,
+          remoteCleanupFinishedAt: null,
+          remoteCleanupErrorCode: null,
+        },
+      })
+      if (resumed.count !== 1) throw new PlanConflictError()
+      await closePlanPause(tx, owner, plan.id, new Date(), p.constraints.timezone)
+    }
     const revision = await appendApprovedRevision(tx, owner, {
       planId: plan.id,
       goalId: draft.goalId,
@@ -323,7 +357,14 @@ export async function createPlanRefreshDraft(owner: OwnerContext, input: unknown
     .strictObject({ planId: planUuidSchema, baseRevisionId: planUuidSchema })
     .parse(input)
   return planTransaction(async (tx) => {
-    const plan = await requirePlan(tx, owner, parsed.planId)
+    let plan = await requirePlan(tx, owner, parsed.planId)
+    await tx.$queryRaw`
+      SELECT id
+      FROM training_plans
+      WHERE user_id = ${owner.userId}::uuid AND id = ${plan.id}::uuid
+      FOR UPDATE
+    `
+    plan = await requirePlan(tx, owner, parsed.planId)
     const base = await tx.planRevision.findFirst({
       where: ownedWhere(owner, { id: parsed.baseRevisionId, planId: plan.id }),
     })
@@ -342,6 +383,30 @@ export async function createPlanRefreshDraft(owner: OwnerContext, input: unknown
         goalId: goal.id,
       })
     else await assessRunningFitness(owner, tx, { constraints, timezone: constraints.timezone })
+    const existing = await tx.planDraft.findFirst({
+      where: ownedWhere(owner, {
+        planId: plan.id,
+        state: { not: 'APPROVED' },
+      }),
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+    })
+    if (existing) {
+      if (existing.baseRevisionId === base.id) return existing
+      return tx.planDraft.update({
+        where: { id: existing.id },
+        data: {
+          baseRevisionId: base.id,
+          ...constraints,
+          eventDate: constraints.eventDate ? new Date(constraints.eventDate) : null,
+          startDate: constraints.startDate ? new Date(`${constraints.startDate}T00:00:00Z`) : null,
+          state: 'DRAFT',
+          content: Prisma.DbNull,
+          approvalReceiptHash: null,
+          validatedGoalUpdatedAt: null,
+          version: { increment: 1 },
+        },
+      })
+    }
     return tx.planDraft.create({
       data: {
         userId,
@@ -365,7 +430,22 @@ export async function getPlanRevision(owner: OwnerContext, planId: string, revis
   const prisma = await getPrismaClient()
   const revision = await prisma.planRevision.findFirst({
     where,
-    include: { workouts: { orderBy: [{ scheduledDate: 'asc' }, { workoutId: 'asc' }] } },
+    include: {
+      workouts: {
+        include: {
+          workout: {
+            select: {
+              completedAt: true,
+              completedActivityId: true,
+              completionAt: true,
+              completionFromActivity: true,
+              removedByPause: true,
+            },
+          },
+        },
+        orderBy: [{ scheduledDate: 'asc' }, { workoutId: 'asc' }],
+      },
+    },
   })
   if (!revision) throw new OwnedResourceNotFoundError()
   return revision
@@ -381,6 +461,7 @@ export async function getTrainingPlan(owner: OwnerContext, planId: string) {
       currentRevision: true,
       goal: { select: { archived: true } },
       goalAssessment: true,
+      pauses: { orderBy: [{ startDate: 'asc' }, { startedAt: 'asc' }] },
     },
   })
   if (!plan) throw new OwnedResourceNotFoundError()
@@ -415,6 +496,7 @@ export async function lockPlannedWorkout(owner: OwnerContext, input: unknown) {
     .parse(input)
   return planTransaction(async (tx) => {
     const plan = await requirePlan(tx, owner, parsed.planId)
+    assertActivePlan(plan)
     if (plan.currentRevisionId !== parsed.expectedRevisionId) throw new PlanConflictError()
     const member = await tx.planRevisionWorkout.findFirst({
       where: ownedWhere(owner, {

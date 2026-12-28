@@ -39,6 +39,7 @@ import {
   type ApprovedWorkoutReader,
 } from '@/server/intervals/publication-contract'
 import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
+import { workoutCompletionAt } from './completion'
 import { hasNoAssessmentPublicationEffect } from './assessment/skipped-publication'
 import { assessmentDraftLimitConflict } from './assessment/draft-limits'
 import { isAssessmentDeletionRequested } from './assessment/deletion-state'
@@ -73,13 +74,15 @@ async function readPlanWorkout(
     include: { workout: true },
   })
   if (!row) return null
+  if (row.workout.removedByPause && !cleanup) return null
+  const pauseRemoval = cleanup && row.workout.removedByPause
   const scheduledDate = row.scheduledDate.toISOString().slice(0, 10)
   const unavailableReason = publicationUnavailableReason({
     localDate: scheduledDate,
     timeZone: row.timezone,
-    completed: !!row.workout.completedAt,
-    locked: !!row.workout.lockedAt,
-    cancelled: cleanup ? false : row.cancelled,
+    completed: pauseRemoval ? workoutCompletionAt(row.workout) !== null : !!row.workout.completedAt,
+    locked: !pauseRemoval && !!row.workout.lockedAt,
+    cancelled: pauseRemoval || (!cleanup && row.cancelled),
     now: new Date(),
   })
   return approvedWorkoutSchema.parse({

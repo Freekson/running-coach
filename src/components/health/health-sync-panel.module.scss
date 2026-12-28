@@ -77,6 +77,12 @@
 .syncSummary[data-status='PARTIAL_FAILURE'] i {
   background: var(--color-warning);
 }
+.compact .syncSummary {
+  display: none;
+}
+.compact .topline {
+  justify-content: flex-end;
+}
 
 .panel > p {
   margin: 0;

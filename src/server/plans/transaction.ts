@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { Prisma } from '@prisma/client'
+import { Prisma, type PlanStatus } from '@prisma/client'
 import { getPrismaClient } from '@/server/db/client'
 import {
   ownedIdWhere,
@@ -9,9 +9,26 @@ import {
   OwnedResourceNotFoundError,
 } from '@/server/authorization/ownership'
 
+export type PlanConflictReason =
+  | 'request'
+  | 'schema'
+  | 'draft'
+  | 'revision'
+  | 'goal'
+  | 'constraints'
+  | 'assessment'
+  | 'completion'
+  | 'window'
+  | 'calibration'
+  | 'transaction'
+
 export class PlanConflictError extends Error {
-  constructor(message = 'Plan or draft changed; reload before continuing') {
+  constructor(
+    message = 'Plan or draft changed; reload before continuing',
+    public readonly reason: PlanConflictReason = 'transaction',
+  ) {
     super(message)
+    this.name = 'PlanConflictError'
   }
 }
 
@@ -35,8 +52,21 @@ export class TerminalPlanError extends PlanStateError {
   }
 }
 
+export class PlanPauseCleanupPendingError extends PlanStateError {
+  constructor() {
+    super('Finish removing the paused workouts in Plans before resuming.')
+  }
+}
+
 export function assertActivePlan(plan: { status: string }) {
+  if (plan.status === 'PAUSED') throw new PlanStateError('This plan is paused.')
   if (plan.status !== 'ACTIVE') throw new TerminalPlanError()
+}
+
+export const refreshablePlanStatus: { in: PlanStatus[] } = { in: ['ACTIVE', 'PAUSED'] }
+
+export function assertRefreshablePlan(plan: { status: string }) {
+  if (plan.status !== 'PAUSED') assertActivePlan(plan)
 }
 
 export class ExistingApprovedPlanError extends Error {
@@ -44,7 +74,7 @@ export class ExistingApprovedPlanError extends Error {
     super(
       cleanupPending
         ? 'Finish canceling your previous plan before creating another plan.'
-        : 'You already have an active plan. Cancel it before creating another plan.',
+        : 'You already have an active plan. Finish it before creating another plan.',
     )
   }
 }
@@ -53,7 +83,7 @@ export async function assertNoActivePlan(tx: Prisma.TransactionClient, owner: Ow
   const existing = await tx.trainingPlan.findFirst({
     where: ownedWhere(owner, {
       OR: [
-        { status: 'ACTIVE' as const },
+        { status: refreshablePlanStatus },
         {
           status: 'CANCELED' as const,
           remoteCleanupRequested: true,
@@ -92,7 +122,7 @@ export async function requireDraft(tx: Prisma.TransactionClient, owner: OwnerCon
   if (draft.planId) {
     const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, draft.planId) })
     if (!plan) throw new OwnedResourceNotFoundError()
-    assertActivePlan(plan)
+    assertRefreshablePlan(plan)
   }
   return draft
 }

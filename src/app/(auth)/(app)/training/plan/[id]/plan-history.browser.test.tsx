@@ -4,6 +4,23 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.mock('@/lib/use-browser-locale', () => ({ useBrowserLocale: () => 'en-GB' }))
+const lifecycleActions = vi.hoisted(() => ({
+  pause: vi.fn(),
+  finish: vi.fn(),
+  rename: vi.fn(),
+  retry: vi.fn(),
+  refresh: vi.fn(),
+  toast: vi.fn(),
+}))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: lifecycleActions.refresh }) }))
+vi.mock('../../../plans/actions', () => ({
+  pausePlanAction: lifecycleActions.pause,
+  endPlanAction: lifecycleActions.finish,
+  renamePlanAction: lifecycleActions.rename,
+  retryPlanCleanupAction: lifecycleActions.retry,
+}))
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => lifecycleActions.toast }))
+import { PlanLifecycleRoute } from '../../../plans/plan-lifecycle-route'
 import { PlanHistoryScreen } from './plan-history-screen'
 import { PlanHistoryRoute } from './plan-history-route'
 import { currentVersionId, historyFixture, historicalFixture } from './plan-history.fixtures'
@@ -31,6 +48,57 @@ afterEach(async () => {
 const click = async (element: HTMLElement) => {
   await act(async () => element.click())
 }
+it.each(['Pause plan', 'Finish plan'] as const)(
+  'confirms %s from the plan details and reloads its status',
+  async (label) => {
+    lifecycleActions.pause.mockResolvedValue({ success: true })
+    lifecycleActions.finish.mockResolvedValue({ success: true })
+    await act(async () =>
+      root.render(
+        <PlanHistoryScreen
+          data={historyFixture}
+          lifecycle={
+            <PlanLifecycleRoute
+              name="Synthetic plan"
+              fallbackName="Synthetic goal"
+              planId={historyFixture.planId}
+              revisionId={currentVersionId}
+              canPause
+              canFinish
+              cleanupPending={false}
+            />
+          }
+        />,
+      ),
+    )
+    const button = (scope: ParentNode) =>
+      [...scope.querySelectorAll('button')].find(
+        (control) => control.textContent?.trim() === label,
+      )!
+    await click(host.querySelector('button[aria-label="Plan actions for Synthetic plan"]')!)
+    await click(button(host))
+    const dialog = host.querySelector('dialog[open]')!
+    expect(dialog.textContent).toContain('Intervals.icu')
+    expect(lifecycleActions.pause).not.toHaveBeenCalled()
+    expect(lifecycleActions.finish).not.toHaveBeenCalled()
+    await click(button(dialog))
+    const command = {
+      planId: historyFixture.planId,
+      expectedRevisionId: currentVersionId,
+      confirm: true,
+    }
+    if (label === 'Pause plan')
+      expect(lifecycleActions.pause).toHaveBeenCalledExactlyOnceWith(command)
+    else
+      expect(lifecycleActions.finish).toHaveBeenCalledExactlyOnceWith({
+        ...command,
+        status: 'CANCELED',
+        removeRemoteWorkouts: true,
+      })
+    expect(lifecycleActions.refresh).toHaveBeenCalledOnce()
+    expect(host.querySelector('dialog[open]')).toBeNull()
+  },
+)
 it('distinguishes adaptive estimates, confirmed events and dated workouts', async () => {
   const macroPlan = {
     startDate: '2026-11-16',
@@ -84,7 +152,7 @@ it('shows readable local version dates, phases and collapsed narrative without r
   expect(host.querySelector('time')?.textContent).toBe('16 Nov 2026, 08:30')
   expect(host.textContent).toContain('Version 2')
   expect(host.querySelector('#plan-version')).toBeNull()
-  expect(host.textContent).toContain('3 sessions/week')
+  expect(host.textContent).toContain('Sun, Mon, Tue, Wed, Thu, Fri, Sat')
   expect(host.querySelector('[aria-labelledby="saved-plan-phases"] ol')).not.toBeNull()
   const strategy = [...host.querySelectorAll('details')].find(
     (el) => el.querySelector('summary')?.textContent === 'Read training strategy',
@@ -101,6 +169,20 @@ it('shows readable local version dates, phases and collapsed narrative without r
     expect(host.textContent).not.toContain(raw)
 })
 
+it('marks completed workouts in the saved schedule calendar', async () => {
+  const completedData = {
+    ...historyFixture,
+    revision: {
+      ...historyFixture.revision,
+      workouts: historyFixture.revision.workouts.map((workout, index) =>
+        index === 0 ? { ...workout, completed: true } : workout,
+      ),
+    },
+  }
+  await act(async () => root.render(<PlanHistoryScreen data={completedData} />))
+  expect(host.querySelector('[data-status="completed"]')).not.toBeNull()
+})
+
 it('shows the current plan without a version selector and retains read-only historical links', async () => {
   await act(async () => root.render(<PlanHistoryRoute data={historyFixture} />))
   expect(host.querySelector('#plan-version')).toBeNull()
@@ -114,22 +196,97 @@ it('shows the current plan without a version selector and retains read-only hist
   expect(host.querySelector('a[href*="/refresh"]')).toBeNull()
 })
 
-it('groups publication and plan actions without publishing automatically', async () => {
+it('groups the four management actions in the header menu and renames through it', async () => {
   const publish = vi.fn()
+  lifecycleActions.rename.mockResolvedValue({ success: true })
+  const updateHref = `/training/plan/refresh?planId=${historyFixture.planId}`
   await act(async () =>
     root.render(
       <PlanHistoryScreen
         data={historyFixture}
         publication={<button onClick={publish}>Publish workouts</button>}
+        lifecycle={
+          <PlanLifecycleRoute
+            name="Synthetic plan"
+            fallbackName="Synthetic goal"
+            planId={historyFixture.planId}
+            revisionId={currentVersionId}
+            updateHref={updateHref}
+            canPause
+            canFinish
+            cleanupPending={false}
+          />
+        }
       />,
     ),
   )
   const actions = host.querySelector('[aria-label="Plan actions"]')!
   expect(actions.textContent).toContain('Publish to Intervals.icu')
-  expect(actions.textContent).toContain('Manage plan')
-  expect(actions.querySelector('a[href*="/refresh"]')?.textContent).toContain('Update plan')
-  expect(actions.textContent).toContain('Download plan')
+  expect(host.textContent).not.toContain('Manage plan')
+  expect(actions.querySelector('a[href*="/refresh"]')).toBeNull()
+  expect(actions.textContent).not.toContain('Download plan')
+  expect(actions.textContent).not.toContain('Rename plan')
+  const header = host.querySelector('h1')!.closest('header')!
+  const trigger = header.querySelector<HTMLButtonElement>(
+    'button[aria-label="Plan actions for Synthetic plan"]',
+  )!
+  await click(trigger)
+  const menu = document.getElementById(trigger.getAttribute('aria-controls')!)!
+  expect([...menu.children].map((action) => action.textContent)).toEqual([
+    'Update plan',
+    'Rename plan',
+    'Pause plan',
+    'Finish plan',
+  ])
+  expect(menu.querySelector('a')?.getAttribute('href')).toBe(updateHref)
+  await click(menu.querySelector('button')!)
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('Rename plan')
+  const save = [...dialog.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Save name',
+  )!
+  await click(save)
+  expect(lifecycleActions.rename).toHaveBeenCalledExactlyOnceWith({
+    planId: historyFixture.planId,
+    name: 'Synthetic plan',
+  })
+  expect(host.querySelector('dialog[open]')).toBeNull()
+  expect(lifecycleActions.refresh).toHaveBeenCalledOnce()
   expect(publish).not.toHaveBeenCalled()
+})
+
+it('keeps resume and cleanup visible in the header of a paused plan', async () => {
+  await act(async () =>
+    root.render(
+      <PlanHistoryScreen
+        data={{ ...historyFixture, canUpdate: false, paused: true, canResume: true }}
+        lifecycle={
+          <PlanLifecycleRoute
+            name={null}
+            fallbackName="Synthetic goal"
+            planId={historyFixture.planId}
+            revisionId={currentVersionId}
+            canPause={false}
+            canFinish
+            cleanupPending
+          />
+        }
+      />,
+    ),
+  )
+  const header = host.querySelector('h1')!.closest('header')!
+  expect(header.querySelector('a[href*="/refresh"]')?.textContent).toBe('Resume plan')
+  expect(header.textContent).toContain('Retry workout removal')
+  const trigger = header.querySelector<HTMLButtonElement>(
+    'button[aria-label="Plan actions for Synthetic goal"]',
+  )!
+  await click(trigger)
+  const menu = document.getElementById(trigger.getAttribute('aria-controls')!)!
+  expect([...menu.children].map((action) => action.textContent)).toEqual([
+    'Rename plan',
+    'Finish plan',
+  ])
 })
 
 it('allows reading historical session steps without exposing editing or publication', async () => {
@@ -152,7 +309,7 @@ it('allows reading historical session steps without exposing editing or publicat
   expect(historicalFixture).toEqual(before)
 })
 
-it('keeps the download available when plan actions are not allowed', async () => {
+it('does not render an empty actions card for a read-only plan', async () => {
   await act(async () =>
     root.render(
       <PlanHistoryScreen
@@ -162,7 +319,7 @@ it('keeps the download available when plan actions are not allowed', async () =>
     ),
   )
   expect(host.querySelector('#plan-version')).toBeNull()
-  expect(host.textContent).toContain('Download plan')
+  expect(host.querySelector('[aria-label="Plan actions"]')).toBeNull()
   expect(host.textContent).not.toContain('Update plan')
   expect(host.textContent).not.toContain('Publish')
 })
@@ -185,38 +342,4 @@ it('keeps publication outcomes inspectable on a terminal plan without offering a
   expect(host.textContent).toContain('Intervals.icu publication outcomes')
   expect(host.querySelector('button')?.textContent).not.toBe('Publish')
   expect(host.textContent).toContain('Completed plan')
-})
-
-it('downloads the exact selected snapshot only on request, without rendering it as a textarea', async () => {
-  let captured: Blob | undefined
-  const createUrl = vi.fn((blob: Blob) => {
-    captured = blob
-    return 'blob:synthetic-version'
-  })
-  vi.stubGlobal(
-    'URL',
-    class extends URL {
-      static createObjectURL = createUrl
-      static revokeObjectURL = vi.fn()
-    },
-  )
-  let filename = ''
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    filename = this.download
-  })
-  await act(async () => root.render(<PlanHistoryScreen data={historicalFixture} />))
-  expect(createUrl).not.toHaveBeenCalled()
-  await click(
-    [...host.querySelectorAll('button')].find((button) => button.textContent === 'Download plan')!,
-  )
-  expect(filename).toBe('training-plan-version-1.json')
-  const json = await new Promise<string>((resolve) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.readAsText(captured!)
-  })
-  expect(json).toBe(historicalFixture.revision.downloadJson)
-  expect(host.querySelector('textarea')).toBeNull()
 })

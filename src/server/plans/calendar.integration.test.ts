@@ -32,7 +32,8 @@ import { addCalendarDays } from '@/lib/training-calendar'
 import { constraintsFixture, contentFixture } from './fixtures'
 import { CalendarEditError, getTrainingCalendar, rescheduleCalendarWorkout } from './calendar'
 import { seedRecordedAssessment } from './assessment/preplan.integration.fixtures'
-import { cleanupEndedPlan, endTrainingPlan } from './lifecycle'
+import { cleanupEndedPlan, endTrainingPlan, pauseTrainingPlan } from './lifecycle'
+import { openPlanExport } from './exchange/export'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -122,6 +123,167 @@ describe.skipIf(!enabled)('RUN-31 calendar on PostgreSQL', () => {
   async function read(date = '2090-01-05', at = now, who = owner) {
     return getTrainingCalendar(who, { date, view: 'month' }, at)
   }
+
+  it('pauses today, retries only outstanding provider removals, and resumes with fresh workouts', async () => {
+    const content = contentFixture()
+    const completed = content.workouts[0]
+    const pending = { ...completed, workoutId: randomUUID() }
+    content.workouts.push(pending, {
+      ...pending,
+      workoutId: randomUUID(),
+      scheduledDate: '2090-01-06',
+    })
+    const revision = await approve(content)
+    const input = { planId: revision.planId, expectedRevisionId: revision.id, confirm: true }
+    const provider = await publicationProviderFixture()
+    provider.control.fitExport = publicationFitFixture(false, { durationSeconds: 1800 })
+    const nativeFetch = globalThis.fetch
+    vi.stubGlobal('fetch', (url: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(url)).hostname === '127.0.0.1'
+        ? nativeFetch(url, init)
+        : provider.fetcher(url, init),
+    )
+    vi.stubEnv('CREDENTIAL_ENCRYPTION_ACTIVE_VERSION', '1')
+    vi.stubEnv('CREDENTIAL_ENCRYPTION_KEY_V1', Buffer.alloc(32, 84).toString('base64'))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2090-01-05T08:00:00Z'))
+    try {
+      const key = `synthetic-${randomUUID()}`
+      await saveProviderApiKey(owner, 'INTERVALS', key)
+      const service = createIntervalsPublicationService(readApprovedPlanWorkout, {
+        fetcher: provider.fetcher,
+      })
+      for (const workout of [completed, pending]) {
+        const queued = await service.queue(owner, {
+          localWorkoutId: workout.workoutId,
+          expectedRevisionId: revision.id,
+          expectedPublishRevision: 0,
+        })
+        expect(
+          await service.dispatch(owner, { publicationId: queued.id, publishRevision: 1 }),
+        ).toMatchObject({ status: 'SUCCESS' })
+      }
+      await lockPlannedWorkout(owner, {
+        planId: revision.planId,
+        expectedRevisionId: revision.id,
+        workoutId: completed.workoutId,
+        completed: true,
+      })
+      // A withdrawn activity match leaves the original completion and lock intact.
+      await prisma.plannedWorkout.update({
+        where: { id: pending.workoutId, userId: owner.userId },
+        data: { completedAt: new Date(), lockedAt: new Date(), completionFromActivity: true },
+      })
+      const original = await getPlanRevision(owner, revision.planId, revision.id)
+      const draft = await createPlanRefreshDraft(owner, {
+        planId: revision.planId,
+        baseRevisionId: revision.id,
+      })
+      await expect(pauseTrainingPlan(other, input)).rejects.toBeInstanceOf(
+        OwnedResourceNotFoundError,
+      )
+      await Promise.all([pauseTrainingPlan(owner, input), pauseTrainingPlan(owner, input)])
+      expect(
+        await prisma.planPause.count({ where: { userId: owner.userId, planId: revision.planId } }),
+      ).toBe(1)
+      expect(await prisma.planDraft.findUniqueOrThrow({ where: { id: draft.id } })).toMatchObject({
+        version: draft.version + 1,
+      })
+      await expect(
+        prisma.trainingPlan.create({ data: { userId: owner.userId, purpose: 'RUNNING_FITNESS' } }),
+      ).rejects.toMatchObject({ code: 'P2002' })
+      const calendar = await read('2090-01-05', new Date())
+      expect(calendar).toMatchObject({
+        pausedPlanId: revision.planId,
+        pauses: [{ startDate: '2090-01-05', endDate: null }],
+      })
+      expect(
+        calendar.days
+          .flatMap((day) => day.workouts)
+          .filter((row) => row.planId === revision.planId),
+      ).toEqual([expect.objectContaining({ id: completed.workoutId, status: 'completed' })])
+      expect((await read('2090-01-05', new Date(), other)).pauses).toBeUndefined()
+      expect(
+        (
+          await openPlanExport(
+            owner,
+            { goalId },
+            { planId: revision.planId, expectedRevisionId: revision.id },
+          )
+        ).completedPlanDay,
+      ).toBe('2090-01-05')
+
+      provider.control.failReads = true
+      expect(await cleanupEndedPlan(owner, input)).toEqual({ finished: false })
+      expect(provider.events.get(key)?.size).toBe(2)
+      provider.control.failReads = false
+      expect(await cleanupEndedPlan(owner, input)).toEqual({ finished: true })
+      expect(provider.events.get(key)?.size).toBe(1)
+      expect(await cleanupEndedPlan(owner, input)).toEqual({ finished: true })
+      expect(
+        provider.calls.filter(
+          (call) => call.method === 'PUT' && call.path === '/events/bulk-delete',
+        ),
+      ).toHaveLength(1)
+
+      const resume = await createPlanRefreshDraft(owner, {
+        planId: revision.planId,
+        baseRevisionId: revision.id,
+      })
+      const newWorkout = { ...completed, workoutId: randomUUID(), scheduledDate: '2090-01-06' }
+      const generated = await saveGeneratedPlan(
+        owner,
+        { draftId: resume.id, expectedVersion: resume.version },
+        {
+          ...content,
+          detailWindow: { startDate: '2090-01-06', endDate: '2090-01-19' },
+          workouts: [newWorkout],
+        },
+      )
+      const validated = await validateGeneratedPlan(owner, {
+        draftId: resume.id,
+        expectedVersion: generated.version,
+      })
+      const resumed = await approvePlanDraft(owner, {
+        draftId: resume.id,
+        expectedVersion: validated.version,
+        expectedRevisionId: revision.id,
+        approve: true,
+      })
+      expect(
+        await prisma.trainingPlan.findUniqueOrThrow({ where: { id: revision.planId } }),
+      ).toMatchObject({ status: 'ACTIVE', currentRevisionId: resumed.id })
+      expect(
+        (await getPlanRevision(owner, revision.planId, resumed.id)).workouts.map(
+          (w) => w.workoutId,
+        ),
+      ).toEqual([completed.workoutId, newWorkout.workoutId])
+      const saved = await getPlanRevision(owner, revision.planId, revision.id)
+      expect(saved.snapshot).toEqual(original.snapshot)
+      const membership = (rows: typeof saved.workouts) =>
+        rows.map((row) => ({
+          id: row.workoutId,
+          date: row.scheduledDate,
+          definition: row.definition,
+          cancelled: row.cancelled,
+        }))
+      expect(membership(saved.workouts)).toEqual(membership(original.workouts))
+      expect(await read('2090-01-05', new Date())).toMatchObject({
+        pauses: [{ startDate: '2090-01-05', endDate: '2090-01-05' }],
+      })
+      vi.setSystemTime(new Date('2090-01-06T08:00:00Z'))
+      await pauseTrainingPlan(owner, { ...input, expectedRevisionId: resumed.id })
+      expect((await read('2090-01-06', new Date())).pauses).toEqual([
+        { startDate: '2090-01-05', endDate: '2090-01-05' },
+        { startDate: '2090-01-06', endDate: null },
+      ])
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+      await provider.close()
+    }
+  }, 30_000)
 
   it('shows no-plan and sparse history without inventing rest days or sessions', async () => {
     const empty = await read('2090-01-05', now, other)

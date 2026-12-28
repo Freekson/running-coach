@@ -8,13 +8,13 @@ export function PlanHistoryRoute({
   publication,
   assessment,
   publicationHistory,
-  rename,
+  lifecycle,
 }: {
   data: PlanHistoryData
   publication?: ReactNode
   assessment?: ReactNode
   publicationHistory?: ReactNode
-  rename?: ReactNode
+  lifecycle?: ReactNode
 }) {
   return (
     <PlanHistoryScreen
@@ -22,7 +22,7 @@ export function PlanHistoryRoute({
       publication={publication}
       assessment={assessment}
       publicationHistory={publicationHistory}
-      rename={rename}
+      lifecycle={lifecycle}
     />
   )
 }

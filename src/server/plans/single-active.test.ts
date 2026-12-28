@@ -29,7 +29,7 @@ it('blocks a new plan while cancellation still needs remote removal', async () =
     where: {
       userId: first.userId,
       OR: [
-        { status: 'ACTIVE' },
+        { status: { in: ['ACTIVE', 'PAUSED'] } },
         { status: 'CANCELED', remoteCleanupRequested: true, remoteCleanupFinishedAt: null },
       ],
     },

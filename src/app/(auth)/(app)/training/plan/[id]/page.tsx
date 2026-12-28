@@ -21,8 +21,10 @@ import {
   readRevisionPublicationHistory,
 } from '@/server/plans/publication'
 import { publicationStatusLabel } from '@/lib/workout-publication'
+import { pausePeriod } from '@/server/plans/pause-period'
 import { getProviderConnectionStatus } from '@/server/provider/vault'
-import { PlanRenameRoute } from '../../../plans/plan-rename-route'
+import { PlanLifecycleRoute } from '../../../plans/plan-lifecycle-route'
+import { workoutCompletionAt } from '@/server/plans/completion'
 
 async function load(
   owner: ReturnType<typeof getOwnerContext>,
@@ -52,20 +54,33 @@ async function load(
       averageHrBpm: z.number().int().positive().max(300).nullable().optional(),
     })
     .safeParse(plan.goalAssessment?.result)
-  const workouts = revision.workouts.map((workout) => ({
-    workoutId: workout.workoutId,
-    scheduledDate: workout.scheduledDate.toISOString().slice(0, 10),
-    timezone: workout.timezone,
-    cancelled: workout.cancelled,
-    skipped: snapshot.skippedWorkoutIds?.includes(workout.workoutId) ?? false,
-    definition: planContentSchema.shape.workouts.element.shape.definition.parse(workout.definition),
-  }))
+  const current = revision.id === plan.currentRevisionId
+  const workouts = revision.workouts
+    .filter((row) => !current || !row.workout.removedByPause)
+    .map((workout) => ({
+      workoutId: workout.workoutId,
+      scheduledDate: workout.scheduledDate.toISOString().slice(0, 10),
+      timezone: workout.timezone,
+      cancelled: workout.cancelled,
+      skipped: snapshot.skippedWorkoutIds?.includes(workout.workoutId) ?? false,
+      completed: !!workoutCompletionAt(workout.workout),
+      definition: planContentSchema.shape.workouts.element.shape.definition.parse(
+        workout.definition,
+      ),
+    }))
   return {
     planId: plan.id,
     currentRevisionId: plan.currentRevisionId,
     name: plan.name ?? null,
     defaultName,
     canUpdate: plan.status === 'ACTIVE' && !plan.goal?.archived,
+    paused: plan.status === 'PAUSED',
+    canResume: plan.status === 'PAUSED' && !plan.goal?.archived,
+    workoutRemovalPending:
+      (plan.status === 'PAUSED' || plan.status === 'CANCELED') &&
+      plan.remoteCleanupRequested &&
+      !plan.remoteCleanupFinishedAt,
+    pauses: current ? (plan.pauses ?? []).map((period) => pausePeriod(period)) : [],
     outcome:
       plan.status === 'COMPLETED'
         ? 'Completed'
@@ -95,22 +110,6 @@ async function load(
       workouts,
       today: calendarToday(snapshot.constraints.timezone),
       hasAssessment: !!snapshot.initialAssessment || !!plan.goalAssessment,
-      downloadJson: JSON.stringify(
-        {
-          revisionId: revision.id,
-          revisionNumber: revision.revisionNumber,
-          ...snapshot,
-          workouts: revision.workouts.map((workout) => ({
-            workoutId: workout.workoutId,
-            scheduledDate: workout.scheduledDate.toISOString().slice(0, 10),
-            timezone: workout.timezone,
-            definition: workout.definition,
-            cancelled: workout.cancelled,
-          })),
-        },
-        null,
-        2,
-      ),
     },
   }
 }
@@ -224,12 +223,21 @@ export default async function PlanHistoryPage({
       {data ? (
         <PlanHistoryRoute
           data={data}
-          rename={
+          lifecycle={
             data.revision.id === data.currentRevisionId ? (
-              <PlanRenameRoute
-                planId={data.planId}
+              <PlanLifecycleRoute
                 name={data.name ?? null}
                 fallbackName={data.defaultName ?? data.revision.goalName}
+                planId={data.planId}
+                revisionId={data.revision.id}
+                updateHref={
+                  data.canUpdate && !data.outcome
+                    ? `/training/plan/refresh?planId=${data.planId}`
+                    : undefined
+                }
+                canPause={!data.paused && !data.outcome}
+                canFinish={!data.outcome}
+                cleanupPending={!!data.workoutRemovalPending}
               />
             ) : undefined
           }

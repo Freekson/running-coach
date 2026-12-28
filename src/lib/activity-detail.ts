@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { ActivityMatchingData } from './activity-matching'
 import type { ActivityHistoryRow } from './activity-history'
 import { safeAppDestination } from './app-destination'
 
@@ -79,6 +80,7 @@ export type ActivityDetail = ActivityHistoryRow & {
   lapImportStatus: string
   fitAvailability: 'AVAILABLE' | 'NOT_CONNECTED' | 'UNSUPPORTED'
   laps: ActivityDetailLap[]
+  matching?: ActivityMatchingData
 }
 export function activityDuration(milliseconds: number | null): string {
   if (milliseconds === null) return '—'

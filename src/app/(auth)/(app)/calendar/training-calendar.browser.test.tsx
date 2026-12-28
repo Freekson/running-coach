@@ -111,6 +111,36 @@ it('supports monthly navigation, empty plan and sparse history without invented 
   expect(host.querySelectorAll('article')).toHaveLength(1)
 })
 
+it.each(['week', 'month'] as const)(
+  'shows pause periods and recorded training in the %s view',
+  async (view) => {
+    await render({
+      data: {
+        ...calendarFixture(view),
+        pausedPlanId: 'paused',
+        pauses: [
+          { startDate: '2026-11-09', endDate: '2026-11-09' },
+          { startDate: '2026-11-11', endDate: null },
+        ],
+      },
+    })
+    expect(
+      host.querySelector('a[href="/training/plan/refresh?planId=paused"]')?.textContent,
+    ).toContain('Resume plan')
+    const days = [...host.querySelectorAll('section')].filter((section) =>
+      section.textContent?.includes('Plan paused'),
+    )
+    expect(days.map((section) => section.querySelector('time')?.dateTime)).toEqual([
+      '2026-11-09',
+      '2026-11-11',
+      '2026-11-12',
+    ])
+    expect(days[0].querySelector('[aria-label="Rest / recovery day"]')).toBeNull()
+    expect(days[1].querySelector('article[data-status="completed"]')).not.toBeNull()
+    expect(days[2].querySelector('a[href="/training/unlinked"]')).not.toBeNull()
+  },
+)
+
 it('recognizes an assessment without claiming there are no scheduled sessions', async () => {
   const data = calendarFixture()
   const workout = data.days.flatMap((day) => day.workouts).find((item) => item.name === 'Easy run')!

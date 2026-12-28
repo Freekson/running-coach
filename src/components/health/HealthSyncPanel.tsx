@@ -5,7 +5,7 @@ import { RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { z } from 'zod'
-import { Button } from '@/components/ui/Button'
+import { Button, ButtonLink } from '@/components/ui/Button'
 import { InlineSkeleton } from '@/components/ui/Skeleton'
 import { EmptyState } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
@@ -81,9 +81,11 @@ function responseFailureMessage(
 export function HealthSyncPanel({
   initial,
   initialImportReady = true,
+  compact = false,
 }: {
   initial: GarminSyncState
   initialImportReady?: boolean
+  compact?: boolean
 }) {
   const router = useRouter()
   const toast = useToast()
@@ -192,6 +194,48 @@ export function HealthSyncPanel({
     } finally {
       setPending(false)
     }
+  }
+
+  if (compact) {
+    const verify =
+      state.status === 'ACTION_REQUIRED' && state.errorCode === 'ACCOUNT_VERIFICATION_REQUIRED'
+    const needsSettings =
+      (!initialImportReady && state.status !== 'NOT_CONNECTED') ||
+      state.status === 'NOT_CONNECTED' ||
+      (state.status === 'ACTION_REQUIRED' && !verify)
+    return (
+      <section className={`${styles.panel} ${styles.compact}`} aria-label="Garmin health sync">
+        <div className={styles.topline} aria-busy={pending}>
+          {needsSettings ? (
+            <ButtonLink href="/settings" variant="secondary">
+              Open Settings
+            </ButtonLink>
+          ) : state.status === 'UNAVAILABLE' ? (
+            <span>Sync unavailable</span>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void sync()}
+              disabled={pending || state.status === 'SYNCING'}
+            >
+              <RefreshCw
+                size={16}
+                strokeWidth={2}
+                className={pending || state.status === 'SYNCING' ? styles.spinning : undefined}
+                aria-hidden="true"
+              />{' '}
+              {verify
+                ? 'Verify & sync'
+                : pending || state.status === 'SYNCING'
+                  ? 'Syncing…'
+                  : 'Sync now'}
+            </Button>
+          )}
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    )
   }
 
   if (!initialImportReady && state.status !== 'NOT_CONNECTED')

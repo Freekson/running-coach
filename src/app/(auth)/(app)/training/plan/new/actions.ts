@@ -16,6 +16,7 @@ import { planUuidSchema } from '@/schemas/plan-content.v1'
 import {
   PlanConflictError,
   PlanStateError,
+  PlanPauseCleanupPendingError,
   TerminalPlanError,
   ExistingApprovedPlanError,
 } from '@/server/plans/transaction'
@@ -51,7 +52,8 @@ async function run<T>(
   } catch (error) {
     if (error instanceof IntervalsPaceConsentRequiredError)
       return { success: false as const, error: error.message, paceConfirmation: error.confirmation }
-    if (error instanceof TerminalPlanError) return { success: false as const, error: error.message }
+    if (error instanceof TerminalPlanError || error instanceof PlanPauseCleanupPendingError)
+      return { success: false as const, error: error.message }
     if (error instanceof GoalFeasibilityError)
       return { success: false as const, error: error.message }
     if (error instanceof AccountUnavailableError)
@@ -74,7 +76,7 @@ async function run<T>(
       return {
         success: false as const,
         error:
-          'The draft or plan changed. Return to step 1, reopen the draft and export a fresh request. Your approved plans are preserved.',
+          'The saved plan changed while this operation was in progress. Return to the plan setup and export a new request if needed. Your approved plans are preserved.',
       }
     if (error instanceof PublicationError)
       return {
@@ -157,6 +159,7 @@ export async function approveWizardPlanAction(command: unknown, text: unknown, p
     if (typeof text !== 'string') throw new PlanStateError()
     const result = await approvePlanImport(owner, command, text, planName)
     if (result.approved) {
+      revalidatePath('/')
       revalidatePath('/calendar')
       revalidatePath('/training')
       revalidatePath('/plans')
@@ -171,6 +174,7 @@ export async function recoverWizardApprovalAction(command: unknown, text: unknow
     if (typeof text !== 'string') throw new PlanStateError()
     const result = await recoverPlanApproval(owner, command, text)
     if (result) {
+      revalidatePath('/')
       revalidatePath('/calendar')
       revalidatePath('/training')
       revalidatePath('/plans')

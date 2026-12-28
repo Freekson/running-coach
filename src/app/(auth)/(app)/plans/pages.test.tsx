@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { unavailableGarminSyncState } from '@/lib/garmin-sync-state'
 vi.mock('server-only', () => ({}))
 vi.mock('@/components/ui/Toast', () => ({ useToast: () => vi.fn() }))
 const mocks = vi.hoisted(() => ({
@@ -10,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   approved: vi.fn(),
   resume: vi.fn(),
   provider: vi.fn(),
+  publication: vi.fn(),
+  trainingSync: vi.fn(),
 }))
 vi.mock('@/server/auth/current-user', () => ({
   getCurrentUser: mocks.user,
@@ -32,6 +35,11 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/server/athlete/profile', () => ({ getMeasurementSystem: async () => 'METRIC' }))
 vi.mock('@/server/plans/overview', () => ({ getPlansOverview: mocks.overview }))
 vi.mock('@/server/provider/vault', () => ({ getProviderConnectionStatus: mocks.provider }))
+vi.mock('@/server/garmin/training-sync', () => ({ getTrainingSyncState: mocks.trainingSync }))
+vi.mock('@/server/plans/publication', async (original) => ({
+  ...(await original<typeof import('@/server/plans/publication')>()),
+  previewRevisionPublication: mocks.publication,
+}))
 vi.mock('@/server/plans/assessment/preplan', async (original) => ({
   ...(await original<typeof import('@/server/plans/assessment/preplan')>()),
   listPrePlanAssessmentStates: async () => [],
@@ -67,6 +75,7 @@ beforeEach(() => {
   mocks.goal.mockResolvedValue(wizardGoal)
   mocks.approved.mockResolvedValue([])
   mocks.provider.mockResolvedValue({ status: 'CONNECTED' })
+  mocks.trainingSync.mockResolvedValue({ ...unavailableGarminSyncState, status: 'IDLE' })
 })
 const legacy = (id = wizardGoal.id) => LegacyPage({ params: Promise.resolve({ id }) })
 
@@ -110,7 +119,7 @@ it('shows current versions, linked goals, lifecycle actions and recoverable stal
   expect(html).not.toContain('Latest version:')
   expect(html).toContain(`/goals/${wizardGoal.id}/edit`)
   expect(html).not.toContain('/training/plan/saved-plan#plan-history')
-  expect(html).toContain('/training/plan/refresh?planId=saved-plan')
+  expect(html).toContain(`aria-label="Plan actions for ${wizardGoal.name}"`)
   expect(html).toContain('Dec 7, 2026')
   expect(html).toContain('Drafts')
   expect(html).not.toContain('Continue draft')
@@ -120,6 +129,8 @@ it('authenticates Plans, loading, wizard and legacy links before any private rea
   for (const load of [PlansPage, PlansLoading, NewPlanPage, legacy])
     await expect(load()).rejects.toThrow('Redirect /sign-in')
   expect(mocks.overview).not.toHaveBeenCalled()
+  expect(mocks.publication).not.toHaveBeenCalled()
+  expect(mocks.trainingSync).not.toHaveBeenCalled()
   expect(mocks.goals).not.toHaveBeenCalled()
   expect(mocks.goal).not.toHaveBeenCalled()
 })
@@ -128,6 +139,8 @@ it.each(['USER', 'ADMIN'])('loads the same owner-scoped overview for %s', async 
   const page = await PlansPage()
   expect(mocks.overview).toHaveBeenCalledWith({ userId: 'different-owner' })
   expect(mocks.provider).toHaveBeenCalledWith({ userId: 'different-owner' }, 'INTERVALS')
+  expect(mocks.trainingSync).toHaveBeenCalledWith({ userId: 'different-owner' })
+  expect(page.props.children.props.trainingSync).toMatchObject({ status: 'IDLE' })
   expect(page.props.children.type).toBe(PlansRoute)
   const html = renderToStaticMarkup(page.props.children)
   expect(html).toContain('No active plans')
@@ -143,6 +156,39 @@ it('has a protected loading state and a safe retry state without exposing storag
   expect(html).toContain('Plans unavailable')
   expect(html).toContain('Try again')
   expect(html).not.toContain('PRIVATE SQL')
+})
+it('uses the owner-scoped review for the status and publish action on the plan card', async () => {
+  const plan = {
+    id: refreshChoice.id,
+    revisionId: refreshChoice.revisionId,
+    status: 'ACTIVE',
+    archived: false,
+    publication: 'partial',
+  }
+  mocks.user.mockResolvedValue({ id: 'other-owner', role: 'ADMIN', email: null })
+  mocks.overview.mockResolvedValue({ assessments: [], plans: [plan], drafts: [] })
+  mocks.publication.mockResolvedValue({
+    changes: [],
+    workouts: [
+      {
+        status: 'SUCCESS',
+        operation: 'CREATE',
+        fromEarlierRevision: false,
+        cancelled: false,
+        unavailableReason: null,
+      },
+    ],
+  })
+
+  const page = await PlansPage()
+
+  expect(mocks.publication).toHaveBeenCalledExactlyOnceWith(
+    { userId: 'other-owner' },
+    { planId: plan.id, expectedRevisionId: plan.revisionId },
+  )
+  expect(page.props.children.props.data.plans).toEqual([
+    { ...plan, hasPublicationChanges: false, publicationStatus: 'Published to Intervals.icu' },
+  ])
 })
 it('uses the canonical Plans wizard with approved plan choices and owner-validated draft goal context', async () => {
   mocks.approved.mockResolvedValue([refreshChoice])

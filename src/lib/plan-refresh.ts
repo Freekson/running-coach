@@ -12,4 +12,6 @@ export type ApprovedPlanChoice = {
   goalName: string
   revisionId: string
   revisionNumber: number
+  paused?: boolean
+  pauseCleanupPending?: boolean
 }

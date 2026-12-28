@@ -87,6 +87,29 @@
 .mobileDate {
   display: none;
 }
+.pauseBand {
+  position: relative;
+  padding: 0.2rem 0.375rem;
+  border-radius: 0.25rem;
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+  white-space: nowrap;
+}
+.pauseBand[data-continues] {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  margin-inline-end: -0.75rem;
+}
+.pauseBand[data-continuation] {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  margin-inline-start: -0.75rem;
+
+  span {
+    visibility: hidden;
+  }
+}
 .session,
 .activity {
   display: grid;
@@ -288,5 +311,13 @@ dialog.workoutDialog > div > div {
   }
   .day {
     min-height: 3.5rem;
+  }
+  .pauseBand:is([data-continues], [data-continuation]) {
+    border-radius: 0.25rem;
+    margin-inline: 0;
+
+    span {
+      visibility: visible;
+    }
   }
 }

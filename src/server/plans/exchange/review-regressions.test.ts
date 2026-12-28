@@ -27,7 +27,6 @@ function midweekRefresh() {
   request.generatedAt = now.toISOString()
   request.athleteLocalDate = '2026-11-18'
   request.allowedDetailWindow = { startDate: '2026-11-19', endDate: '2026-12-16' }
-  request.draft.constraints.sessionsPerWeek = 1
   request.trainingContext = {
     schemaVersion: 1,
     lifecycle: { firstPlanForAthlete: false, firstWorkoutInPlan: false },
@@ -114,9 +113,9 @@ describe('RUN-34 review regressions: consent metadata', () => {
   })
 })
 
-describe('RUN-34 review regressions: weekly refresh capacity', () => {
+describe('RUN-34 review regressions: adaptive refresh scheduling', () => {
   it.each(['completed', 'unknown'] as const)(
-    'counts a retained %s current-week session before adding a future workout',
+    'does not use a retained %s session as a hard weekly frequency limit',
     (outcome) => {
       const { request, response } = midweekRefresh()
       const prior = request.currentApprovedRevision.workouts[0]
@@ -126,23 +125,12 @@ describe('RUN-34 review regressions: weekly refresh capacity', () => {
         prior.activityId = null
       }
       expect(exchangeRequestSchema.safeParse(request).success).toBe(true)
-      const result = responseSchemaForRequest(request).safeParse(response)
-      expect(result.success).toBe(false)
-      if (!result.success)
-        expect(result.error.issues).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              path: ['operations'],
-              message: 'Schedule exceeds sessions per calendar week',
-            }),
-          ]),
-        )
-      expect(() => parsePlanResponseJson(JSON.stringify(response), request)).toThrow(z.ZodError)
+      expect(responseSchemaForRequest(request).safeParse(response).success).toBe(true)
+      expect(() => parsePlanResponseJson(JSON.stringify(response), request)).not.toThrow()
     },
   )
   it('counts a completed commitment linked to a sampled Activity exactly once', () => {
     const { request, response } = midweekRefresh()
-    request.draft.constraints.sessionsPerWeek = 2
     expect(request.currentApprovedRevision.workouts[0].activityId).toBe(
       request.trainingContext.recentRunSamples[0].activityId,
     )

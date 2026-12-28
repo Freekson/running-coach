@@ -11,8 +11,6 @@ const messages = {
     'Your running background changed in another session. Reload the page to use the latest information, then prepare the request again.',
   start_date:
     'The workout start date is in the past in your plan timezone. Return to Goal & Schedule and choose today or a later date.',
-  refresh_start_date:
-    'An update can change future workouts only. Return to Goal & Schedule and choose tomorrow or a later start date.',
   window_length: 'Choose a workout window of 14–28 days in Goal & Schedule.',
   strategy_start:
     'The workout window starts before your overall training schedule. Return to Goal & Schedule and check both start dates.',
@@ -59,7 +57,7 @@ export function exportValidationMessage(error: z.ZodError): string {
     path[0] === 'timezone' ||
     (path[0] === 'draft' && path[1] === 'constraints')
   )
-    return 'Check your training schedule: choose 1–7 sessions per week, enough available weekdays and a valid session duration.'
+    return 'Check your training schedule: choose one or more available weekdays and a valid timezone.'
   if (path[0] === 'trainingContext')
     return 'Saved training data could not be validated for export. Your goal and schedule have not changed. Try preparing the request again; if this persists, report this training-data error.'
   if (path[0] === 'goal')

@@ -113,12 +113,14 @@ export async function approvePlanImport(
     )
       throw new PlanConflictError()
     const { content } = buildImportProposal(
-      (base?.workouts ?? []).map((row) => ({
-        ...row,
-        ...(base && skippedWorkoutIds(base.snapshot).includes(row.workoutId)
-          ? { skipped: true }
-          : {}),
-      })),
+      (base?.workouts ?? [])
+        .filter((row) => !row.workout.removedByPause)
+        .map((row) => ({
+          ...row,
+          ...(base && skippedWorkoutIds(base.snapshot).includes(row.workoutId)
+            ? { skipped: true }
+            : {}),
+        })),
       response,
       constraintsFromDraft(draft),
       new Date(),

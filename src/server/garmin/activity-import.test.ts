@@ -721,6 +721,7 @@ describe('bounded Garmin activity import', () => {
         sourceObservedAt: observedAt,
         fitCheckedAt: observedAt,
         garminAccountId: '123456',
+        automaticMatching: true,
         beforeWrite: expect.any(Function),
       },
     )

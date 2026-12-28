@@ -10,6 +10,9 @@ import {
 } from '@/server/authorization/ownership'
 import { deleteDraftSchema, endPlanSchema, planCleanupSchema } from '@/lib/plan-lifecycle'
 import { healthLocalDay } from '@/lib/health-history'
+import { planSnapshotSchema } from '@/lib/plan-snapshot'
+import { workoutCompletionAt } from './completion'
+import { closePlanPause, pauseDate } from './pause-period'
 import {
   planTransaction,
   PlanConflictError,
@@ -60,16 +63,19 @@ export async function endTrainingPlan(owner: OwnerContext, input: unknown, now =
   const command = endPlanSchema.parse(input)
   return planTransaction(async (tx) => {
     await reconcilePlanCompletion(tx, owner, command.planId, now)
-    const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, command.planId) })
+    const plan = await tx.trainingPlan.findFirst({
+      where: ownedIdWhere(owner, command.planId),
+      include: { currentRevision: true },
+    })
     if (!plan) throw new OwnedResourceNotFoundError()
     if (plan.currentRevisionId !== command.expectedRevisionId) throw new PlanConflictError()
     if (plan.status === command.status) return { changed: false }
-    if (plan.status !== 'ACTIVE') throw new TerminalPlanError()
+    if (plan.status !== 'ACTIVE' && plan.status !== 'PAUSED') throw new TerminalPlanError()
     const changed = await tx.trainingPlan.updateMany({
       where: ownedWhere(owner, {
         id: plan.id,
         currentRevisionId: command.expectedRevisionId,
-        status: 'ACTIVE' as const,
+        status: plan.status,
       }),
       data: {
         status: 'CANCELED',
@@ -79,7 +85,65 @@ export async function endTrainingPlan(owner: OwnerContext, input: unknown, now =
       },
     })
     if (changed.count !== 1) throw new PlanConflictError()
+    if (plan.status === 'PAUSED')
+      await closePlanPause(
+        tx,
+        owner,
+        plan.id,
+        now,
+        planSnapshotSchema.parse(plan.currentRevision?.snapshot).constraints.timezone,
+      )
     return { changed: true }
+  })
+}
+
+export async function pauseTrainingPlan(owner: OwnerContext, input: unknown, now = new Date()) {
+  const userId = ownerId(owner)
+  const command = planCleanupSchema.parse(input)
+  return planTransaction(async (tx) => {
+    await reconcilePlanCompletion(tx, owner, command.planId, now)
+    const plan = await tx.trainingPlan.findFirst({
+      where: ownedIdWhere(owner, command.planId),
+      include: { currentRevision: { include: { workouts: { include: { workout: true } } } } },
+    })
+    if (!plan) throw new OwnedResourceNotFoundError()
+    if (plan.currentRevision?.id !== command.expectedRevisionId) throw new PlanConflictError()
+    if (plan.status === 'PAUSED') return
+    if (plan.status !== 'ACTIVE') throw new TerminalPlanError()
+    const { timezone } = planSnapshotSchema.parse(plan.currentRevision.snapshot).constraints
+    await tx.trainingPlan.update({
+      where: ownedIdWhere(owner, plan.id),
+      data: {
+        status: 'PAUSED',
+        remoteCleanupRequested: true,
+        remoteCleanupFinishedAt: null,
+        remoteCleanupErrorCode: null,
+      },
+    })
+    await tx.planPause.create({
+      data: { userId, planId: plan.id, startDate: pauseDate(now, timezone), startedAt: now },
+    })
+    const removed = plan.currentRevision.workouts.filter(
+      (row) =>
+        !workoutCompletionAt(row.workout) && row.scheduledDate >= pauseDate(now, row.timezone),
+    )
+    if (removed.length)
+      await tx.plannedWorkout.updateMany({
+        where: ownedWhere(owner, {
+          planId: plan.id,
+          id: { in: removed.map((row) => row.workoutId) },
+        }),
+        data: { removedByPause: true },
+      })
+    await tx.planDraft.updateMany({
+      where: ownedWhere(owner, { planId: plan.id, state: { not: 'APPROVED' } }),
+      data: {
+        state: 'DRAFT',
+        validatedGoalUpdatedAt: null,
+        approvalReceiptHash: null,
+        version: { increment: 1 },
+      },
+    })
   })
 }
 
@@ -89,24 +153,30 @@ const cleanupPublication = createIntervalsPublicationService(readTerminalCleanup
 export async function cleanupEndedPlan(owner: OwnerContext, input: unknown, now = new Date()) {
   ownerId(owner)
   const command = planCleanupSchema.parse(input)
-  const rows = await planTransaction(async (tx) => {
+  const cleanup = await planTransaction(async (tx) => {
     const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, command.planId) })
     if (!plan) throw new OwnedResourceNotFoundError()
     if (plan.status === 'ACTIVE' || plan.currentRevisionId !== command.expectedRevisionId)
       throw new PlanConflictError()
+    if (plan.status === 'PAUSED' && plan.remoteCleanupFinishedAt) return null
     await tx.trainingPlan.update({
       where: ownedIdWhere(owner, plan.id),
       data: { remoteCleanupRequested: true, remoteCleanupFinishedAt: null },
     })
     const members = await tx.planRevisionWorkout.findMany({
-      where: ownedWhere(owner, { planId: plan.id, revisionId: command.expectedRevisionId }),
+      where: ownedWhere(owner, {
+        planId: plan.id,
+        revisionId: command.expectedRevisionId,
+        ...(plan.status === 'PAUSED' ? { workout: { removedByPause: true } } : {}),
+      }),
       include: { workout: true },
     })
-    return members
+    return { status: plan.status, rows: members }
   })
+  if (!cleanup) return { finished: true }
   const prisma = await getPrismaClient()
   let errorCode: string | null = null
-  for (const row of rows) {
+  for (const row of cleanup.rows) {
     try {
       let receipt = await prisma.workoutPublication.findUnique({
         where: {
@@ -118,6 +188,15 @@ export async function cleanupEndedPlan(owner: OwnerContext, input: unknown, now 
         },
       })
       if (!receipt) continue
+      if (
+        row.workout.removedByPause &&
+        !receipt.pendingWrite &&
+        !receipt.leaseToken &&
+        receipt.status !== 'RUNNING' &&
+        !receipt.remoteEventId &&
+        !receipt.lastConfirmedPayload
+      )
+        continue
       if (receipt.pendingWrite || receipt.leaseToken || receipt.status === 'RUNNING') {
         const recovered = await cleanupPublication.dispatch(owner, {
           publicationId: receipt.id,
@@ -132,10 +211,11 @@ export async function cleanupEndedPlan(owner: OwnerContext, input: unknown, now 
         })
       }
       if (
-        row.workout.completedAt ||
-        row.workout.lockedAt ||
-        row.scheduledDate.toISOString().slice(0, 10) <=
-          healthLocalDay(now.toISOString(), row.timezone)
+        workoutCompletionAt(row.workout) ||
+        (!row.workout.removedByPause &&
+          (row.workout.lockedAt ||
+            row.scheduledDate.toISOString().slice(0, 10) <=
+              healthLocalDay(now.toISOString(), row.timezone)))
       )
         continue
       const queued = await cleanupPublication.queue(owner, {
@@ -153,9 +233,18 @@ export async function cleanupEndedPlan(owner: OwnerContext, input: unknown, now 
       errorCode = 'RECOVERY_REQUIRED'
     }
   }
-  await prisma.trainingPlan.update({
-    where: ownedIdWhere(owner, command.planId),
+  const saved = await prisma.trainingPlan.updateMany({
+    where: ownedWhere(owner, {
+      id: command.planId,
+      status: cleanup.status,
+      currentRevisionId: command.expectedRevisionId,
+      ...(cleanup.status === 'PAUSED' ? { remoteCleanupFinishedAt: null } : {}),
+    }),
     data: { remoteCleanupErrorCode: errorCode, remoteCleanupFinishedAt: errorCode ? null : now },
   })
-  return { finished: errorCode === null }
+  if (saved.count === 1) return { finished: errorCode === null }
+  const current = await prisma.trainingPlan.findFirst({
+    where: ownedIdWhere(owner, command.planId),
+  })
+  return { finished: !!current?.remoteCleanupFinishedAt }
 }

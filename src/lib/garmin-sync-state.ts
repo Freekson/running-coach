@@ -25,3 +25,14 @@ export const garminSyncStateSchema = z.strictObject({
 })
 
 export type GarminSyncState = z.infer<typeof garminSyncStateSchema>
+
+export const unavailableGarminSyncState: GarminSyncState = {
+  status: 'UNAVAILABLE',
+  lastAttemptAt: null,
+  lastSuccessAt: null,
+  nextAttemptAt: null,
+  window: null,
+  nextDate: null,
+  processed: 0,
+  errorCode: null,
+}

@@ -20,6 +20,7 @@ import {
 } from '@/server/plans/revisions'
 import { rescheduleCalendarWorkout, getTrainingCalendar } from '@/server/plans/calendar'
 import { PlanConflictError } from '@/server/plans/transaction'
+import { cleanupEndedPlan, pauseTrainingPlan } from '@/server/plans/lifecycle'
 import { contentFixture, constraintsFixture } from '@/server/plans/fixtures'
 import { projectCommitment } from '@/server/plans/exchange/refresh-context'
 import { workoutCompletionAt } from '@/server/plans/completion'
@@ -28,7 +29,13 @@ import { seedRecordedAssessment } from '@/server/plans/assessment/preplan.integr
 import { disconnectProvider, deleteAllImportedGarminData } from '@/server/provider/vault'
 import { canonicalActivitySchema } from './normalization'
 import { importCanonicalActivity } from './import'
-import { ActivityMatchError, getActivityMatching, linkActivity, unlinkActivity } from './matching'
+import {
+  ActivityMatchError,
+  chooseActivityMatch,
+  getActivityMatching,
+  linkActivity,
+  unlinkActivity,
+} from './matching'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true }))
@@ -146,6 +153,59 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
   async function activity(input = payload()) {
     return importCanonicalActivity(owner, input, { garminAccountId: testGarminAccountId(owner) })
   }
+
+  it('does not attach an activity recorded during a pause to a new same-day workout', async () => {
+    const { revision, content } = await approve()
+    const pause = { planId: revision.planId, expectedRevisionId: revision.id, confirm: true }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2090-01-04T16:00:00Z'))
+      await pauseTrainingPlan(owner, pause)
+      expect(await cleanupEndedPlan(owner, pause)).toEqual({ finished: true })
+      vi.setSystemTime(new Date('2090-01-05T02:00:00Z'))
+      const draft = await createPlanRefreshDraft(owner, {
+        planId: revision.planId,
+        baseRevisionId: revision.id,
+      })
+      const workout = { ...content.workouts[0], workoutId: randomUUID() }
+      const generated = await saveGeneratedPlan(
+        owner,
+        { draftId: draft.id, expectedVersion: draft.version },
+        {
+          ...content,
+          detailWindow: { startDate: '2090-01-05', endDate: '2090-01-18' },
+          workouts: [workout],
+        },
+      )
+      const valid = await validateGeneratedPlan(owner, {
+        draftId: draft.id,
+        expectedVersion: generated.version,
+      })
+      await approvePlanDraft(owner, {
+        draftId: draft.id,
+        expectedVersion: valid.version,
+        expectedRevisionId: revision.id,
+        approve: true,
+      })
+      vi.setSystemTime(new Date('2090-01-05T06:00:00Z'))
+      const importWithMatching = (input: ReturnType<typeof payload>) =>
+        importCanonicalActivity(owner, input, {
+          garminAccountId: testGarminAccountId(owner),
+          automaticMatching: true,
+        })
+      const during = await importWithMatching(payload())
+      expect(await getActivityMatching(owner, { activityId: during.id })).toMatchObject({
+        candidates: [],
+        linked: null,
+      })
+      const after = await importWithMatching({ ...payload(), startedAt: '2090-01-05T05:00:00Z' })
+      expect(await getActivityMatching(owner, { activityId: after.id })).toMatchObject({
+        linked: { workoutId: workout.workoutId },
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 30_000)
   async function assessmentGoal() {
     return prisma.goal.create({
       data: {
@@ -235,20 +295,49 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
         .find((w) => w.id === approved.content.workouts[0].workoutId)?.status,
     ).toBe('completed')
   })
+  it('automatically links one unambiguous match during the Garmin import workflow', async () => {
+    const content = contentFixture()
+    content.workouts.push({
+      ...content.workouts[0],
+      workoutId: randomUUID(),
+      scheduledDate: '2090-01-10',
+    })
+    const approved = await approve(content)
+    const saved = await importCanonicalActivity(owner, payload(), {
+      garminAccountId: testGarminAccountId(owner),
+      automaticMatching: true,
+    })
+    const data = await read(saved.id)
+    expect(data.suggestionWorkoutId).toBeNull()
+    expect(data.linked?.workoutId).toBe(approved.content.workouts[0].workoutId)
+    expect(
+      await prisma.plannedWorkout.findUnique({
+        where: { id: approved.content.workouts[0].workoutId },
+        select: { completionFromActivity: true, completedActivityId: true },
+      }),
+    ).toEqual({ completionFromActivity: true, completedActivityId: saved.id })
+  })
   it('leaves multiple plausible candidates unlinked regardless of metric rankings, allowing explicit correction', async () => {
     const content = contentFixture()
     content.workouts.push({ ...content.workouts[0], workoutId: randomUUID() })
-    const approved = await approve(content),
-      a = await activity()
+    const approved = await approve(content)
+    const a = await importCanonicalActivity(owner, payload(), {
+      garminAccountId: testGarminAccountId(owner),
+      automaticMatching: true,
+    })
     expect(await read(a.id)).toMatchObject({
       ambiguous: true,
       suggestionWorkoutId: null,
       linked: null,
     })
-    await linkActivity(owner, command(a.id, approved, 1))
+    await chooseActivityMatch(owner, command(a.id, approved, 1))
     const old = await prisma.plannedWorkout.findUniqueOrThrow({
       where: { id: content.workouts[1].workoutId },
     })
+    await expect(chooseActivityMatch(owner, command(a.id, approved, 0, old.id))).rejects.toThrow(
+      'This activity is already matched to a planned session.',
+    )
+    expect((await read(a.id)).linked?.workoutId).toBe(old.id)
     await linkActivity(owner, command(a.id, approved, 0, old.id))
     expect((await read(a.id)).linked?.workoutId).toBe(content.workouts[0].workoutId)
     expect(await prisma.plannedWorkout.findUnique({ where: { id: old.id } })).toMatchObject({
@@ -287,24 +376,31 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
         .filter((w) => w.planId === approved.revision.planId && w.status === 'completed'),
     ).toHaveLength(0)
   })
-  it('supports manual overrides for nearby dates and sparse activities without inventing metrics', async () => {
+  it('excludes nearby future sessions and incompatible same-day sessions from the picker', async () => {
     const content = contentFixture()
-    content.workouts[0].scheduledDate = '2090-01-10'
+    content.workouts.push({
+      ...content.workouts[0],
+      workoutId: randomUUID(),
+      scheduledDate: '2090-01-10',
+    })
     const approved = await approve(content)
-    const input = payload()
-    input.totalMs = null
-    input.distanceMeters = null
-    input.laps = null
-    const a = await activity(input)
-    const data = await read(a.id)
-    expect(data.suggestionWorkoutId).toBeNull()
-    expect(data.actual.paceSecondsPerKm).toBeNull()
-    expect(data.laps).toEqual([])
-    expect(
-      (await getActivityMatching(owner, { activityId: a.id, date: '2090-02-10' })).candidates,
-    ).toHaveLength(0)
-    await linkActivity(owner, command(a.id, approved))
-    expect((await read(a.id)).linked?.comparison?.date).toBe('2090-01-10')
+    const matching = await activity()
+    const mismatched = await activity({ ...payload(), totalMs: 600000 })
+    expect((await read(matching.id)).candidates.map((w) => w.workoutId)).toEqual([
+      content.workouts[0].workoutId,
+    ])
+    expect((await read(mismatched.id)).candidates).toHaveLength(0)
+    await expect(chooseActivityMatch(other, command(matching.id, approved))).rejects.toBeInstanceOf(
+      OwnedResourceNotFoundError,
+    )
+    await expect(chooseActivityMatch(owner, command(matching.id, approved, 1))).rejects.toThrow(
+      'Choose a session on the same day that matches this activity.',
+    )
+    await expect(chooseActivityMatch(owner, command(mismatched.id, approved))).rejects.toThrow(
+      'Choose a session on the same day that matches this activity.',
+    )
+    expect((await read(matching.id)).linked).toBeNull()
+    expect((await read(mismatched.id)).linked).toBeNull()
   })
   it('rejects another USER/ADMIN owner, missing activity, wrong nested workout and forged contexts', async () => {
     const approved = await approve(),
@@ -499,6 +595,47 @@ describe.skipIf(!enabled)('RUN-42 matching on PostgreSQL', () => {
       ActivityMatchError,
     )
     await expect(linkActivity(other, command(a.id, approved))).rejects.toThrow()
+  })
+
+  it('keeps the Garmin reimport when its only matching workout cannot use an assessment activity', async () => {
+    const approved = await approve()
+    const raw = payload()
+    const saved = await activity(raw)
+    const setup = await prisma.planSetup.create({
+      data: { userId: owner.userId, goalId: (await assessmentGoal()).id },
+    })
+    const assessment = await prisma.goalAssessment.create({
+      data: {
+        userId: owner.userId,
+        setupId: setup.id,
+        policyVersion: 'initial-assessment-v2',
+        status: 'READY_TO_PLAN',
+        scheduledDate: new Date('2090-01-04'),
+        timezone: 'UTC',
+        definition: approved.content.workouts[0].definition,
+        activityId: saved.id,
+      },
+    })
+
+    await expect(
+      importCanonicalActivity(
+        owner,
+        { ...raw, avgHrBpm: 144 },
+        {
+          garminAccountId: testGarminAccountId(owner),
+          automaticMatching: true,
+        },
+      ),
+    ).resolves.toMatchObject({ id: saved.id })
+    expect(await prisma.activity.findUniqueOrThrow({ where: { id: saved.id } })).toMatchObject({
+      avgHrBpm: 144,
+    })
+    expect(
+      await prisma.goalAssessment.findUniqueOrThrow({ where: { id: assessment.id } }),
+    ).toMatchObject({
+      activityId: saved.id,
+    })
+    expect((await read(saved.id)).linked).toBeNull()
   })
   it('serializes concurrent assessment and planned-workout links for the same activity', async () => {
     const approved = await approve(),

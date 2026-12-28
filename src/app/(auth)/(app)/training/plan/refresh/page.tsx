@@ -4,13 +4,16 @@ import { getOwnerContext } from '@/server/authorization/ownership'
 import { listGoals } from '@/server/goals/goals'
 import { readGoalFeasibilityContext } from '@/server/goals/feasibility'
 import { listApprovedPlans } from '@/server/plans/refresh'
-import { readPlanDraftResume } from '@/server/plans/exchange/resume'
+import { readPausedPlanDraft, readPlanDraftResume } from '@/server/plans/exchange/resume'
 import { AccountUnavailable } from '../../../account-unavailable'
 import { getAppUser } from '../../../access'
 import { AppShell } from '../../../app-shell'
 import { PlanWizardRoute } from '../new/plan-wizard-route'
 import { UpdatePlanSelection } from './update-plan-selection'
 import { DraftUnavailable } from '../new/draft-unavailable'
+import { Card } from '@/components/ui/Card'
+import { ButtonLink } from '@/components/ui/Button'
+import styles from '../plan-detail.module.scss'
 
 export default async function RefreshPlanPage({
   searchParams,
@@ -36,16 +39,30 @@ export default async function RefreshPlanPage({
       ? goals.value.find((goal) => goal.id === selected?.goalId && !goal.archived)
       : undefined
   const [resume] = await Promise.allSettled([
-    query.draftId === undefined
+    selected?.pauseCleanupPending
       ? Promise.resolve(undefined)
-      : readPlanDraftResume(owner, { draftId: query.draftId, goalId: selected?.goalId, planId }),
+      : query.draftId !== undefined
+        ? readPlanDraftResume(owner, { draftId: query.draftId, goalId: selected?.goalId, planId })
+        : selected?.paused
+          ? readPausedPlanDraft(owner, selected)
+          : Promise.resolve(undefined),
   ])
   return (
     <AppShell
       user={user}
       measurementSystem={measurement.status === 'fulfilled' ? measurement.value : 'METRIC'}
     >
-      {resume.status === 'rejected' ? (
+      {selected?.pauseCleanupPending ? (
+        <main className={styles.screen}>
+          <h1>Resume training plan</h1>
+          <Card className={styles.card}>
+            <p>
+              Confirm removal of the previous workouts from Intervals.icu before resuming this plan.
+            </p>
+            <ButtonLink href="/plans">Back to Plans</ButtonLink>
+          </Card>
+        </main>
+      ) : resume.status === 'rejected' ? (
         <DraftUnavailable
           ownerId={user.id}
           draftId={typeof query.draftId === 'string' ? query.draftId : undefined}

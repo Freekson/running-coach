@@ -116,6 +116,13 @@ beforeEach(() => {
         scheduledDate: new Date('2026-11-16T00:00:00Z'),
         timezone: 'Pacific/Honolulu',
         cancelled: false,
+        workout: {
+          completedAt: null,
+          completedActivityId: null,
+          completionAt: null,
+          completionFromActivity: false,
+          removedByPause: false,
+        },
         definition: {
           schemaVersion: 1,
           name: 'Historical easy run',
@@ -177,10 +184,9 @@ it('uses a protected plan form skeleton without loading private draft data', asy
   const html = renderToStaticMarkup(page.props.children)
   expect(html).toContain('data-plan-wizard-skeleton')
   expect(html).toContain('aria-busy="true"')
-  expect(html).toContain('Loading your plan draft')
-  expect(html).toContain('Create training plan')
-  expect(html).toContain('Focus &amp; schedule')
-  expect(html).toContain('Preparing your plan')
+  expect(html).toContain('button__spinner')
+  expect(html).not.toContain('Loading your plan draft')
+  expect(html).not.toContain('Preparing your plan')
   expect(html).not.toContain('data-skeleton-field')
   expect(html).not.toContain('data-skeleton-weekday')
   expect(mocks.goals).not.toHaveBeenCalled()
@@ -189,9 +195,8 @@ it('uses a protected plan form skeleton without loading private draft data', asy
 it('labels the refresh loading page correctly without reading a plan', async () => {
   const page = await RefreshLoading()
   const html = renderToStaticMarkup(page.props.children)
-  expect(html).toContain('Update training plan')
-  expect(html).toContain('Plan &amp; window')
-  expect(html).not.toContain('Create training plan')
+  expect(html).toContain('data-plan-wizard-skeleton')
+  expect(html).toContain('button__spinner')
   expect(mocks.plan).not.toHaveBeenCalled()
 })
 it('uses a protected calendar skeleton for revision history without reading a revision', async () => {
@@ -252,7 +257,7 @@ it('keeps unavailable storage details out of refresh and history error screens',
   expect(saved).toContain('plan or version is unavailable')
   expect(refresh + saved).not.toContain('PRIVATE SQL')
 })
-it('reads the exact owned historical revision and offers a recoverable snapshot', async () => {
+it('reads the exact owned revision and shows its saved workouts', async () => {
   const page = await history()
   expect(mocks.revision).toHaveBeenCalledWith(
     { userId: 'owner' },
@@ -260,7 +265,7 @@ it('reads the exact owned historical revision and offers a recoverable snapshot'
     refreshChoice.revisionId,
   )
   const html = renderToStaticMarkup(page.props.children)
-  expect(html).toContain('Download plan')
+  expect(html).not.toContain('Download plan')
   expect(html).not.toContain('Original approved snapshot JSON')
   expect(html).not.toContain('<textarea')
   expect(html).toContain('role="radiogroup"')
@@ -288,10 +293,9 @@ it('selects the exact immutable version and only offers publication for the curr
   expect(historical.data.revision.id).toBe(refreshChoice.revisionId)
   expect(historical.data.currentRevisionId).toBe(currentId)
   expect(historical.publication).toBeUndefined()
-  expect(historical.data.revision.workouts[0].timezone).toBe('Pacific/Honolulu')
-  expect(JSON.parse(historical.data.revision.downloadJson)).toMatchObject({
-    revisionId: refreshChoice.revisionId,
-    revisionNumber: 1,
+  expect(historical.data.revision).toMatchObject({
+    id: refreshChoice.revisionId,
+    number: 1,
     workouts: [{ workoutId: 'historical-session', timezone: 'Pacific/Honolulu' }],
   })
   mocks.plan.mockResolvedValue({
@@ -303,7 +307,7 @@ it('selects the exact immutable version and only offers publication for the curr
   const readOnly = (await history()).props.children.props
   expect(readOnly.data.canUpdate).toBe(false)
   expect(readOnly.publication).toBeUndefined()
-  expect(readOnly.data.revision.downloadJson).toBe(historical.data.revision.downloadJson)
+  expect(readOnly.data.revision.workouts).toEqual(historical.data.revision.workouts)
 })
 
 it('denies another owner and malformed version selection without falling back to a different snapshot', async () => {
@@ -339,6 +343,6 @@ it.each(['CANCELED', 'COMPLETED'])(
     expect(screen.data.canUpdate).toBe(false)
     expect(screen.data.outcome).toBe(status === 'COMPLETED' ? 'Completed' : 'Canceled')
     expect(screen.publication).toBeUndefined()
-    expect(screen.data.revision.downloadJson).toContain(refreshChoice.revisionId)
+    expect(screen.data.revision.id).toBe(refreshChoice.revisionId)
   },
 )

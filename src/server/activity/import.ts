@@ -13,6 +13,7 @@ import { ownerId, type OwnerContext } from '@/server/authorization/ownership'
 import { getPrismaClient } from '@/server/db/client'
 import { activityReadScope } from './visibility'
 import { recordedActivitySurface } from './surface'
+import { autoMatchImportedActivity } from './matching'
 
 export class InvalidActivityImportError extends Error {
   constructor() {
@@ -259,6 +260,7 @@ export async function importCanonicalActivity(
     fitCheckedAt?: Date
     garminAccountId?: string
     summaryOnly?: boolean
+    automaticMatching?: boolean
     beforeWrite?: (tx: Prisma.TransactionClient) => Promise<void>
   } = {},
 ): Promise<{ id: string; lapImportStatus: LapImportStatus }> {
@@ -421,6 +423,8 @@ export async function importCanonicalActivity(
               })
             }
           }
+          if (activity.source.provider === 'GARMIN' && options.automaticMatching)
+            await autoMatchImportedActivity(tx, owner, saved.id)
           return { id: saved.id, lapImportStatus }
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },

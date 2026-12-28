@@ -27,6 +27,7 @@ vi.mock('../transaction', async (original) => ({
 }))
 import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorization/ownership'
 import { openPlanExport } from './export'
+import { refreshFixture } from './fixtures'
 
 const owner = getOwnerContext({ id: 'owner-a', role: 'USER', email: null })
 const other = getOwnerContext({ id: 'owner-b', role: 'ADMIN', email: null })
@@ -34,11 +35,12 @@ const goalId = '00000000-0000-4000-8000-000000000001'
 const tx = {
   $queryRaw: vi.fn(),
   trainingPlan: { findFirst: vi.fn() },
+  planRevision: { findFirst: vi.fn() },
   goal: { findFirst: vi.fn() },
   athleteProfile: { findUnique: vi.fn() },
   goalAssessment: { findFirst: vi.fn() },
   planSetup: { findFirst: vi.fn(), update: vi.fn() },
-  planDraft: { findFirst: vi.fn(), create: vi.fn() },
+  planDraft: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
 }
 beforeEach(() => {
   vi.clearAllMocks()
@@ -129,7 +131,7 @@ it('prevents a second active plan even when the client requests a new plan', asy
       where: {
         userId: owner.userId,
         OR: [
-          { status: 'ACTIVE' },
+          { status: { in: ['ACTIVE', 'PAUSED'] } },
           { status: 'CANCELED', remoteCleanupRequested: true, remoteCleanupFinishedAt: null },
         ],
       },
@@ -139,5 +141,46 @@ it('prevents a second active plan even when the client requests a new plan', asy
   await expect(
     openPlanExport(owner, { goalId }, { initialOnly: true, preventDuplicate: false }),
   ).rejects.toThrow('already have an active plan')
+  expect(tx.planDraft.create).not.toHaveBeenCalled()
+})
+
+it('reuses an update draft with edited constraints instead of creating a second one', async () => {
+  const fixture = refreshFixture(owner)
+  if (fixture.mode !== 'refresh') throw new Error('Expected refresh fixture')
+  const { currentApprovedRevision: revision } = fixture
+  const edited = {
+    id: goalId,
+    userId: owner.userId,
+    goalId,
+    planId: revision.planId,
+    baseRevisionId: revision.revisionId,
+    state: 'DRAFT',
+    version: 3,
+    ...fixture.draft.constraints,
+    availableWeekdays: [1, 3, 6],
+    startDate: new Date(fixture.draft.constraints.startDate!),
+    eventDate: null,
+  }
+  tx.trainingPlan.findFirst.mockResolvedValue({
+    id: revision.planId,
+    status: 'ACTIVE',
+    currentRevisionId: revision.revisionId,
+  })
+  tx.planRevision.findFirst.mockResolvedValue({
+    id: revision.revisionId,
+    revisionNumber: revision.revisionNumber,
+    snapshot: { ...revision, constraints: fixture.draft.constraints },
+  })
+  tx.planDraft.findFirst.mockResolvedValue(edited)
+
+  const setup = await openPlanExport(
+    owner,
+    { goalId, browserTimezone: 'Asia/Tokyo' },
+    { planId: revision.planId, expectedRevisionId: revision.revisionId },
+  )
+
+  expect(setup.draftId).toBe(edited.id)
+  expect(setup.version).toBe(edited.version)
+  expect(setup.constraints.availableWeekdays).toEqual(edited.availableWeekdays)
   expect(tx.planDraft.create).not.toHaveBeenCalled()
 })

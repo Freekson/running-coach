@@ -19,7 +19,6 @@ export const historyFixture: PlanHistoryData = {
     constraints: { ...wizardSetup.constraints, timezone: 'Asia/Tokyo' },
     workouts: initial.workouts,
     today: initial.detailWindow.startDate,
-    downloadJson: JSON.stringify({ revisionId: currentVersionId, revisionNumber: 2, ...initial }),
   },
 }
 const oldWorkouts = historyFixture.revision.workouts.map((workout) => ({
@@ -33,11 +32,5 @@ export const historicalFixture: PlanHistoryData = {
     id: oldVersionId,
     number: 1,
     workouts: oldWorkouts,
-    downloadJson: JSON.stringify({
-      revisionId: oldVersionId,
-      revisionNumber: 1,
-      ...initial,
-      workouts: oldWorkouts,
-    }),
   },
 }

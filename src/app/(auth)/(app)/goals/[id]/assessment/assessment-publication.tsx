@@ -32,7 +32,6 @@ export function AssessmentPublication({
       onChooseDate={() => {
         requestAnimationFrame(() => document.getElementById('assessment-date')?.focus())
       }}
-      workoutDetailHref="/calendar"
       onPreview={previewAssessmentPublicationAction}
       onSend={sendAssessmentPublicationAction}
     />

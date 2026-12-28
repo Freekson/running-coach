@@ -1,5 +1,6 @@
 import type { ActivityHistoryRow } from './activity-history'
 import { addHealthDays, healthLocalDay } from './health-history'
+import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 
 export type DashboardWeek = {
   start: string
@@ -12,6 +13,16 @@ export type DashboardWeek = {
   missingDuration: boolean
 }
 export type DashboardActivityOverview = { weeks: DashboardWeek[]; timezone: string }
+export type DashboardNextWorkout = {
+  id: string
+  planId: string
+  planName: string
+  name: string
+  sport: string
+  date: string
+  timezone: string
+  definition: WorkoutDefinition
+}
 
 export function dashboardWeekStart(date: string): string {
   const weekday = new Date(`${date}T12:00:00Z`).getUTCDay()

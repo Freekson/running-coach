@@ -24,3 +24,14 @@
   display: grid;
   gap: 1rem;
 }
+.pauseNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--action-gap);
+  flex-wrap: wrap;
+
+  p {
+    margin: 0;
+  }
+}

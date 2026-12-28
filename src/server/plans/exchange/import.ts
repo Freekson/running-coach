@@ -12,8 +12,14 @@ import {
   OwnedResourceNotFoundError,
   type OwnerContext,
 } from '@/server/authorization/ownership'
-import { constraintsFromDraft, PlanValidationError } from '../content'
-import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from '../transaction'
+import { constraintsFromDraft, exchangeConstraintsFromDraft, PlanValidationError } from '../content'
+import {
+  planTransaction,
+  requireDraft,
+  PlanConflictError,
+  PlanStateError,
+  type PlanConflictReason,
+} from '../transaction'
 import { assertExchangeCurrent } from './package'
 import {
   currentExchangeGoal,
@@ -49,6 +55,10 @@ import {
   assertRequiredAssessment,
 } from '../assessment/skipped-publication'
 
+function exchangeConflict(reason: PlanConflictReason): never {
+  throw new PlanConflictError(undefined, reason)
+}
+
 /** One serializable read view. Validation never writes drafts, revisions, outboxes or provider state. */
 export async function previewPlanImport(
   owner: OwnerContext,
@@ -75,15 +85,15 @@ export async function previewPlanImport(
         orderBy: { issuanceSequence: 'desc' },
         select: { id: true },
       })
-      if (latest?.id !== issued.id) throw new PlanConflictError()
+      if (latest?.id !== issued.id) exchangeConflict('request')
       const request = exchangeRequestSchema.parse(issued.snapshot)
       if (
         request.mode === 'refresh' &&
         request.currentApprovedRevision.narrativePolicy !== 'withheld'
       )
-        throw new PlanConflictError()
+        exchangeConflict('revision')
       const draft = await requireDraft(tx, owner, input.draftId)
-      if (draft.goalId !== input.goalId || draft.state === 'APPROVED') throw new PlanConflictError()
+      if (draft.goalId !== input.goalId || draft.state === 'APPROVED') exchangeConflict('draft')
       if (!draft.baseRevisionId) await assertAssessmentResolved(tx, owner, draft.goalId)
       const goal = input.goalId
         ? await tx.goal.findFirst({
@@ -91,7 +101,7 @@ export async function previewPlanImport(
           })
         : null
       if (input.goalId && !goal) throw new OwnedResourceNotFoundError()
-      if (!goal && request.schemaVersion !== 3) throw new PlanConflictError()
+      if (!goal && request.schemaVersion !== 3) exchangeConflict('schema')
       const options = {
         constraints: {
           ...constraintsFromDraft(draft),
@@ -145,7 +155,7 @@ export async function previewPlanImport(
               ? (currentAssessment?.continuousRunning ?? undefined)
               : undefined)
         )
-          throw new PlanConflictError()
+          exchangeConflict('assessment')
       }
       const plan = draft.planId
         ? await tx.trainingPlan.findFirst({
@@ -163,17 +173,18 @@ export async function previewPlanImport(
           })
         : null
       if (draft.baseRevisionId !== (base?.id ?? null) || (plan?.currentRevisionId && !base))
-        throw new PlanConflictError()
+        exchangeConflict('revision')
       if (base)
         readApprovedMacroStrategy(
           z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan,
           null,
         )
+      if (goal && !exchangeGoalIsCurrent(request, goal)) exchangeConflict('goal')
       if (
-        (goal ? !exchangeGoalIsCurrent(request, goal) : request.schemaVersion !== 3) ||
-        JSON.stringify(constraintsFromDraft(draft)) !== JSON.stringify(request.draft.constraints)
+        JSON.stringify(exchangeConstraintsFromDraft(draft)) !==
+        JSON.stringify(request.draft.constraints)
       )
-        throw new PlanConflictError()
+        exchangeConflict('constraints')
       try {
         assertExchangeCurrent(request, {
           requestId: latest.id,
@@ -183,7 +194,16 @@ export async function previewPlanImport(
           revisionNumber: base?.revisionNumber ?? null,
         })
       } catch (error) {
-        if (error instanceof z.ZodError) throw new PlanConflictError()
+        if (error instanceof z.ZodError) {
+          const path = error.issues[0]?.path[0]
+          exchangeConflict(
+            path === 'requestId'
+              ? 'request'
+              : path === 'draft' || path === 'draftId' || path === 'version'
+                ? 'draft'
+                : 'revision',
+          )
+        }
         throw error
       }
       if (
@@ -191,14 +211,10 @@ export async function previewPlanImport(
         issued.draftVersion !== request.draft.version ||
         request.requestId !== issued.id
       )
-        throw new PlanConflictError()
+        exchangeConflict('request')
       const now = new Date()
       const today = healthLocalDay(now.toISOString(), request.timezone)
-      if (
-        request.allowedDetailWindow.startDate < today ||
-        (request.mode === 'refresh' && request.allowedDetailWindow.startDate === today)
-      )
-        throw new PlanConflictError()
+      if (request.allowedDetailWindow.startDate < today) exchangeConflict('window')
       const savedRows = base
         ? await tx.planRevisionWorkout.findMany({
             where: ownedWhere(owner, { revisionId: base.id, planId: base.planId }),
@@ -206,16 +222,18 @@ export async function previewPlanImport(
           })
         : []
       const skipped = base ? new Set(skippedWorkoutIds(base.snapshot)) : new Set<string>()
-      const rows = savedRows.map((row) => ({
-        ...row,
-        ...(skipped.has(row.workoutId) ? { skipped: true } : {}),
-      }))
+      const rows = savedRows
+        .filter((row) => !row.workout.removedByPause)
+        .map((row) => ({
+          ...row,
+          ...(skipped.has(row.workoutId) ? { skipped: true } : {}),
+        }))
       const prior = new Map(rows.map((w) => [w.workoutId, w]))
       // Completion affects retained sessions as well as explicit operations.
       // Reject stale evidence before building workload warnings or accepting
       // acknowledgements, even when the response omits the completed workout.
-      if (!exchangeCompletionsAreCurrent(request, rows)) throw new PlanConflictError()
-      const result = validatePlanResponse(request, text, input, today)
+      if (!exchangeCompletionsAreCurrent(request, rows)) exchangeConflict('completion')
+      const result = validatePlanResponse(request, text, input)
       if (!result.valid) return result
       const response = result.preview.response
       if (request.mode === 'initial' && request.initialAssessment && response.mode === 'initial')
@@ -237,7 +255,7 @@ export async function previewPlanImport(
           old &&
           (old.workout.completedAt ||
             old.workout.lockedAt ||
-            old.scheduledDate.toISOString().slice(0, 10) <=
+            old.scheduledDate.toISOString().slice(0, 10) <
               healthLocalDay(now.toISOString(), old.timezone))
         )
           errors.push(
@@ -252,9 +270,6 @@ export async function previewPlanImport(
           'scheduledDate' in entry &&
           (entry.scheduledDate <
             healthLocalDay(now.toISOString(), old?.timezone ?? request.timezone) ||
-            (response.mode === 'refresh' &&
-              entry.scheduledDate ===
-                healthLocalDay(now.toISOString(), old?.timezone ?? request.timezone)) ||
             lockedDates.has(entry.scheduledDate))
         )
           errors.push(
@@ -309,10 +324,10 @@ export async function previewPlanImport(
             !issuedCalibration ||
             JSON.stringify(comparable(current)) !== JSON.stringify(comparable(issuedCalibration))
           )
-            throw new PlanConflictError()
+            exchangeConflict('calibration')
         }
         assertConservativeCalibration(
-          rows.map((row) => ({
+          savedRows.map((row) => ({
             workoutId: row.workoutId,
             scheduledDate: row.scheduledDate.toISOString().slice(0, 10),
             cancelled: row.cancelled,
@@ -324,7 +339,7 @@ export async function previewPlanImport(
         )
       }
       assertFeasibleProgression(feasibility, proposal.workouts, {
-        includeToday: response.mode === 'initial',
+        includeToday: proposal.allowNewToday,
       })
       if (response.mode === 'refresh') result.preview.refresh = proposal.refresh
       return result
@@ -369,17 +384,76 @@ export async function previewPlanImport(
         ],
         false,
       )
-    if (error instanceof PlanConflictError || error instanceof PlanStateError)
-      return invalidImport(
-        [
-          importError(
-            'stale_request',
-            ['requestId'],
-            'Reload the draft and export a fresh request; the plan, constraints or request changed',
-          ),
-        ],
-        false,
-      )
+    if (error instanceof PlanConflictError || error instanceof PlanStateError) {
+      const reason = error instanceof PlanConflictError ? error.reason : 'draft'
+      const conflict =
+        reason === 'request'
+          ? {
+              path: ['requestId'],
+              expected:
+                'This response belongs to a different request than the one currently open. Export a new request from the current plan.',
+            }
+          : reason === 'schema'
+            ? {
+                path: ['schemaVersion'],
+                expected:
+                  'This request uses an outdated plan format. Return to the plan setup and export a new request.',
+              }
+            : reason === 'draft'
+              ? {
+                  path: ['draft'],
+                  expected:
+                    'The plan setup changed after this response was exported. Return to the plan setup and export a new request.',
+                }
+              : reason === 'revision'
+                ? {
+                    path: ['currentApprovedRevision'],
+                    expected:
+                      'The approved plan changed after this response was exported. Export a new request from the current plan.',
+                  }
+                : reason === 'goal'
+                  ? {
+                      path: ['goal'],
+                      expected:
+                        'The goal data used for this request no longer matches the current goal. Export a new request from the current plan.',
+                    }
+                  : reason === 'constraints'
+                    ? {
+                        path: ['draft', 'constraints'],
+                        expected:
+                          'This response was generated for an older training schedule. Export a new request after saving the current schedule.',
+                      }
+                    : reason === 'assessment'
+                      ? {
+                          path: ['trainingContext', 'prePlanAssessment'],
+                          expected:
+                            'The assessment changed after this response was exported. Review the assessment and export a new request.',
+                        }
+                      : reason === 'completion'
+                        ? {
+                            path: ['currentApprovedRevision', 'workouts'],
+                            expected:
+                              'A workout completion changed after this response was exported. Export a new request so completed training is preserved.',
+                          }
+                        : reason === 'window'
+                          ? {
+                              path: ['allowedDetailWindow'],
+                              expected:
+                                'The start date in your ChatGPT request has already passed. Generate a new prompt with current dates.',
+                            }
+                          : reason === 'calibration'
+                            ? {
+                                path: ['trainingContext', 'planCalibration'],
+                                expected:
+                                  'The plan calibration data changed after this response was exported. Export a new request from the current plan.',
+                              }
+                            : {
+                                path: ['plan'],
+                                expected:
+                                  'The plan changed while this response was being checked. Export a new request from the current plan.',
+                              }
+      return invalidImport([importError('stale_request', conflict.path, conflict.expected)], false)
+    }
     if (error instanceof PlanValidationError)
       return invalidImport(
         [

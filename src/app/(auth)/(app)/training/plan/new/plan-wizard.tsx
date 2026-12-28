@@ -2,7 +2,15 @@
 
 import { BackLink, BackButton } from '@/components/ui/BackLink'
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react'
 import { useRouter } from 'next/navigation'
 import { planCalibrationContextSchema } from '@/lib/plan-assessment'
 import { Button, ButtonLink } from '@/components/ui/Button'
@@ -110,13 +118,12 @@ export type PlanWizardProps = {
 
 export function PlanWizard(props: PlanWizardProps) {
   const ready = useClientReady()
-  return ready ? (
+  if (!ready) return null
+  return (
     <RestoreWizard
-      key={`${props.ownerId}:${props.refresh?.id ?? props.initialGoalId ?? 'initial'}:${props.resume?.setup.draftId ?? ''}:${props.resume?.setup.version ?? ''}`}
+      key={`${props.ownerId}:${props.refresh?.id ?? props.initialGoalId ?? 'initial'}:${props.refresh?.paused ?? false}:${props.resume?.setup.draftId ?? ''}:${props.resume?.setup.version ?? ''}`}
       {...props}
     />
-  ) : (
-    <PlanWizardSkeleton mode={props.refresh ? 'update' : 'create'} />
   )
 }
 
@@ -125,6 +132,12 @@ function RestoreWizard(props: PlanWizardProps) {
   function readSavedDraft(): WizardState {
     if (props.resume)
       return readResumedWizard(window.localStorage, props.ownerId, props.resume, props.refresh?.id)
+    if (props.refresh?.paused)
+      return {
+        ...emptyWizard,
+        goalId: props.refresh.goalId ?? '',
+        purpose: props.refresh.goalId ? 'GOAL' : 'RUNNING_FITNESS',
+      }
     let saved = readWizard(window.localStorage, wizardStorageKey(props.ownerId, props.refresh?.id))
     if (props.initialPurpose && saved.purpose !== 'RUNNING_FITNESS')
       saved = { ...emptyWizard, purpose: 'RUNNING_FITNESS' }
@@ -315,6 +328,11 @@ function Wizard({
   const focusGoalAfterChange = useRef(false)
   const [creatingGoal, setCreatingGoal] = useState(false)
   const [operationPending, setPending] = useState(false)
+  const [restoringReview, setRestoringReview] = useState(
+    () =>
+      initialState.step === 3 &&
+      Boolean(initialState.exportState?.result && initialState.text.trim()),
+  )
   const [exportPending, setExportPending] = useState(false)
   const [readingFile, setReadingFile] = useState(false)
   const [responseFileName, setResponseFileName] = useState<string>()
@@ -327,6 +345,7 @@ function Wizard({
   const [validation, setValidation] = useState<PlanImportResult>()
   const [reviewedResponse, setReviewedResponse] = useState<ReviewedResponse>()
   const savedApproval = useRef(false)
+  const restoredValidationKey = useRef<string | undefined>(undefined)
   const heading = useRef<HTMLHeadingElement>(null)
   const goal = goals.find((g) => g.id === state.goalId)
   const fitness = state.purpose === 'RUNNING_FITNESS'
@@ -436,10 +455,16 @@ function Wizard({
     }
   }, [choosingGoal, state.goalId])
 
-  const invalidate = useCallback(() => {
+  const invalidate = useCallback((reason?: 'export-inputs') => {
     reviewGeneration.current++
+    restoredValidationKey.current = undefined
+    setRestoringReview(false)
     setValidation(undefined)
     setReviewedResponse(undefined)
+    if (reason === 'export-inputs') {
+      setResponseFileName(undefined)
+      setState((previous) => ({ ...previous, text: '' }))
+    }
   }, [])
   const saveExportState = useCallback((exportState: ExportFormState) => {
     setState((previous) => ({ ...previous, exportState }))
@@ -622,6 +647,26 @@ function Wizard({
     }
     switchGoal(next)
   }
+  function finishApproval(approval: Approval) {
+    savedApproval.current = true
+    try {
+      removeBrowserDrafts(
+        window.localStorage,
+        ownerId,
+        browserDrafts(window.localStorage, ownerId).filter(
+          (draft) => draft.draftId === state.setup?.draftId && draft.raw === JSON.stringify(state),
+        ),
+      )
+    } catch {
+      /* Approval is already saved on the server. */
+    }
+    router.replace(
+      toastRedirectPath(
+        `/training/plan/${encodeURIComponent(approval.planId)}`,
+        refresh ? 'training-plan-updated' : 'training-plan-saved',
+      ),
+    )
+  }
   function command(approve = false): ImportCommand | null {
     if (!state.setup || !artifact) return null
     return {
@@ -659,17 +704,15 @@ function Wizard({
           { goalId: input.goalId, draftId: input.draftId, requestId: input.requestId },
           text,
         )
-        if (!recovered.success) {
-          reportError(recovered.error)
-          return
-        }
-        if (recovered.value && (!refresh || recovered.value.planId === refresh.id)) {
-          finishApproval(recovered.value)
-          return
-        }
-        if (needsPlanChoice) {
-          setState((previous) => ({ ...previous, step: 1 }))
-          return
+        if (recovered.success) {
+          if (recovered.value && (!refresh || recovered.value.planId === refresh.id)) {
+            finishApproval(recovered.value)
+            return
+          }
+          if (needsPlanChoice) {
+            setState((previous) => ({ ...previous, step: 1 }))
+            return
+          }
         }
       }
       if (approve) {
@@ -715,32 +758,32 @@ function Wizard({
         'The request could not be confirmed. Your draft is preserved. If saving was interrupted, check Plans before trying again.',
       )
     } finally {
+      setRestoringReview(false)
       if (!savedApproval.current) {
         busy.current = false
         setPending(false)
       }
     }
   }
-  function finishApproval(approval: Approval) {
-    savedApproval.current = true
-    try {
-      removeBrowserDrafts(
-        window.localStorage,
-        ownerId,
-        browserDrafts(window.localStorage, ownerId).filter(
-          (draft) => draft.draftId === state.setup?.draftId && draft.raw === JSON.stringify(state),
-        ),
-      )
-    } catch {
-      /* Approval is already saved on the server. */
-    }
-    router.replace(
-      toastRedirectPath(
-        `/training/plan/${encodeURIComponent(approval.planId)}`,
-        refresh ? 'training-plan-updated' : 'training-plan-saved',
-      ),
+  const inspectRestoredResponse = useEffectEvent(() => {
+    void inspect()
+  })
+  useEffect(() => {
+    if (
+      state.step !== 3 ||
+      validation ||
+      pending ||
+      !artifact ||
+      !state.setup ||
+      !state.text.trim()
     )
-  }
+      return
+    const key = `${state.setup.draftId}:${artifact.requestId}:${state.text}`
+    if (restoredValidationKey.current === key) return
+    restoredValidationKey.current = key
+    setRestoringReview(true)
+    inspectRestoredResponse()
+  }, [artifact, pending, state.setup, state.step, state.text, validation])
   async function readFile(file: File | undefined) {
     if (!file || busy.current || exportPending) return false
     if (file.size > EXCHANGE_LIMITS.responseBytes) {
@@ -771,6 +814,21 @@ function Wizard({
     }
   }
 
+  if (restoringReview) {
+    return <PlanWizardSkeleton />
+  }
+
+  const expiredWindow =
+    validation && !validation.valid
+      ? validation.errors.find(
+          (issue) => issue.code === 'stale_request' && issue.path[0] === 'allowedDetailWindow',
+        )
+      : undefined
+  function returnToPlanSetup() {
+    invalidate()
+    setState((previous) => ({ ...previous, step: 1 }))
+  }
+
   return (
     <main className={styles.screen}>
       <div className={styles.topbar}>
@@ -787,12 +845,20 @@ function Wizard({
         </span>
       </div>
       <header>
-        <h1>{refresh ? 'Update training plan' : 'Create training plan'}</h1>
+        <h1>
+          {refresh?.paused
+            ? 'Resume training plan'
+            : refresh
+              ? 'Update training plan'
+              : 'Create training plan'}
+        </h1>
         <p>
           {state.step === 1
-            ? refresh
-              ? 'Update the next weeks from saved training context while preserving completed workouts and old versions.'
-              : 'Choose your training focus and schedule to prepare a plan.'
+            ? refresh?.paused
+              ? 'Choose your training days and generate a new schedule to resume this plan.'
+              : refresh
+                ? 'Update the next weeks from saved training context while preserving completed workouts and old versions.'
+                : 'Choose your training focus and schedule to prepare a plan.'
             : 'Your draft is saved in this browser as you work.'}
         </p>
       </header>
@@ -835,7 +901,7 @@ function Wizard({
       {state.step === 1 && !refresh && !fitness && !goal && !state.purpose && (
         <PlanPurposeChoice onChoose={(purpose) => setState({ ...emptyWizard, purpose })} />
       )}
-      {state.step === 1 && fitness && (
+      {state.step === 1 && fitness && !refresh && (
         <Card className={styles.stack}>
           <SectionHeading icon={Flag} title="Improve running fitness" iconVariant="plain" />
           <p>Build your running fitness without a specific distance or finish date.</p>
@@ -859,15 +925,11 @@ function Wizard({
           )}
         </Card>
       )}
-      {state.step === 1 && !fitness && (refresh || goal || state.purpose === 'GOAL') && (
+      {state.step === 1 && !fitness && (goal || state.purpose === 'GOAL') && (
         <Card className={styles.stack}>
           <div className={styles.cardHeading}>
-            <SectionHeading
-              icon={Flag}
-              title={refresh ? 'Your training plan' : 'Training goal'}
-              iconVariant="plain"
-            />
-            {goal && !refresh && (
+            <SectionHeading icon={Flag} title="Training goal" iconVariant="plain" />
+            {goal && (
               <Button
                 id="wizard-change-goal"
                 variant="secondary"
@@ -985,7 +1047,7 @@ function Wizard({
                   )}
                   {!offerAssessment && (
                     <Button onClick={() => void start()} loading={pending}>
-                      {refresh ? 'Choose next weeks' : 'Set training schedule'}
+                      Set training schedule
                     </Button>
                   )}
                 </div>
@@ -1006,6 +1068,13 @@ function Wizard({
             </div>
           )}
         </Card>
+      )}
+      {state.step === 1 && refresh && !state.setup && !needsPlanChoice && (
+        <div className={styles.actions}>
+          <Button onClick={() => void start()} loading={pending}>
+            Choose next weeks
+          </Button>
+        </div>
       )}
       {pendingGoal && (
         <ConfirmDialog
@@ -1072,7 +1141,6 @@ function Wizard({
             initialState={state.exportState}
             stage={state.step === 1 ? 'constraints' : 'exchange'}
             formId="wizard-training-setup"
-            preserveConstraints={!!refresh}
             onOpen={open}
             onPreview={onExport}
             onValidate={onValidateExport}
@@ -1144,41 +1212,59 @@ function Wizard({
           />
         </Card>
       )}
-      {validation && !validation.valid && !offerAssessment && (
+      {expiredWindow && !offerAssessment && (
+        <Card className={styles.stack}>
+          <h3>Start date has passed</h3>
+          <p role="alert">{expiredWindow.message}</p>
+          <div className={styles.actions}>
+            <Button variant="secondary" onClick={returnToPlanSetup}>
+              Return to plan setup
+            </Button>
+          </div>
+        </Card>
+      )}
+      {validation && !validation.valid && !expiredWindow && !offerAssessment && (
         <Card className={styles.stack}>
           <h3>Response needs changes</h3>
-          {validation.errors.some((issue) => issue.code === 'goal_feasibility') &&
-            (goal ? (
-              <ButtonLink href={`/goals/${goal.id}/edit`} variant="secondary">
-                Revise goal
-              </ButtonLink>
-            ) : fitness ? (
-              <Button
+          <div className={styles.errorActions}>
+            {validation.errors.some((issue) => issue.code === 'goal_feasibility') &&
+              (goal ? (
+                <ButtonLink href={`/goals/${goal.id}/edit`} variant="secondary">
+                  Revise goal
+                </ButtonLink>
+              ) : fitness ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => setState((previous) => ({ ...previous, step: 1 }))}
+                >
+                  Review training schedule
+                </Button>
+              ) : null)}
+            {validation.errors.some((issue) => issue.code === 'assessment_pending') && (
+              <ButtonLink
+                href={
+                  assessmentState?.assessmentId
+                    ? `/training/assessment/${assessmentState.assessmentId}`
+                    : '/plans'
+                }
                 variant="secondary"
-                onClick={() => setState((previous) => ({ ...previous, step: 1 }))}
               >
-                Review training schedule
+                Return to assessment
+              </ButtonLink>
+            )}
+            {validation.errors.some((issue) => issue.code === 'stale_request') && (
+              <Button variant="secondary" onClick={returnToPlanSetup}>
+                Return to plan setup
               </Button>
-            ) : null)}
-          {validation.errors.some((issue) => issue.code === 'assessment_pending') && (
-            <ButtonLink
-              href={
-                assessmentState?.assessmentId
-                  ? `/training/assessment/${assessmentState.assessmentId}`
-                  : '/plans'
-              }
-              variant="secondary"
-            >
-              Return to assessment
-            </ButtonLink>
-          )}
+            )}
+          </div>
           <ul>
             {validation.errors.map((issue, index) => (
               <li key={index}>
                 <strong>
                   {issue.path.join('.') || 'response'}: {issue.message}
                 </strong>
-                <p>{issue.expected}</p>
+                {issue.expected !== issue.message && <p>{issue.expected}</p>}
               </li>
             ))}
           </ul>
@@ -1217,7 +1303,7 @@ function Wizard({
                   ? fitness
                     ? 'Review your training schedule, then export a fresh request. Your approved history remains preserved.'
                     : 'Revise the target or choose a staged starter goal, then export a fresh request. Your approved history remains preserved.'
-                  : 'Return to step 1 and reopen the draft, then export a fresh request. Your current response and approved plans remain preserved.'}
+                  : 'Use the specific message above. If a new request is required, return to the plan setup and export it again. Your current response and approved plans remain preserved.'}
             </p>
           )}
         </Card>
@@ -1263,22 +1349,17 @@ function Wizard({
                 (fitness ? 'Running fitness' : undefined)
               }
               ongoing={fitness}
-              sessionsPerWeek={state.setup?.constraints.sessionsPerWeek}
               measurementSystem={state.setup?.measurementSystem}
               goalAssessment={assessment}
               eventDate={state.setup?.constraints.eventDate}
             />
-          ) : (
+          ) : !validation ? (
             <Card>
-              <p>
-                Your response was restored. Validate it again against the current draft before
-                approval.
-              </p>
               <Button onClick={() => void inspect()} loading={pending}>
                 Revalidate saved response
               </Button>
             </Card>
-          )}
+          ) : null}
           {validation?.valid && (
             <Card className={styles.stack}>
               <p id="plan-save-advisory">
@@ -1335,15 +1416,6 @@ function Wizard({
         <footer className={styles.setupFooter}>
           <span>Step 3 of 3</span>
           <div className={styles.actions}>
-            {refresh && (
-              <ButtonLink
-                href={`/training/plan/${refresh.id}`}
-                variant="secondary"
-                disabled={pending || !locallySaved}
-              >
-                Keep current plan
-              </ButtonLink>
-            )}
             <BackButton
               className={styles.backAction}
               disabled={pending}
@@ -1366,7 +1438,11 @@ function Wizard({
                 }
                 onClick={() => void inspect(true)}
               >
-                {refresh ? 'Save updated plan' : 'Save training plan'}
+                {refresh?.paused
+                  ? 'Save and resume'
+                  : refresh
+                    ? 'Save updated plan'
+                    : 'Save training plan'}
               </Button>
             )}
           </div>

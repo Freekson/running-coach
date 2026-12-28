@@ -31,7 +31,6 @@ import {
 import { definitionFixture } from '@/server/plans/fixtures'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
 import { saveGoalAction } from '@/app/(auth)/(app)/goals/actions'
-import { PlanExportValidationError } from '@/server/plans/exchange/export-errors'
 import { evaluateGoalFeasibility } from '@/lib/goal-feasibility'
 import { seedRecordedAssessment } from '@/server/plans/assessment/preplan.integration.fixtures'
 
@@ -341,7 +340,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
         allowedDetailWindow: request.allowedDetailWindow,
         consent: defaultExportConsent,
       }),
-    ).rejects.toBeInstanceOf(PlanExportValidationError)
+    ).resolves.toMatchObject({ requestId: expect.any(String) })
     const changed = await saveGeneratedPlan(
       owner,
       { draftId: refresh.id, expectedVersion: refresh.version },
@@ -352,13 +351,13 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
         workouts: response.workouts.map((workout) => ({
           ...workout,
           cancelled: false,
-          definition: distanceDefinition(4000),
+          definition: distanceDefinition(2500),
         })),
       },
     )
     await expect(
       validateGeneratedPlan(owner, { draftId: changed.id, expectedVersion: changed.version }),
-    ).rejects.toThrow('Past, completed or locked workouts cannot be changed')
+    ).resolves.toMatchObject({ state: 'VALIDATED' })
     expect(await getPlanRevision(owner, result.planId, result.revisionId)).toEqual(original)
     expect(await prisma.workoutPublication.count({ where: { userId: owner.userId } })).toBe(0)
   })
@@ -780,7 +779,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       ).toBeNull()
     },
   )
-  it('counts retained runs outside the detail window when checking conservative refresh load', async () => {
+  it('checks the replacement load and drops omitted editable runs outside the detail window', async () => {
     const owner = await athlete('new_runner')
     const tomorrow = addHealthDays(today, 1)
     const weekday = new Date(`${tomorrow}T00:00:00Z`).getUTCDay()
@@ -859,7 +858,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       baseRevisionNumber: approved.revisionNumber,
       macroPlan: adaptiveMacroFixture(refreshRequest.currentApprovedRevision.macroPlan.startDate),
       detailWindow: refreshRequest.allowedDetailWindow,
-      operations: [2, 3, 5].map((day, index) => ({
+      operations: [2, 3, 4, 5].map((day, index) => ({
         operation: 'create',
         workoutId: refreshRequest.allowedCreateWorkoutIds[index],
         scheduledDate: addHealthDays(monday, day),
@@ -870,7 +869,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
     const preview = await previewPlanImport(owner, command, JSON.stringify(response))
     expect(preview.valid).toBe(false)
     if (!preview.valid) {
-      expect(preview.errors[0].code).toBe('assessment_progression')
+      expect(['assessment_progression', 'plan_progression']).toContain(preview.errors[0].code)
       expect(preview.repairPrompt).toBeTruthy()
     }
     expect(
@@ -878,7 +877,7 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
         .approved,
     ).toBe(false)
     expect(await getPlanRevision(owner, approved.planId, approved.id)).toEqual(before)
-    response.operations[2].definition = distanceDefinition(6000)
+    response.operations[3].definition = distanceDefinition(6000)
     const repaired = await previewPlanImport(owner, command, JSON.stringify(response))
     if (!repaired.valid) throw new Error(JSON.stringify(repaired.errors))
     const next = await approvePlanImport(
@@ -891,6 +890,10 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       JSON.stringify(response),
     )
     expect(next.approved).toBe(true)
+    if (!next.approved) throw new Error('Refresh approval failed')
+    expect((await getPlanRevision(owner, next.planId, next.revisionId)).workouts).toContainEqual(
+      expect.objectContaining({ workoutId: initial.workouts[0].workoutId, cancelled: true }),
+    )
     expect(await getPlanRevision(owner, approved.planId, approved.id)).toEqual(before)
     expect(await prisma.workoutPublication.count({ where: { userId: owner.userId } })).toBe(0)
   })
@@ -1053,17 +1056,21 @@ describe.skipIf(!enabled)('RUN-97 live owner-scoped feasibility throughout plan 
       targetCount: 4,
       measurementWindow: 'WEEK',
     })
-    await expect(createPlanDraft(owner, { goalId: saved.id, constraints })).rejects.toBeInstanceOf(
-      GoalFeasibilityError,
-    )
+    await expect(
+      createPlanDraft(owner, {
+        goalId: saved.id,
+        constraints: { ...constraints, availableWeekdays: [1, 3, 5] },
+      }),
+    ).rejects.toBeInstanceOf(GoalFeasibilityError)
+    const availableWeekdays = [1, 2, 3, 5]
     const draft = await createPlanDraft(owner, {
       goalId: saved.id,
-      constraints: { ...constraints, sessionsPerWeek: 4 },
+      constraints: { ...constraints, availableWeekdays },
     })
     await updatePlanDraftConstraints(
       owner,
       draft.id,
-      { ...constraints, sessionsPerWeek: 4 },
+      { ...constraints, availableWeekdays },
       draft.version,
       'returning_runner',
     )

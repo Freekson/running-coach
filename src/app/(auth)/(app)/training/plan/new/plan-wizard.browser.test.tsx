@@ -327,7 +327,8 @@ it.each([false, true])(
     expect(host.textContent).toContain('Restore training draft')
     await click(button('Start a fresh draft'))
     await click(button('Start fresh'))
-    expect(host.textContent).toContain('Improve running fitness')
+    if (isRefresh) expect(host.textContent).not.toContain('Improve running fitness')
+    else expect(host.textContent).toContain('Improve running fitness')
     expect(host.querySelector('#wizard-training-setup')).not.toBeNull()
     expect(button('Continue').getAttribute('form')).toBe('wizard-training-setup')
     expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
@@ -600,16 +601,18 @@ it('updates the existing plan and navigates without publishing', async () => {
   })
   await render({ ...refreshSaved, step: 1 })
   expect(host.textContent).toContain('Update training plan')
-  expect(host.textContent).toContain('Saved schedule: 3 sessions per week')
-  expect(host.querySelector('#sessions')).toBeNull()
+  expect(host.textContent).not.toContain('Your training plan')
+  expect(host.textContent).not.toContain('Your running background')
+  expect(host.querySelector('[aria-label="Tuesday"]')).not.toBeNull()
+  expect(host.querySelector('#experience')).toBeNull()
   expect(host.querySelector('#wizard-goal')).toBeNull()
   expect(button('Create a new goal')).toBeUndefined()
-  expect(host.querySelector('#detail-start')).not.toBeNull()
+  expect(host.querySelector('#detail-start')).toBeNull()
   await submit()
   expect(props.onSchedule).not.toHaveBeenCalled()
   await click(button('Continue'))
-  expect(host.textContent).toContain('1 added · 0 updated · 1 canceled')
-  expect(host.textContent).toContain('Unchanged sessions (1)')
+  expect(host.textContent).toContain('1 added · 1 removed · 1 unchanged')
+  expect(host.textContent).toContain('Unchanged workouts are not shown here.')
   expect(host.textContent).toContain('Changes to your current plan')
   expect(button('Save updated plan').disabled).toBe(false)
   await click(button('Save updated plan'))
@@ -681,18 +684,49 @@ it('RUN-38 retains a stale refresh response and shows the server conflict withou
   )
 })
 
-it('keeps the current plan without approving or publishing a proposed update and retains the draft', async () => {
+it('explains an expired start date in plain language when restoring a review', async () => {
+  props.refresh = refreshChoice
+  const message =
+    'The start date in your ChatGPT request has already passed. Generate a new prompt with current dates.'
+  vi.mocked(props.onPreview).mockResolvedValue({
+    success: true,
+    value: {
+      valid: false,
+      errors: [
+        {
+          severity: 'blocking',
+          code: 'stale_request',
+          path: ['allowedDetailWindow'],
+          message,
+          expected: message,
+        },
+      ],
+      repairPrompt: null,
+    },
+  })
+  await render({ ...refreshSaved, step: 3 })
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(message)
+  expect(host.textContent).toContain('Start date has passed')
+  expect(host.textContent).not.toContain('allowedDetailWindow')
+  expect(button('Revalidate saved response')).toBeUndefined()
+  await click(button('Return to plan setup'))
+  expect(host.querySelector('#wizard-training-setup')).not.toBeNull()
+  expect(props.onApprove).not.toHaveBeenCalled()
+})
+
+it('returns to Plans without approving a proposed update and retains the draft', async () => {
   props.refresh = refreshChoice
   props.onPreview = vi.fn().mockResolvedValue({ success: true, value: refreshPreview })
   await render(refreshSaved)
   await click(button('Continue'))
-  const keep = [...host.querySelectorAll('a')].find(
-    (link) => link.textContent === 'Keep current plan',
+  expect(host.textContent).not.toContain('Keep current plan')
+  const back = [...host.querySelectorAll('a')].find(
+    (link) => link.textContent?.trim() === 'Back to Plans',
   )!
-  expect(keep.getAttribute('href')).toBe(`/training/plan/${refreshChoice.id}`)
+  expect(back.getAttribute('href')).toBe('/plans')
   const draft = localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))
-  keep.addEventListener('click', (event) => event.preventDefault())
-  await click(keep)
+  back.addEventListener('click', (event) => event.preventDefault())
+  await click(back)
   expect(props.onApprove).not.toHaveBeenCalled()
   expect(replace).not.toHaveBeenCalled()
   expect(localStorage.getItem(wizardStorageKey(wizardOwner, refreshChoice.id))).toBe(draft)
@@ -703,12 +737,14 @@ it('preserves the entire saved draft when the current goal is selected again', a
   await openGoalPicker()
   await click(host.querySelector('[role="option"][aria-selected="true"]')!)
   expect(JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)).toEqual(before)
-  await enter(host.querySelector('#sessions')!, '2')
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
   const edited = JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)
   await openGoalPicker()
   await click(host.querySelector('[role="option"][aria-selected="true"]')!)
   expect(JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)).toEqual(edited)
-  expect(host.querySelector<HTMLInputElement>('#sessions')?.value).toBe('2')
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')?.getAttribute('aria-pressed'),
+  ).toBe('false')
   expect(button('Continue')).toBeDefined()
 })
 
@@ -1008,7 +1044,7 @@ it('does not restore an old request by undoing consent after the schedule change
   const recovery = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!
   await click(recovery)
   await click(button('Back to Goal & Schedule'))
-  await enter(host.querySelector('#duration')!, '45')
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
   await submit()
   await remount()
   const restoredRecovery = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!
@@ -1100,13 +1136,26 @@ it('restores response text after a failed validation and keeps a repair prompt a
   await act(async () => root.render(<PlanWizard {...props} />))
   expect(savedResponse()).toBe(wizardSaved.text)
 })
-it('restores review input but requires revalidation before an explicit save', async () => {
+it('automatically revalidates a restored review before showing the save action', async () => {
   await render({ ...wizardSaved, step: 3 })
-  expect(button('Save training plan')).toBeUndefined()
-  expect(props.onPreview).not.toHaveBeenCalled()
-  await click(button('Revalidate saved response'))
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
   expect(button('Save training plan').disabled).toBe(false)
+  expect(props.onPreview).toHaveBeenCalledWith(expect.any(Object), wizardSaved.text)
   expect(props.onApprove).not.toHaveBeenCalled()
+})
+it('does not show a recovery error when the restored response can be previewed normally', async () => {
+  props.onRecover = vi.fn().mockResolvedValue({ success: false, error: 'No saved approval' })
+  await render({ ...wizardSaved, step: 3 })
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  expect(props.onPreview).toHaveBeenCalledWith(expect.any(Object), wizardSaved.text)
+  expect(notifications()).not.toContain('No saved approval')
+  expect(button('Save training plan').disabled).toBe(false)
 })
 it('recovers a committed save after reloading the review without another approval', async () => {
   props.approvedPlans = [{ ...refreshChoice, goalId: wizardGoal.id }]
@@ -1120,7 +1169,10 @@ it('recovers a committed save after reloading the review without another approva
     },
   })
   await render({ ...wizardSaved, step: 3 })
-  await click(button('Revalidate saved response'))
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
   expect(props.onRecover).toHaveBeenCalledWith(
     {
       goalId: wizardGoal.id,
@@ -1151,14 +1203,16 @@ it('preserves a divergent browser copy when a saved plan is recovered', async ()
     text: 'Unsubmitted edits from another tab',
   })
   localStorage.setItem(otherKey, other)
-  await click(button('Revalidate saved response'))
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
   expect(replace).toHaveBeenCalledWith('/training/plan/saved-plan?notice=training-plan-saved')
   expect(localStorage.getItem(otherKey)).toBe(other)
 })
 it('returns a restored review to the plan choice when its goal already has a plan', async () => {
   props.approvedPlans = [{ ...refreshChoice, goalId: wizardGoal.id }]
   await render({ ...wizardSaved, step: 3 })
-  await click(button('Back to Goal & Schedule'))
   expect(host.textContent).toContain('This goal already has an approved plan')
   expect(host.querySelector('a[href="/training/plan/' + refreshChoice.id + '"]')).not.toBeNull()
   expect(JSON.parse(localStorage.getItem(wizardStorageKey(wizardOwner))!).text).toBe(
@@ -1287,15 +1341,16 @@ it('blocks duplicate saves while approval is pending and keeps the review after 
   expect(button('Save training plan').disabled).toBe(false)
 })
 
-it('persists unsaved constraints and carries the saved version into export', async () => {
-  const constraints = { ...wizardSetup.constraints, sessionsPerWeek: 2 }
+it('persists unsaved running days and carries the saved version into export', async () => {
+  const availableWeekdays = wizardSetup.constraints.availableWeekdays.filter((day) => day !== 2)
+  const constraints = { ...wizardSetup.constraints, availableWeekdays }
   props.onSchedule = vi
     .fn()
     .mockResolvedValue({ success: true, value: { version: 1, constraints } })
   await render({ ...wizardSaved, step: 1 })
-  await enter(host.querySelector('#sessions')!, '2')
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
   const stored = JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)
-  expect(stored.exportState.constraints.sessionsPerWeek).toBe(2)
+  expect(stored.exportState.constraints.availableWeekdays).toEqual(availableWeekdays)
   expect(stored.exportState.result).toBeUndefined()
   await submit()
   expect(props.onSchedule).toHaveBeenCalledWith(
@@ -1333,16 +1388,14 @@ it.each([2, 3] as const)(
   },
 )
 
-it('still requires a fresh export after changing the detail window in step 1', async () => {
+it('requires a fresh export after changing the detail window in the ChatGPT step', async () => {
   await render()
-  await click(button('Back to Goal & Schedule'))
   await click(host.querySelector('#window-length')!)
   await click(
     [...host.querySelectorAll<HTMLElement>('[role="option"]')].find(
       (option) => option.textContent === 'Next 3 weeks',
     )!,
   )
-  await submit()
   expect(props.onSchedule).not.toHaveBeenCalled()
   expect(props.onExport).not.toHaveBeenCalled()
   expect(button('Copy prompt')).toBeDefined()
@@ -1434,7 +1487,7 @@ it('automatically restores saved work when selecting a goal and preserves the go
   }
   props.goals = [wizardGoal, otherGoal]
   await render({ ...wizardSaved, step: 1 })
-  await enter(host.querySelector('#sessions')!, '2')
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
   await openGoalPicker()
   await click(
     [...host.querySelectorAll<HTMLElement>('[role="option"]')].find(
@@ -1442,7 +1495,7 @@ it('automatically restores saved work when selecting a goal and preserves the go
     )!,
   )
   expect(button('Reopen saved draft')).toBeUndefined()
-  expect(host.querySelector('#sessions')).toBeNull()
+  expect(host.querySelector('[aria-label="Tuesday"]')).toBeNull()
   expect(host.querySelector('dialog[open]')).toBeNull()
   await openGoalPicker()
   await click(
@@ -1452,8 +1505,10 @@ it('automatically restores saved work when selecting a goal and preserves the go
   )
   expect(host.textContent).not.toContain('Saved work for this goal is available')
   expect(props.onOpen).not.toHaveBeenCalled()
-  expect(host.querySelector('#sessions')).not.toBeNull()
-  expect(host.querySelector<HTMLInputElement>('#sessions')?.value).toBe('2')
+  expect(host.querySelector('[aria-label="Tuesday"]')).not.toBeNull()
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')?.getAttribute('aria-pressed'),
+  ).toBe('false')
   expect(host.querySelector('dialog[open]')).toBeNull()
   const saved = JSON.parse(window.localStorage.getItem(wizardStorageKey(wizardOwner))!)
   expect(saved.text).toBe(wizardSaved.text)
@@ -1485,7 +1540,7 @@ it('confirms a goal switch only when unsaved current work cannot be preserved', 
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new Error('Quota')
   })
-  await enter(host.querySelector('#sessions')!, '2')
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
   const chooseOther = async () => {
     await openGoalPicker()
     await click(
@@ -1497,10 +1552,14 @@ it('confirms a goal switch only when unsaved current work cannot be preserved', 
   await chooseOther()
   expect(host.querySelector('dialog[open]')?.textContent).toContain('Switch goals without saving?')
   expect(host.querySelector('#wizard-goal')?.textContent).toContain(wizardGoal.name)
-  expect(host.querySelector<HTMLInputElement>('#sessions')?.value).toBe('2')
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')?.getAttribute('aria-pressed'),
+  ).toBe('false')
   await click(button('Cancel'))
   expect(host.querySelector('dialog[open]')).toBeNull()
-  expect(host.querySelector<HTMLInputElement>('#sessions')?.value).toBe('2')
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')?.getAttribute('aria-pressed'),
+  ).toBe('false')
   await chooseOther()
   await click(button('Switch goals'))
   expect(host.querySelector('dialog[open]')).toBeNull()
@@ -1532,7 +1591,7 @@ it('does not recover another account or mismatched goal from browser storage', a
     )!,
   )
   expect(button('Reopen saved draft')).toBeUndefined()
-  expect(host.querySelector('#sessions')).toBeNull()
+  expect(host.querySelector('[aria-label="Available running days"]')).toBeNull()
 })
 
 it('keeps both goal drafts intact when reading the target fails and restores it on retry', async () => {

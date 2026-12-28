@@ -7,7 +7,12 @@ import {
   OwnedResourceNotFoundError,
   type OwnerContext,
 } from '@/server/authorization/ownership'
-import { cleanupEndedPlan, deletePlanDraft, endTrainingPlan } from '@/server/plans/lifecycle'
+import {
+  cleanupEndedPlan,
+  deletePlanDraft,
+  endTrainingPlan,
+  pauseTrainingPlan,
+} from '@/server/plans/lifecycle'
 import { PlanConflictError, PlanStateError } from '@/server/plans/transaction'
 import { endPlanSchema, type LifecycleResult } from '@/lib/plan-lifecycle'
 import { deleteAssessmentSetup } from '@/server/plans/assessment/delete-setup'
@@ -20,6 +25,7 @@ async function run(operation: (owner: OwnerContext) => Promise<unknown>): Promis
     await operation(getOwnerContext(user))
     for (const path of ['/plans', '/calendar', '/training/plan', '/goals'])
       revalidatePath(path, 'layout')
+    revalidatePath('/')
     return { success: true }
   } catch (error) {
     if (error instanceof PlanConflictError)
@@ -72,7 +78,7 @@ export async function endPlanAction(input: unknown) {
       revalidatePath('/plans', 'layout')
       revalidatePath('/calendar', 'layout')
       throw new PlanStateError(
-        'The plan was canceled, but some workouts could not be removed from Intervals.icu. Retry cancellation.',
+        'The plan finished. Some workouts could not be removed from Intervals.icu. Retry workout removal.',
       )
     }
   })
@@ -82,5 +88,19 @@ export async function retryPlanCleanupAction(input: unknown) {
     const cleanup = await cleanupEndedPlan(owner, input)
     if (!cleanup.finished)
       throw new PlanStateError('Workouts could not be removed from Intervals.icu. Please retry.')
+  })
+}
+
+export async function pausePlanAction(input: unknown) {
+  return run(async (owner) => {
+    await pauseTrainingPlan(owner, input)
+    const cleanup = await cleanupEndedPlan(owner, input)
+    if (!cleanup.finished) {
+      for (const path of ['/plans', '/calendar', '/training/plan']) revalidatePath(path, 'layout')
+      revalidatePath('/')
+      throw new PlanStateError(
+        'Plan paused. Some workouts could not be removed from Intervals.icu. Retry workout removal in Plans.',
+      )
+    }
   })
 }

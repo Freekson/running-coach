@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   removeAssessment: vi.fn(),
   end: vi.fn(),
+  pause: vi.fn(),
   cleanup: vi.fn(),
   invalidate: vi.fn(),
   rename: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/server/auth/current-user', () => ({
 vi.mock('@/server/plans/lifecycle', () => ({
   deletePlanDraft: mocks.remove,
   endTrainingPlan: mocks.end,
+  pauseTrainingPlan: mocks.pause,
   cleanupEndedPlan: mocks.cleanup,
 }))
 vi.mock('@/server/plans/assessment/delete-setup', () => ({
@@ -28,6 +30,7 @@ import {
   deleteAssessmentAction,
   deleteDraftAction,
   endPlanAction,
+  pausePlanAction,
   retryPlanCleanupAction,
   renamePlanAction,
 } from './actions'
@@ -51,6 +54,7 @@ it('rejects unauthenticated deletion, ending and retry before reading any plan',
     deleteDraftAction,
     deleteAssessmentAction,
     endPlanAction,
+    pausePlanAction,
     retryPlanCleanupAction,
     renamePlanAction,
   ])
@@ -61,8 +65,24 @@ it('rejects unauthenticated deletion, ending and retry before reading any plan',
   expect(mocks.remove).not.toHaveBeenCalled()
   expect(mocks.removeAssessment).not.toHaveBeenCalled()
   expect(mocks.end).not.toHaveBeenCalled()
+  expect(mocks.pause).not.toHaveBeenCalled()
   expect(mocks.cleanup).not.toHaveBeenCalled()
   expect(mocks.rename).not.toHaveBeenCalled()
+})
+it('pauses only as the signed-in owner and reports unfinished Intervals.icu removal', async () => {
+  const input = {
+    planId: command.planId,
+    expectedRevisionId: command.expectedRevisionId,
+    confirm: true,
+  }
+  mocks.cleanup.mockResolvedValueOnce({ finished: false })
+  expect(await pausePlanAction(input)).toMatchObject({
+    success: false,
+    error: expect.stringContaining('Plan paused.'),
+  })
+  expect(mocks.pause).toHaveBeenCalledExactlyOnceWith({ userId: 'owner' }, input)
+  expect(mocks.cleanup).toHaveBeenCalledExactlyOnceWith({ userId: 'owner' }, input)
+  expect(mocks.invalidate).toHaveBeenCalledWith('/')
 })
 it('renames only as the signed-in owner', async () => {
   const input = { planId: command.planId, name: 'My plan' }
@@ -90,11 +110,11 @@ it('derives the owner from the session and always removes future workouts, inclu
   expect(mocks.cleanup).toHaveBeenCalledTimes(2)
   expect(mocks.invalidate).toHaveBeenCalledWith('/calendar', 'layout')
 })
-it('reports incomplete removal and retries it using the same cancellation action', async () => {
+it('reports incomplete removal and retries it using the same plan action', async () => {
   mocks.cleanup.mockResolvedValueOnce({ finished: false }).mockResolvedValueOnce({ finished: true })
   expect(await endPlanAction(command)).toEqual({
     success: false,
-    error: expect.stringContaining('some workouts could not be removed'),
+    error: expect.stringContaining('Some workouts could not be removed'),
   })
   mocks.end.mockResolvedValue({ changed: false })
   expect(await endPlanAction(command)).toEqual({ success: true })

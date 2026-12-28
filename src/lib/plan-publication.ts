@@ -39,3 +39,36 @@ export type RevisionPublicationPreview = {
     recoveryOnly?: true
   })[]
 }
+
+export type PlanPublicationStatus =
+  | 'Publication status needs checking'
+  | 'Retry needed'
+  | 'Publication pending'
+  | 'Changes pending'
+  | 'Partially published'
+  | 'Published to Intervals.icu'
+  | 'Publication in progress'
+  | 'Not published'
+
+export function planPublicationStatus(preview: RevisionPublicationPreview): PlanPublicationStatus {
+  const { changes } = preview
+  if (changes.some((change) => change.recovery)) return 'Publication status needs checking'
+  if (changes.some((change) => change.status === 'FAILED')) return 'Retry needed'
+  if (changes.some((change) => change.status === 'RUNNING')) return 'Publication in progress'
+  if (changes.some((change) => change.status === 'PENDING')) return 'Publication pending'
+  if (changes.some((change) => change.operation !== 'CREATE')) return 'Changes pending'
+
+  const workouts = preview.workouts.filter(
+    (workout) => !workout.cancelled && !workout.unavailableReason,
+  )
+  const published = workouts.filter(
+    (workout) =>
+      workout.status === 'SUCCESS' &&
+      workout.operation !== 'CANCEL' &&
+      !workout.fromEarlierRevision,
+  ).length
+  if (published && published < workouts.length) return 'Partially published'
+  if (published && changes.length) return 'Changes pending'
+  if (published) return 'Published to Intervals.icu'
+  return 'Not published'
+}

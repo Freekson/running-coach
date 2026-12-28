@@ -54,6 +54,29 @@
   gap: 0;
 }
 
+.screen > .historyHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
+}
+
+.historyHeading {
+  flex: 1 1 12rem;
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.historyHeaderActions {
+  margin-inline-start: auto;
+}
+
+.historyMenuSkeleton {
+  width: var(--control-height);
+  margin-inline-start: auto;
+}
+
 .planActionRow {
   display: flex;
   align-items: center;
@@ -72,9 +95,11 @@
   gap: 0.5rem;
 }
 
+.historyHeaderActions,
 .planActionControls {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--action-gap);
   min-width: 0;
@@ -86,12 +111,6 @@
   flex-wrap: wrap;
   gap: var(--action-gap);
   margin-bottom: var(--card-gap);
-}
-
-.planActionDivider {
-  margin-top: var(--card-padding);
-  padding-top: var(--card-padding);
-  border-top: 1px solid var(--color-border);
 }
 
 .planActions > p,

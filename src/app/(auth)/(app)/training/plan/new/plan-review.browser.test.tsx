@@ -32,7 +32,6 @@ async function render(props: Partial<ComponentProps<typeof PlanReview>> = {}) {
         preview={wizardPreview.preview}
         timezone="UTC"
         goalName={wizardGoal.name}
-        sessionsPerWeek={3}
         {...props}
       />,
     ),
@@ -42,7 +41,7 @@ it('shows a compact overview, structured phases and a direct link to the shared 
   await render()
   const overview = host.querySelector('[aria-labelledby="plan-overview-heading"]')!
   expect(overview.textContent).toContain(wizardGoal.name)
-  expect(overview.textContent).toContain('3 sessions/week')
+  expect(overview.textContent).toContain('1 session in this window')
   expect(overview.textContent).not.toContain('2026-11-16')
   expect(host.querySelector('a[href="#plan-review-calendar"]')).not.toBeNull()
   expect(host.querySelector('[aria-labelledby="plan-phases-heading"] ol')).not.toBeNull()
@@ -142,21 +141,36 @@ it('does not show legacy notes from an imported response', async () => {
   expect(host.textContent).not.toContain('Legacy imported note')
 })
 
-it('shows a compact proposed update and preserves the complete before/proposed comparison on request', async () => {
+it('shows added and removed workouts in a single-panel dialog', async () => {
   const before = structuredClone(refreshPreview.preview)
+  const changes = before.refresh!.changes
   await render({ preview: refreshPreview.preview })
   expect(host.textContent).toContain('Changes to your current plan')
-  expect(host.textContent).toContain('1 added · 0 updated · 1 canceled')
-  const unchanged = [...host.querySelectorAll('details')].find(
-    (el) => el.querySelector('summary')?.textContent === 'Unchanged sessions (1)',
-  )!
-  expect(unchanged.open).toBe(false)
-  const canceled = [...host.querySelectorAll('details')].find((el) =>
-    el.querySelector('summary')?.textContent?.startsWith('Canceled:'),
-  )!
-  expect(canceled.open).toBe(false)
-  expect(canceled.querySelectorAll('section h3')[0]?.textContent).toBe('Before')
-  expect(canceled.querySelectorAll('section h3')[1]?.textContent).toBe('Proposed')
-  expect(canceled.querySelector('summary')?.textContent).not.toContain('2026-11-17')
+  expect(host.textContent).toContain('1 added · 1 removed · 1 unchanged')
+  expect(host.textContent).toContain('Unchanged workouts are not shown here.')
+  expect(
+    [...host.querySelectorAll('details')].some((el) =>
+      el.querySelector('summary')?.textContent?.startsWith('Canceled:'),
+    ),
+  ).toBe(false)
+  expect(host.textContent).not.toContain('Before')
+  for (const [label, workout] of [
+    ['Removed', changes.find((change) => change.kind === 'canceled')!.before!],
+    ['Added', changes.find((change) => change.kind === 'created')!.after],
+  ] as const) {
+    const row = [...host.querySelectorAll('button')].find((el) =>
+      el.textContent?.startsWith(label),
+    )!
+    await act(async () => row.click())
+    const dialog = host.querySelector('dialog[open]')!
+    expect(dialog.textContent).not.toContain('Proposed')
+    expect(dialog.querySelector('h2')?.textContent).toMatch(new RegExp(`^${label} · `))
+    expect([...dialog.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual([
+      workout.definition.name,
+    ])
+    expect(dialog.textContent).not.toContain('Scheduled')
+    const close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close dialog"]')!
+    await act(async () => close.click())
+  }
   expect(refreshPreview.preview).toEqual(before)
 })

@@ -50,7 +50,7 @@ import { previewRevisionPublication, readApprovedPlanWorkout } from '@/server/pl
 import { createIntervalsPublicationService } from '@/server/intervals/publication'
 import { getHealthTrendRows, listHealthHistory } from '@/server/health/history'
 import { getActivityDetail } from '@/server/activity/detail'
-import { linkActivityAction } from '@/app/(auth)/(app)/training/[id]/match/actions'
+import { linkActivityAction } from '@/app/(auth)/(app)/training/matching-actions'
 import { readProviderApiKey, saveProviderApiKey } from '@/server/provider/vault'
 import { defaultExportConsent } from '@/lib/plan-export'
 import { addHealthDays, healthLocalDay } from '@/lib/health-history'

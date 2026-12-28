@@ -5,7 +5,7 @@ import { InlineSkeleton } from '@/components/ui/Skeleton'
 import { BackLink } from '@/components/ui/BackLink'
 
 import type { ReactNode } from 'react'
-import { CalendarDays, Flag, Pencil, Settings2, Upload } from 'lucide-react'
+import { CalendarDays, Flag, Upload } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -20,7 +20,7 @@ import { formatLocalDateTime } from '@/lib/local-time'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { PlanContent } from '@/schemas/plan-content.v1'
 import type { PlanConstraints } from '@/lib/plan-constraints'
-import { RevisionSnapshot } from './revision-snapshot'
+import type { PlanPause } from '@/lib/plan-lifecycle'
 import styles from '../plan-detail.module.scss'
 import review from '../new/plan-review.module.scss'
 import { TrainingPhases } from '../training-phases'
@@ -31,6 +31,10 @@ export type PlanHistoryData = {
   name?: string | null
   defaultName?: string
   canUpdate: boolean
+  paused?: boolean
+  canResume?: boolean
+  workoutRemovalPending?: boolean
+  pauses?: PlanPause[]
   outcome?: 'Completed' | 'Canceled'
   prePlanAssessment?: {
     scheduledDate: string
@@ -57,7 +61,6 @@ export type PlanHistoryData = {
     constraints: PlanConstraints
     workouts: ReadOnlyScheduleWorkout[]
     today: string
-    downloadJson: string
     hasAssessment?: boolean
   }
 }
@@ -67,21 +70,24 @@ export function PlanHistoryScreen({
   publication,
   assessment,
   publicationHistory,
-  rename,
+  lifecycle,
 }: {
   data: PlanHistoryData
   publication?: ReactNode
   assessment?: ReactNode
   publicationHistory?: ReactNode
-  rename?: ReactNode
+  lifecycle?: ReactNode
 }) {
   const timezone = useAthleteTimezone()
   const locale = useBrowserLocale()
   const { revision } = data
   const current = revision.id === data.currentRevisionId
-  const editable = current && data.canUpdate && !data.outcome
-  const showPublication = editable && !!publication
+  const showPublication = current && data.canUpdate && !data.outcome && !!publication
+  const showHeaderActions = current && (!!data.canResume || !!lifecycle)
+  const showVersionLink = !current && !!data.currentRevisionId
+  const showStatus = !!data.outcome || !current || !!data.paused
   const date = (value: string) => formatLocalDate(value, locale)
+  const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
   const weeks =
     'endDate' in revision.macroPlan
       ? Math.ceil(
@@ -108,79 +114,75 @@ export function PlanHistoryScreen({
       <div className={styles.actions}>
         <BackLink href="/plans">Back to Plans</BackLink>
       </div>
-      <header>
-        <h1 id="plan-history">{current ? 'Training plan' : 'Saved plan version'}</h1>
-        <p>
-          {current
-            ? 'Review your workouts and manage your training plan.'
-            : 'This saved version is read-only.'}
-        </p>
-      </header>
-      {assessment}
-      <Card
-        as="section"
-        className={`${styles.card} ${styles.planActions}`}
-        aria-label="Plan actions"
-      >
-        {(data.outcome || !current) && (
-          <div className={styles.planActionMeta}>
-            {data.outcome && <Badge>{data.outcome} plan</Badge>}
-            {!current && <Badge>Historical version</Badge>}
-          </div>
-        )}
-        {showPublication && (
-          <div className={styles.planActionRow}>
-            <SectionHeading
-              icon={Upload}
-              title="Publish to Intervals.icu"
-              subtitle="Send workouts to Intervals.icu, then sync your Garmin watch."
-              className={styles.planActionHeading}
-            />
-            <div className={styles.planActionControls}>{publication}</div>
-          </div>
-        )}
-        <div
-          className={`${styles.planActionRow} ${showPublication ? styles.planActionDivider : ''}`}
-        >
-          {editable && (
-            <SectionHeading
-              icon={Settings2}
-              title="Manage plan"
-              subtitle="Update your training or download a copy of your plan."
-              className={styles.planActionHeading}
-            />
-          )}
-          <div className={styles.planActionControls}>
-            {editable && (
-              <ButtonLink href={`/training/plan/refresh?planId=${data.planId}`} variant="secondary">
-                <Pencil size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-                Update plan
+      <header className={styles.historyHeader}>
+        <div className={styles.historyHeading}>
+          <h1 id="plan-history">{current ? 'Training plan' : 'Saved plan version'}</h1>
+          <p>
+            {current
+              ? 'Review your workouts and manage your training plan.'
+              : 'This saved version is read-only.'}
+          </p>
+        </div>
+        {showHeaderActions && (
+          <div className={styles.historyHeaderActions}>
+            {data.canResume && (
+              <ButtonLink href={`/training/plan/refresh?planId=${data.planId}`}>
+                Resume plan
               </ButtonLink>
             )}
-            {current && rename}
-            {!current && data.currentRevisionId && (
+            {lifecycle}
+          </div>
+        )}
+      </header>
+      {assessment}
+      {(showStatus || showPublication || !!publicationHistory) && (
+        <Card
+          as="section"
+          className={`${styles.card} ${styles.planActions}`}
+          aria-label="Plan actions"
+        >
+          {showStatus && (
+            <div className={styles.planActionMeta}>
+              {data.outcome && <Badge>{data.outcome} plan</Badge>}
+              {current && data.paused && <Badge>Paused</Badge>}
+              {!current && <Badge>Historical version</Badge>}
+            </div>
+          )}
+          {showPublication && (
+            <div className={styles.planActionRow}>
+              <SectionHeading
+                icon={Upload}
+                title="Publish to Intervals.icu"
+                subtitle="Send workouts to Intervals.icu, then sync your Garmin watch."
+                className={styles.planActionHeading}
+              />
+              <div className={styles.planActionControls}>{publication}</div>
+            </div>
+          )}
+          {showVersionLink && (
+            <div className={styles.actions}>
               <ButtonLink variant="secondary" href={`/training/plan/${data.planId}`}>
                 View current plan
               </ButtonLink>
-            )}
-            <RevisionSnapshot revisionNumber={revision.number} json={revision.downloadJson} />
-          </div>
-        </div>
-        {data.outcome ? (
-          <p>
-            This {data.outcome.toLowerCase()} plan is read-only. Saved versions and recorded
-            progress are preserved.
-            {!revision.ongoing && ' Plan completion does not mark the goal as achieved.'}
-          </p>
-        ) : (
-          !current && (
+            </div>
+          )}
+          {data.outcome ? (
             <p>
-              This is a read-only saved version. Updates and publication belong to the current plan.
+              This {data.outcome.toLowerCase()} plan is read-only. Saved versions and recorded
+              progress are preserved.
+              {!revision.ongoing && ' Plan completion does not mark the goal as achieved.'}
             </p>
-          )
-        )}
-        {publicationHistory}
-      </Card>
+          ) : (
+            !current && (
+              <p>
+                This is a read-only saved version. Updates and publication belong to the current
+                plan.
+              </p>
+            )
+          )}
+          {publicationHistory}
+        </Card>
+      )}
       <Card as="section" className={styles.card} aria-labelledby="saved-plan-summary">
         <SectionHeading
           icon={Flag}
@@ -228,7 +230,10 @@ export function PlanHistoryScreen({
           )}
           <div>
             <dt>Training schedule</dt>
-            <dd>{revision.constraints.sessionsPerWeek} sessions/week</dd>
+            <dd>
+              {revision.constraints.availableWeekdays.map((day) => weekdayNames[day]).join(', ')}
+              <small>Available running days</small>
+            </dd>
           </div>
           <div>
             <dt>Saved workouts</dt>
@@ -276,6 +281,8 @@ export function PlanHistoryScreen({
           detailWindow={revision.detailWindow}
           timezone={revision.constraints.timezone}
           today={revision.today}
+          pauses={data.pauses}
+          paused={current && data.paused}
         />
       </Card>
     </main>

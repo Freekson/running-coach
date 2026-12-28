@@ -346,6 +346,8 @@ model PlanDraft {
   @@unique([userId, planId, id])
   @@index([userId, updatedAt(sort: Desc)])
   @@index([userId, goalId])
+  // PostgreSQL migration adds a partial unique index for one non-approved
+  // update draft per plan; Prisma schema cannot express the state predicate.
   @@map("plan_drafts")
 }
 
@@ -371,6 +373,7 @@ enum PlanStatus {
   ACTIVE
   COMPLETED
   CANCELED
+  PAUSED
 }
 
 enum PlanPurpose {
@@ -404,6 +407,7 @@ model TrainingPlan {
   workouts        PlannedWorkout[]
   reminderStates  PlanReminderState[]
   refinementState PlanRefinementState?
+  pauses          PlanPause[]
 
   @@unique([userId, goalId, id])
   @@unique([userId, goalAssessmentId])
@@ -412,6 +416,21 @@ model TrainingPlan {
   @@index([userId, updatedAt(sort: Desc)])
   @@index([userId, status, endedAt(sort: Desc)], map: "training_plans_user_status_ended_idx")
   @@map("training_plans")
+}
+
+model PlanPause {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  planId    String    @map("plan_id") @db.Uuid
+  startDate DateTime  @map("start_date") @db.Date
+  endDate   DateTime? @map("end_date") @db.Date
+  startedAt DateTime  @map("started_at") @db.Timestamptz(6)
+  endedAt   DateTime? @map("ended_at") @db.Timestamptz(6)
+
+  plan TrainingPlan @relation(fields: [userId, planId], references: [userId, id], onDelete: Cascade, map: "plan_pauses_owner_plan_fkey")
+
+  @@index([userId, planId, startDate])
+  @@map("plan_pauses")
 }
 
 // Suppression belongs to an owner and an immutable approved-plan event.
@@ -466,6 +485,7 @@ model PlannedWorkout {
   completedRevisionId    String?   @map("completed_revision_id") @db.Uuid
   completionAt           DateTime? @map("completion_at") @db.Timestamptz(6)
   completionFromActivity Boolean   @default(false) @map("completion_from_activity")
+  removedByPause         Boolean   @default(false) @map("removed_by_pause")
 
   plan              TrainingPlan          @relation(fields: [userId, planId], references: [userId, id], onDelete: Cascade)
   revisions         PlanRevisionWorkout[]

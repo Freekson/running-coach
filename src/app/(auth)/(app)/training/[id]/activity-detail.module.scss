@@ -65,6 +65,41 @@
   align-items: center;
   gap: 6px;
 }
+.matchChoices {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.matchChoices legend {
+  margin-bottom: 2px;
+  font-weight: var(--type-weight-semibold);
+}
+.matchChoice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-raised);
+  cursor: pointer;
+}
+.matchChoice:has(input:checked) {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+.matchChoice > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.matchChoice > span > span {
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+}
 .primaryMetrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

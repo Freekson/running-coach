@@ -186,6 +186,12 @@
   flex-wrap: wrap;
   gap: var(--action-gap);
 }
+.errorActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--action-gap);
+}
 .steps {
   margin: 0;
   display: grid;

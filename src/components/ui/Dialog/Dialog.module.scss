@@ -107,6 +107,8 @@
     padding: 5px;
     overflow: auto;
     overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
   }
 }
 @media (max-width: 480px) {

@@ -232,6 +232,8 @@ it('exports the saved planning timezone and athlete-local day across UTC midnigh
   expect(exported.timezone).toBe('Asia/Tokyo')
   expect(exported.athleteLocalDate).toBe('2026-11-16')
   expect(exported.draft.constraints.timezone).toBe('Asia/Tokyo')
+  expect(exported.draft.constraints).not.toHaveProperty('sessionsPerWeek')
+  expect(exported.draft.constraints).not.toHaveProperty('maxSessionMinutes')
 })
 
 function mockRefresh() {

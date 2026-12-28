@@ -27,10 +27,6 @@ export const planConstraintsSchema = z
     eventDate: localDateSchema.nullable().optional(),
     timezone: timezoneSchema,
   })
-  .refine((constraints) => constraints.sessionsPerWeek <= constraints.availableWeekdays.length, {
-    path: ['availableWeekdays'],
-    message: 'Choose at least as many weekdays as sessions per week',
-  })
   .refine(
     (constraints) =>
       !constraints.eventDate ||
@@ -66,11 +62,10 @@ export function planConstraintDefaults(
 ): PlanConstraints {
   const days = availableWeekdaysSchema.safeParse(profile?.defaultAvailableWeekdays)
   const sessions = z.number().int().min(1).max(7).safeParse(profile?.defaultTrainingDaysPerWeek)
-  const sessionsPerWeek = sessions.success
-    ? sessions.data
-    : Math.min(3, days.success ? days.data.length : 7)
-  const availableWeekdays =
-    days.success && days.data.length >= sessionsPerWeek ? [...days.data] : [0, 1, 2, 3, 4, 5, 6]
+  const availableWeekdays = days.success ? [...days.data] : [0, 1, 2, 3, 4, 5, 6]
+  // Retain the legacy database field for existing drafts, but do not use it as
+  // a scheduling constraint. The coach chooses the actual weekly frequency.
+  const sessionsPerWeek = Math.min(sessions.success ? sessions.data : 3, availableWeekdays.length)
   return planConstraintsSchema.parse({
     sessionsPerWeek,
     availableWeekdays,

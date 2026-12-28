@@ -15,17 +15,15 @@ const days = [
 
 export function WeekdayPicker({
   value,
-  sessions,
   onChange,
 }: {
   value: number[]
-  sessions: number
   onChange: (days: number[]) => void
 }) {
   return (
     <fieldset className={styles.weekdays} aria-describedby="weekdays-hint">
       <legend>
-        <span>Available training days</span>
+        <span>Available running days</span>
         <span className={styles.dayCount}>{value.length} selected</span>
       </legend>
       <div className={styles.weekdayOptions}>
@@ -48,9 +46,7 @@ export function WeekdayPicker({
         ))}
       </div>
       <p id="weekdays-hint" className={styles.hint}>
-        {value.length} {value.length === 1 ? 'day' : 'days'} available for{' '}
-        {Number.isInteger(sessions) && sessions > 0 && sessions <= 7 ? sessions : 1} weekly{' '}
-        {sessions === 1 ? 'session' : 'sessions'}.
+        Select the weekdays when you can run.
       </p>
     </fieldset>
   )

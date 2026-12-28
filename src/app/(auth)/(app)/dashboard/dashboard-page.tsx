@@ -2,7 +2,9 @@ import { AppShell } from '../app-shell'
 import { AccountUnavailable } from '../account-unavailable'
 import { getAppUser } from '../access'
 import { getOwnerContext } from '@/server/authorization/ownership'
-import { getGarminIncrementalSyncState } from '@/server/garmin/incremental-sync'
+import { getTrainingSyncState } from '@/server/garmin/training-sync'
+import { getGarminHealthSyncState } from '@/server/garmin/health-sync'
+import { healthInitialImportReady } from '@/server/garmin/data-import'
 import { getMeasurementSystem } from '@/server/athlete/profile'
 import { cookies } from 'next/headers'
 import { getHealthPreferredTimezone, getHealthSnapshot } from '@/server/health/history'
@@ -12,6 +14,7 @@ import {
 } from '@/server/activity/history'
 import { activityTimezoneCookie } from '@/lib/activity-history'
 import { browserTimezoneFromCookie, resolveAthleteTimezone } from '@/lib/plan-constraints'
+import { getDashboardSchedule } from '@/server/plans/dashboard'
 import { DashboardContent } from './dashboard-content'
 import { Suspense } from 'react'
 import { AssessmentRefinementRegion } from '../training/plan/assessment/assessment-region'
@@ -28,13 +31,17 @@ export default async function DashboardPage() {
     preferredTimezone,
     browserTimezoneFromCookie(browserTimezone),
   )
-  const [measurement, sync, overview, recent, health] = await Promise.allSettled([
-    getMeasurementSystem(owner),
-    getGarminIncrementalSyncState(owner),
-    getDashboardActivityOverview(owner, timezone, now),
-    getDashboardRecentActivities(owner, now),
-    getHealthSnapshot(owner),
-  ])
+  const [measurement, trainingSync, healthSync, healthImport, overview, recent, health, schedule] =
+    await Promise.allSettled([
+      getMeasurementSystem(owner),
+      getTrainingSyncState(owner),
+      getGarminHealthSyncState(owner),
+      healthInitialImportReady(owner),
+      getDashboardActivityOverview(owner, timezone, now),
+      getDashboardRecentActivities(owner, now),
+      getHealthSnapshot(owner),
+      getDashboardSchedule(owner, timezone, now),
+    ])
   const measurementSystem = measurement.status === 'fulfilled' ? measurement.value : 'METRIC'
   return (
     <AppShell user={user} measurementSystem={measurementSystem}>
@@ -51,7 +58,11 @@ export default async function DashboardPage() {
         overview={overview.status === 'fulfilled' ? overview.value : null}
         recent={recent.status === 'fulfilled' ? recent.value : null}
         health={health.status === 'fulfilled' ? health.value : null}
-        sync={sync.status === 'fulfilled' ? sync.value : null}
+        trainingSync={trainingSync.status === 'fulfilled' ? trainingSync.value : null}
+        healthSync={healthSync.status === 'fulfilled' ? healthSync.value : null}
+        healthInitialImportReady={healthImport.status === 'fulfilled' ? healthImport.value : true}
+        nextWorkout={schedule.status === 'fulfilled' ? schedule.value.nextWorkout : null}
+        pausedPlanId={schedule.status === 'fulfilled' ? schedule.value.pausedPlanId : null}
       />
     </AppShell>
   )

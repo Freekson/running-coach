@@ -59,12 +59,14 @@ export default async function NewPlanPage({
             <h1>
               {activePlan.value.status === 'CANCELED'
                 ? 'Finish canceling your plan'
-                : 'You already have an active plan'}
+                : activePlan.value.status === 'PAUSED'
+                  ? 'Your current plan is paused'
+                  : 'You already have an active plan'}
             </h1>
             <p>
               {activePlan.value.status === 'CANCELED'
                 ? 'Retry removing its workouts before creating another plan.'
-                : 'Cancel your current plan before creating another one.'}
+                : 'Finish your current plan before creating another one.'}
             </p>
             <ButtonLink href="/plans">View your plan</ButtonLink>
           </Card>

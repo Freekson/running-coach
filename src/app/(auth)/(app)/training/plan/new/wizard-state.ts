@@ -26,6 +26,7 @@ export const wizardStateSchema = z.object({
       constraints: planConstraintsSchema,
       measurementSystem: z.enum(['METRIC', 'IMPERIAL']),
       today: z.string(),
+      completedPlanDay: z.string().optional(),
     })
     .optional(),
   exportState: exportFormStateSchema.optional(),

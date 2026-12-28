@@ -1,9 +1,11 @@
 'use client'
 
-import { CalendarDays, Layers, TriangleAlert, Flag } from 'lucide-react'
+import { useState } from 'react'
+import { CalendarDays, ChevronRight, Layers, TriangleAlert, Flag } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { ButtonLink } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { Dialog } from '@/components/ui/Dialog'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { calendarToday } from '@/lib/training-calendar'
 import { addHealthDays } from '@/lib/health-history'
@@ -18,15 +20,99 @@ import { estimateWorkout, formatDuration } from '@/lib/workout-estimate'
 import { summarizeTrainingChecks } from './plan-review-summary'
 import styles from './plan-wizard.module.scss'
 import reviewStyles from './plan-review.module.scss'
-import detailStyles from '../plan-detail.module.scss'
 import { TrainingPhases } from '../training-phases'
 
 type Preview = Extract<PlanImportResult, { valid: true }>['preview']
+type RefreshWorkout = RefreshDiff['after']
+type ReviewChange = {
+  key: string
+  kind: 'added' | 'changed' | 'removed'
+  before: RefreshWorkout | null
+  after: RefreshWorkout | null
+}
+function reviewChanges(changes: RefreshDiff[]): ReviewChange[] {
+  const created = changes.filter((change) => change.kind === 'created')
+  const pairedCreated = new Set<string>()
+  const result: ReviewChange[] = []
+
+  for (const change of changes) {
+    if (change.kind === 'unchanged' || change.kind === 'created') continue
+    if (change.kind === 'canceled') {
+      const before = change.before ?? change.after
+      const replacement = created.find(
+        (candidate) =>
+          !pairedCreated.has(candidate.workoutId) &&
+          candidate.after.scheduledDate === before.scheduledDate,
+      )
+      if (replacement) {
+        pairedCreated.add(replacement.workoutId)
+        result.push({
+          key: `changed-${change.workoutId}-${replacement.workoutId}`,
+          kind: 'changed',
+          before,
+          after: replacement.after,
+        })
+      } else {
+        result.push({
+          key: `removed-${change.workoutId}`,
+          kind: 'removed',
+          before,
+          after: null,
+        })
+      }
+      continue
+    }
+    result.push({
+      key: `changed-${change.workoutId}`,
+      kind: 'changed',
+      before: change.before,
+      after: change.after,
+    })
+  }
+
+  for (const change of created) {
+    if (pairedCreated.has(change.workoutId)) continue
+    result.push({
+      key: `added-${change.workoutId}`,
+      kind: 'added',
+      before: null,
+      after: change.after,
+    })
+  }
+
+  return result.sort((a, b) => {
+    const aDate = a.after?.scheduledDate ?? a.before?.scheduledDate ?? ''
+    const bDate = b.after?.scheduledDate ?? b.before?.scheduledDate ?? ''
+    return aDate.localeCompare(bDate) || a.key.localeCompare(b.key)
+  })
+}
+
+function ChangeWorkout({
+  workout,
+  title = workout.definition.name,
+  date,
+}: {
+  title?: string
+  workout: RefreshWorkout
+  date?: string
+}) {
+  return (
+    <section className={reviewStyles.changeWorkout}>
+      <h3>{title}</h3>
+      {date && (
+        <p>
+          {workout.definition.name} · {date} · {workout.cancelled ? 'Canceled' : 'Scheduled'}
+        </p>
+      )}
+      <Badge>{workout.definition.sport.toLowerCase()}</Badge>
+      <WorkoutSteps nodes={workout.definition.steps} />
+    </section>
+  )
+}
 export function PlanReview({
   preview,
   timezone,
   goalName = 'Training goal',
-  sessionsPerWeek,
   measurementSystem = 'METRIC',
   goalAssessment,
   eventDate,
@@ -35,7 +121,6 @@ export function PlanReview({
   preview: Preview
   timezone: string
   goalName?: string
-  sessionsPerWeek?: number
   measurementSystem?: MeasurementSystem
   goalAssessment?: GoalFeasibility
   eventDate?: string | null
@@ -133,9 +218,7 @@ export function PlanReview({
           </div>
           <div>
             <dt>Training schedule</dt>
-            <dd>
-              {sessionsPerWeek ? `${sessions(sessionsPerWeek)}/week` : sessions(schedule.length)}
-            </dd>
+            <dd>{sessions(schedule.length)} in this window</dd>
           </div>
           {eventDate && (
             <div>
@@ -274,78 +357,89 @@ export function PlanReview({
   )
 }
 
-export function RefreshChanges({
-  changes,
-  proposedLabel = 'Proposed',
-}: {
-  changes: RefreshDiff[]
-  proposedLabel?: string
-}) {
+export function RefreshChanges({ changes }: { changes: RefreshDiff[] }) {
   const locale = useBrowserLocale()
   const date = (value: string) => formatLocalDate(value, locale)
-  const changed = changes.filter((change) => change.kind !== 'unchanged')
-  const unchanged = changes.filter((change) => change.kind === 'unchanged')
+  const [selectedChange, setSelectedChange] = useState<ReviewChange>()
+  const visibleChanges = reviewChanges(changes)
   const labels = {
-    created: 'Added',
-    changed: 'Updated',
-    canceled: 'Canceled',
-    unchanged: 'Unchanged',
+    added: 'Added',
+    changed: 'Changed',
+    removed: 'Removed',
   }
+  const count = (kind: ReviewChange['kind']) =>
+    visibleChanges.filter((change) => change.kind === kind).length
+  const summary = [
+    count('added') > 0 ? `${count('added')} added` : null,
+    count('changed') > 0 ? `${count('changed')} changed` : null,
+    count('removed') > 0 ? `${count('removed')} removed` : null,
+  ].filter(Boolean)
+  const unchanged = changes.filter((change) => change.kind === 'unchanged').length
+  const selectedWorkout = selectedChange?.after ?? selectedChange?.before
+  const comparingWorkouts = Boolean(selectedChange?.before && selectedChange.after)
+
   return (
     <>
-      <p>
-        {(['created', 'changed', 'canceled'] as const)
-          .map(
-            (kind) =>
-              `${changes.filter((change) => change.kind === kind).length} ${labels[kind].toLowerCase()}`,
-          )
-          .join(' · ')}
+      <p className={reviewStyles.changeSummary}>
+        {summary.length > 0 ? summary.join(' · ') : 'No upcoming workouts changed.'}
+        {unchanged > 0 && ` · ${unchanged} unchanged`}
       </p>
-      {changed.map((change) => (
-        <details key={change.workoutId} className={styles.day}>
-          <summary>
-            {labels[change.kind]}: {change.after.definition.name} ·{' '}
-            {date(change.after.scheduledDate)}
-          </summary>
-          <div className={detailStyles.comparison}>
-            <section>
-              <h3>Before</h3>
-              {change.before ? (
-                <>
-                  <p>
-                    {change.before.definition.name} · {date(change.before.scheduledDate)} ·{' '}
-                    {change.before.cancelled ? 'Canceled' : 'Scheduled'}
-                  </p>
-                  <Badge>{change.before.definition.sport.toLowerCase()}</Badge>
-                  <WorkoutSteps nodes={change.before.definition.steps} />
-                </>
-              ) : (
-                <p>No session scheduled.</p>
-              )}
-            </section>
-            <section>
-              <h3>{proposedLabel}</h3>
-              <p>
-                {change.after.definition.name} · {date(change.after.scheduledDate)} ·{' '}
-                {change.after.cancelled ? 'Canceled' : 'Scheduled'}
-              </p>
-              <Badge>{change.after.definition.sport.toLowerCase()}</Badge>
-              <WorkoutSteps nodes={change.after.definition.steps} />
-            </section>
-          </div>
-        </details>
-      ))}
-      {unchanged.length > 0 && (
-        <details className={styles.day}>
-          <summary>Unchanged sessions ({unchanged.length})</summary>
-          <ul>
-            {unchanged.map((change) => (
-              <li key={change.workoutId}>
-                {change.after.definition.name} · {date(change.after.scheduledDate)}
-              </li>
-            ))}
-          </ul>
-        </details>
+      {visibleChanges.length > 0 && (
+        <div className={reviewStyles.changeList}>
+          {visibleChanges.map((change) => {
+            const workout = change.after ?? change.before!
+            const beforeName = change.before?.definition.name
+            const afterName = change.after?.definition.name
+            const name =
+              change.kind === 'changed' && beforeName && afterName && beforeName !== afterName
+                ? `${beforeName} → ${afterName}`
+                : workout.definition.name
+            return (
+              <button
+                type="button"
+                className={reviewStyles.changeRow}
+                key={change.key}
+                onClick={() => setSelectedChange(change)}
+              >
+                <span className={reviewStyles.changeType}>{labels[change.kind]}</span>
+                <span className={reviewStyles.changeDetails}>
+                  <strong>{name}</strong>
+                  <small>{date(workout.scheduledDate)}</small>
+                </span>
+                <ChevronRight size={18} aria-hidden="true" />
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {unchanged > 0 && (
+        <p className={reviewStyles.unchangedNote}>Unchanged workouts are not shown here.</p>
+      )}
+      {selectedChange && selectedWorkout && (
+        <Dialog
+          open
+          size={comparingWorkouts ? 'wide' : 'default'}
+          scroll="body"
+          title={`${labels[selectedChange.kind]} · ${date(selectedWorkout.scheduledDate)}`}
+          onClose={() => setSelectedChange(undefined)}
+        >
+          {selectedChange.before && selectedChange.after ? (
+            <div className={reviewStyles.changeComparison}>
+              <ChangeWorkout
+                title="Before"
+                workout={selectedChange.before}
+                date={date(selectedChange.before.scheduledDate)}
+              />
+              <ChangeWorkout
+                title="After"
+                workout={selectedChange.after}
+                date={date(selectedChange.after.scheduledDate)}
+              />
+            </div>
+          ) : (
+            <ChangeWorkout workout={selectedWorkout} />
+          )}
+        </Dialog>
       )}
     </>
   )

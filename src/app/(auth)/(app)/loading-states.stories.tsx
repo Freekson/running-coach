@@ -5,7 +5,6 @@ import { GoalsSkeleton } from './goals/goals-skeleton'
 import { HealthSkeleton } from './health/health-skeleton'
 import { SettingsSkeleton } from './settings/settings-skeleton'
 import { ActivityDetailSkeleton } from './training/[id]/activity-detail-skeleton'
-import { MatchingSkeleton } from './training/[id]/match/matching-skeleton'
 import { PlanHistorySkeleton } from './training/plan/[id]/plan-history-skeleton'
 import {
   PlanWizardSkeleton,
@@ -29,7 +28,6 @@ export const Dashboard: Story = { render: () => <DashboardSkeleton /> }
 export const Goals: Story = { render: () => <GoalsSkeleton /> }
 export const Health: Story = { render: () => <HealthSkeleton /> }
 export const ActivityDetail: Story = { render: () => <ActivityDetailSkeleton /> }
-export const Matching: Story = { render: () => <MatchingSkeleton /> }
 export const PlanHistory: Story = { render: () => <PlanHistorySkeleton /> }
 export const Wizard: Story = { render: () => <PlanWizardSkeleton /> }
 export const PlanReview: Story = { render: () => <PlanReviewSkeleton /> }

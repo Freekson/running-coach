@@ -1,14 +1,6 @@
 'use client'
 
-import {
-  ArrowRight,
-  BedDouble,
-  Heart,
-  HeartPulse,
-  Info,
-  MoonStar,
-  type LucideIcon,
-} from 'lucide-react'
+import { ArrowRight, BedDouble, Heart, HeartPulse, MoonStar, type LucideIcon } from 'lucide-react'
 import Link from 'next/link'
 import { InlineSkeleton, Skeleton } from '@/components/ui/Skeleton'
 import { Card } from '@/components/ui/Card'
@@ -137,12 +129,14 @@ export function HealthSnapshot({
   failedSleepDate,
   variant = 'default',
   loading = false,
+  className,
 }: {
   data: HealthSnapshotData | null
   asOfInstant: string
   failedSleepDate?: string | null
   variant?: 'default' | 'compact'
   loading?: boolean
+  className?: string
 }) {
   const timezone = useAthleteTimezone()
   const clientReady = useClientReady()
@@ -150,15 +144,28 @@ export function HealthSnapshot({
   return (
     <Card
       as="section"
-      className={`${styles.card} ${variant === 'compact' ? styles.compact : ''}`}
+      className={`${styles.card} ${variant === 'compact' ? styles.compact : ''} ${className ?? ''}`}
       aria-labelledby="health-snapshot-heading"
     >
-      <SectionHeading
-        icon={variant === 'compact' ? Heart : HeartPulse}
-        id="health-snapshot-heading"
-        title={variant === 'compact' ? 'Health snapshot' : 'Latest health measurements'}
-        subtitle={variant === 'compact' ? 'Latest available' : 'Garmin daily health data'}
-      />
+      <div className={styles.header}>
+        <SectionHeading
+          icon={variant === 'compact' ? Heart : HeartPulse}
+          id="health-snapshot-heading"
+          title={variant === 'compact' ? 'Health snapshot' : 'Latest health measurements'}
+          subtitle={variant === 'compact' ? 'Latest available' : 'Garmin daily health data'}
+        />
+        {variant === 'compact' &&
+          (loading ? (
+            <span className={styles.headerLink}>
+              Open Health <ArrowRight size={18} strokeWidth={2} aria-hidden="true" />
+            </span>
+          ) : (
+            <Link className={styles.headerLink} href={state === 'unavailable' ? '/' : '/health'}>
+              {state === 'unavailable' ? 'Try again' : 'Open Health'}{' '}
+              <ArrowRight size={18} strokeWidth={2} aria-hidden="true" />
+            </Link>
+          ))}
+      </div>
       {loading && (
         <span role="status" className={styles.visuallyHidden}>
           Loading saved health data
@@ -222,25 +229,6 @@ export function HealthSnapshot({
             'No Garmin health check yet.'
           )}
         </p>
-      )}
-      {variant === 'compact' && (
-        <footer className={styles.footer}>
-          <p>
-            <Info size={20} strokeWidth={2} aria-hidden="true" focusable="false" />
-            Latest health metrics from Garmin. View full trends in Health.
-          </p>
-          {loading ? (
-            <span className={styles.loadingLink}>
-              Open Health{' '}
-              <ArrowRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-            </span>
-          ) : (
-            <Link href={state === 'unavailable' ? '/' : '/health'}>
-              {state === 'unavailable' ? 'Try again' : 'Open Health'}{' '}
-              <ArrowRight size={18} strokeWidth={2} aria-hidden="true" focusable="false" />
-            </Link>
-          )}
-        </footer>
       )}
     </Card>
   )

@@ -75,7 +75,10 @@ describe('planning instructions for Intervals.icu publication', () => {
           })
         : request
       const prompt = createPlanExchangePackage(adapted).instructions
-      expect(prompt).toContain('Omit every step name by default')
+      expect(prompt).toContain('Give every generated workout step a short, non-empty name')
+      expect(prompt).toContain('including every step inside a repeat group')
+      expect(prompt).toContain('{"type":"step","name":"Easy run","termination":')
+      expect(prompt).toContain('Keep a supplied initialAssessment definition exactly as provided')
       expect(prompt).toContain('English letters and spaces only')
       expect(prompt).toContain(
         'lap, ramp, free, freeride, pace, hr, lthr, power, intensity or repeat',
@@ -93,7 +96,7 @@ describe('planning instructions for Intervals.icu publication', () => {
   it('uses the current instructions when generating an artifact from a previously issued snapshot', () => {
     const snapshot = initialV2Fixture(owner)
     const artifact = exportArtifact(snapshot)
-    expect(artifact.prompt).toContain('Omit every step name by default')
+    expect(artifact.prompt).toContain('Give every generated workout step a short, non-empty name')
     expect(artifact.prompt).toContain('saved as training-plan.json and uploaded')
     expect(artifact.prompt).not.toContain('paste/import path')
     expect(JSON.parse(artifact.json).request).toEqual(snapshot)

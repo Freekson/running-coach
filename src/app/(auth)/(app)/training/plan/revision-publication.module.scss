@@ -1,0 +1,48 @@
+.groups {
+  display: grid;
+  gap: var(--card-gap);
+}
+
+.group h3 {
+  margin: 0 0 0.375rem;
+  font-family: var(--font-heading), system-ui, sans-serif;
+  font-size: var(--type-size-label);
+  color: var(--color-text-muted);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--color-border);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--action-gap);
+  padding-block: 0.625rem;
+  border-block-end: 1px solid var(--color-border);
+}
+
+.rowContent {
+  display: grid;
+  gap: 0.125rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  strong {
+    font-weight: var(--type-weight-semibold);
+  }
+
+  time,
+  p {
+    font-size: var(--type-size-caption);
+    color: var(--color-text-muted);
+  }
+}
+
+.row > button {
+  flex: none;
+}

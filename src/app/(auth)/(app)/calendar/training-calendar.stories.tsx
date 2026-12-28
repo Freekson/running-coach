@@ -53,6 +53,21 @@ export default meta
 type Story = StoryObj<typeof meta>
 export const Week: Story = {}
 export const Month: Story = { args: { data: calendarFixture('month') } }
+export const PausedPlan: Story = {
+  args: {
+    data: {
+      ...calendarFixture('month'),
+      pausedPlanId: 'paused-plan',
+      pauses: [{ startDate: '2026-11-10', endDate: null }],
+      days: calendarFixture('month').days.map((day) => ({
+        ...day,
+        workouts: day.workouts.filter(
+          (workout) => day.date < '2026-11-10' || workout.status === 'completed',
+        ),
+      })),
+    },
+  },
+}
 export const Mobile: Story = {
   decorators: [
     (Story) => (

@@ -5,7 +5,9 @@ import styles from './page-loading.module.scss'
 export function PageLoading() {
   return (
     <main className={styles.page}>
-      <LoadingState label="Loading page..." />
+      <div className={styles.loadingCenter}>
+        <LoadingState label="" />
+      </div>
       <LoadingRecovery />
     </main>
   )

@@ -76,7 +76,7 @@ export function UpdatePlanSelection({
                 href={selected ? `/training/plan/refresh?planId=${selected.id}` : '/plans'}
                 disabled={!selected}
               >
-                Update plan
+                {selected?.paused ? 'Resume plan' : 'Update plan'}
               </ButtonLink>
               {selected && (
                 <ButtonLink href={`/training/plan/${selected.id}`} variant="secondary">

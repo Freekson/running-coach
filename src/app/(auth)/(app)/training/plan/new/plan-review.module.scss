@@ -100,8 +100,112 @@
     margin-top: 0.5rem;
   }
 }
+.changeSummary {
+  color: var(--color-text-muted);
+}
+.changeList {
+  display: grid;
+  gap: 0.625rem;
+}
+.changeRow {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  text-align: start;
+  cursor: pointer;
+  font: inherit;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+
+  &:hover {
+    border-color: var(--color-primary);
+    background: var(--color-surface-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+  }
+
+  > svg {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--color-primary);
+  }
+}
+.changeType {
+  flex: none;
+  min-width: 4.75rem;
+  color: var(--color-primary);
+  font-size: var(--type-size-caption);
+  font-weight: var(--type-weight-semibold);
+}
+.changeDetails {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+
+  strong,
+  small {
+    overflow-wrap: anywhere;
+  }
+
+  small {
+    color: var(--color-text-muted);
+  }
+}
+.unchangedNote {
+  color: var(--color-text-muted);
+  font-size: var(--type-size-caption);
+}
+.changeComparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--card-gap);
+
+  > section {
+    padding: 1rem;
+    border-radius: 0.75rem;
+    background: var(--color-surface-raised);
+  }
+}
+.changeWorkout {
+  min-width: 0;
+
+  h3 {
+    margin: 0 0 0.5rem;
+    font-size: var(--type-size-card);
+  }
+
+  p {
+    margin: 0 0 0.75rem;
+    color: var(--color-text-muted);
+  }
+
+  > span {
+    display: inline-flex;
+    margin-bottom: 0.75rem;
+  }
+}
 @media (max-width: 40rem) {
   .overview {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .changeComparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .changeRow {
+    align-items: flex-start;
+  }
+  .changeType {
+    min-width: 4.25rem;
   }
 }

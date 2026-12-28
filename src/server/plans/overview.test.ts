@@ -148,7 +148,7 @@ it('uses the saved workout definition and owner-scoped publication status for as
   )
 })
 
-it('summarizes completed and scheduled workouts without counting canceled sessions', async () => {
+it('uses current completion outcomes for progress and the next workout', async () => {
   const workout = (id: string, completed: boolean, cancelled: boolean) => ({
     workoutId: id,
     scheduledDate: new Date('2090-01-05T00:00:00Z'),
@@ -172,7 +172,15 @@ it('summarizes completed and scheduled workouts without counting canceled sessio
         snapshot: null,
         workouts: [
           workout('done', true, false),
-          workout('next', false, false),
+          {
+            ...workout('next', true, false),
+            workout: {
+              completedAt: new Date('2090-01-05T01:00:00Z'),
+              completionAt: null,
+              completionFromActivity: true,
+              completedActivityId: null,
+            },
+          },
           workout('cancelled', false, true),
         ],
       },

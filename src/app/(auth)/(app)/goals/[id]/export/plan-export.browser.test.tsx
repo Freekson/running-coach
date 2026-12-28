@@ -94,6 +94,45 @@ async function preview() {
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
   )
 }
+it('allows refresh schedule edits without showing the immutable running background', async () => {
+  const onContinue = vi.fn()
+  onSchedule.mockImplementation(async (input) => ({
+    success: true,
+    value: { version: 1, constraints: input.constraints },
+  }))
+  await act(async () =>
+    root.render(
+      <PlanExportScreen
+        key="refresh-schedule"
+        stage="constraints"
+        goalId="synthetic-goal"
+        goalName={setup.goalName}
+        initialSetup={{
+          ...setup,
+          mode: 'refresh',
+          runningBackground: 'returning_runner',
+        }}
+        onOpen={onOpen}
+        onPreview={onPreview}
+        onValidate={onValidate}
+        onSchedule={onSchedule}
+        onContinue={onContinue}
+      />,
+    ),
+  )
+  expect(container.querySelector('#sessions')).toBeNull()
+  expect(container.querySelector('[aria-label="Tuesday"]')).not.toBeNull()
+  expect(container.querySelector('#experience')).toBeNull()
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
+  await preview()
+  expect(onSchedule).toHaveBeenCalledWith(
+    expect.objectContaining({
+      constraints: expect.objectContaining({ availableWeekdays: [1, 2, 3, 6] }),
+    }),
+  )
+  expect(onContinue).toHaveBeenCalledOnce()
+})
+
 it('keeps event dates hidden until requested and requires an explicit legacy-date choice', async () => {
   onSchedule.mockImplementation(async (input) => ({
     success: true,
@@ -290,6 +329,41 @@ it('does not add an assessment workout to a newly prepared full plan', async () 
   expect(onPreview.mock.calls.at(-1)![0]).not.toHaveProperty('initialAssessment')
 })
 
+it.each([
+  [undefined, '2026-11-16', '2026-11-29'],
+  ['2026-11-16', '2026-11-18', '2026-12-01'],
+] as const)(
+  'resumes the plan on its first available day when the completed day is %s',
+  async (completedPlanDay, startDate, endDate) => {
+    await act(async () =>
+      root.render(
+        <PlanExportScreen
+          key="resume"
+          stage="exchange"
+          goalId="synthetic-goal"
+          goalName={setup.goalName}
+          initialSetup={{ ...setup, mode: 'refresh', completedPlanDay }}
+          initialState={{
+            length: '14',
+            start: setup.today,
+            consent: defaultExportConsent,
+            background: { experience: 'unknown', firstWorkoutEver: null },
+            race: { date: '', distance: '', seconds: '', kind: 'race' },
+          }}
+          onOpen={onOpen}
+          onPreview={onPreview}
+          onValidate={onValidate}
+          onSchedule={onSchedule}
+        />,
+      ),
+    )
+    await click(button('Copy prompt'))
+    expect(onPreview).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ allowedDetailWindow: { startDate, endDate } }),
+    )
+  },
+)
+
 it.each(['initial', 'refresh'] as const)(
   'always includes feedback for %s plans, including restored older settings',
   async (mode) => {
@@ -337,7 +411,11 @@ it.each(['initial', 'refresh'] as const)(
             mode,
             today: '2026-12-06',
             goalDate: '2026-12-19',
-            constraints: { ...setup.constraints, startDate: '2026-12-06' },
+            constraints: {
+              ...setup.constraints,
+              availableWeekdays: [0, 1, 3, 6],
+              startDate: '2026-12-06',
+            },
           }}
           initialState={{
             length: '14',
@@ -354,17 +432,12 @@ it.each(['initial', 'refresh'] as const)(
       ),
     )
     await click(button('Copy prompt'))
-    if (mode === 'initial') {
-      expect(onPreview).toHaveBeenCalledWith(
-        expect.objectContaining({
-          allowedDetailWindow: { startDate: '2026-12-06', endDate: '2026-12-19' },
-        }),
-      )
-      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(artifact.prompt)
-    } else {
-      expect(onPreview).not.toHaveBeenCalled()
-      expect(notifications()).toContain('tomorrow onward for this update')
-    }
+    expect(onPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowedDetailWindow: { startDate: '2026-12-06', endDate: '2026-12-19' },
+      }),
+    )
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(artifact.prompt)
   },
 )
 
@@ -409,8 +482,8 @@ it('preserves approved constraints when the legacy goal export opens a refresh',
   )
   expect(container.querySelector('#sessions')).toBeNull()
   expect(container.querySelector('#plan-start')).toBeNull()
-  expect(container.querySelector('#detail-start')).not.toBeNull()
-  expect(container.textContent).toContain('Saved schedule: 3 sessions per week')
+  expect(container.querySelector('#detail-start')).toBeNull()
+  expect(container.textContent).not.toContain('Saved schedule: 3 sessions per week')
   await preview()
   expect(onSchedule).not.toHaveBeenCalled()
   expect(onPreview).toHaveBeenCalledWith(
@@ -482,22 +555,23 @@ it('shows optional health sharing guidance in a keyboard-accessible tooltip', as
   expect(onPreview).not.toHaveBeenCalled()
 })
 
-it('selects independent weekdays, reports the count and blocks an impossible schedule', async () => {
+it('selects independent weekdays without coupling them to a fixed weekly frequency', async () => {
   expect(container.querySelector('[aria-label="Monday"]')?.getAttribute('aria-pressed')).toBe(
     'true',
   )
   await click(container.querySelector<HTMLButtonElement>('[aria-label="Monday"]')!)
-  expect(container.querySelector('#weekdays-hint')?.textContent).toContain('2 days available')
-  await preview()
-  expect(notifications()).toContain(
-    'Choose at least as many available training days as sessions per week',
+  expect(container.querySelector('#weekdays-hint')?.textContent).toBe(
+    'Select the weekdays when you can run.',
   )
-  expect(container.querySelector('[role=alert]')).toBeNull()
-  expect(container.querySelector('form')?.textContent).not.toContain('Choose at least as many')
-  expect(onPreview).not.toHaveBeenCalled()
-  expect(onSchedule).not.toHaveBeenCalled()
+  await preview()
+  expect(notifications()).not.toContain('Choose at least as many')
+  expect(onSchedule).toHaveBeenCalledWith(
+    expect.objectContaining({
+      constraints: expect.objectContaining({ availableWeekdays: [3, 6] }),
+    }),
+  )
+  expect(onPreview).toHaveBeenCalledOnce()
   await click(container.querySelector<HTMLButtonElement>('[aria-label="Tuesday"]')!)
-  expect(container.querySelector('#weekdays-hint')?.textContent).toContain('3 days available')
   onSchedule.mockResolvedValueOnce({
     success: true,
     value: { version: 1, constraints: { ...setup.constraints, availableWeekdays: [2, 3, 6] } },
@@ -508,7 +582,7 @@ it('selects independent weekdays, reports the count and blocks an impossible sch
       constraints: expect.objectContaining({ availableWeekdays: [2, 3, 6] }),
     }),
   )
-  expect(onPreview).toHaveBeenCalledOnce()
+  expect(onPreview).toHaveBeenCalledTimes(2)
 })
 
 it('validates the rolling window before saving or continuing', async () => {

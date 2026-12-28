@@ -49,15 +49,30 @@ vi.mock('@/server/auth/current-user', () => ({ isVerifiedCurrentUser: () => true
 const mocks = vi.hoisted(() => ({ client: vi.fn() }))
 vi.mock('@/server/db/client', () => ({ getPrismaClient: mocks.client }))
 import { getOwnerContext, InvalidOwnerContextError } from '@/server/authorization/ownership'
+import { assertGoalFeasible } from '@/server/goals/feasibility'
+import { evaluateGoalFeasibility, type FeasibilityContext } from '@/lib/goal-feasibility'
+import { unknownFeasibilityContext } from '@/lib/goal-feasibility.fixtures'
+import type { ExchangeRequest } from '@/schemas/plan-exchange.v1'
 import { previewPlanImport } from './import'
 import {
   fixtureId,
   fixtureNow,
-  initialFixture,
+  initialFixture as legacyInitialFixture,
   initialResponseFixture,
-  refreshFixture,
+  refreshFixture as legacyRefreshFixture,
   refreshResponseFixture,
 } from './fixtures'
+
+function currentConstraints<T extends ExchangeRequest>(request: T): T {
+  delete request.draft.constraints.sessionsPerWeek
+  delete request.draft.constraints.maxSessionMinutes
+  return request
+}
+
+const initialFixture = (...args: Parameters<typeof legacyInitialFixture>) =>
+  currentConstraints(legacyInitialFixture(...args))
+const refreshFixture = (...args: Parameters<typeof legacyRefreshFixture>) =>
+  currentConstraints(legacyRefreshFixture(...args))
 
 const owner = getOwnerContext({ id: fixtureId(900), role: 'USER', email: null })
 const other = getOwnerContext({ id: fixtureId(901), role: 'ADMIN', email: null })
@@ -254,6 +269,47 @@ function setupRefresh() {
 }
 
 describe('RUN-36 live owner-bound preview', () => {
+  it('checks the proposed starter workload when replacing an editable workout today', async () => {
+    const { request, rows } = setupRefresh()
+    request.generatedAt = '2026-11-16T03:00:00.000Z'
+    request.athleteLocalDate = '2026-11-16'
+    request.currentApprovedRevision.workouts[0].scheduledDate = request.athleteLocalDate
+    request.allowedWorkoutIds = []
+    rows[0].scheduledDate = new Date(`${request.athleteLocalDate}T00:00:00Z`)
+    vi.setSystemTime(new Date(request.generatedAt))
+    const context: FeasibilityContext = {
+      ...unknownFeasibilityContext,
+      background: 'new_runner',
+      today: request.athleteLocalDate,
+    }
+    vi.mocked(assertGoalFeasible).mockResolvedValueOnce({
+      context,
+      assessment: evaluateGoalFeasibility(request.goal, context),
+    })
+    const response = refreshResponseFixture()
+    response.operations = [
+      {
+        operation: 'create',
+        workoutId: fixtureId(203),
+        scheduledDate: request.athleteLocalDate,
+        definition: {
+          ...rows[0].definition,
+          steps: [
+            {
+              type: 'step',
+              termination: { type: 'distance', distanceMeters: 15000 },
+              target: { type: 'free' },
+            },
+          ],
+        },
+      },
+    ]
+
+    expect(await previewPlanImport(owner, command, JSON.stringify(response))).toMatchObject({
+      valid: false,
+      errors: [expect.objectContaining({ code: 'plan_progression' })],
+    })
+  })
   it('gives new-plan guidance when the goal horizon changes after export', async () => {
     setupRefresh()
     const goal = await tx.goal.findFirst()
@@ -316,15 +372,17 @@ describe('RUN-36 live owner-bound preview', () => {
       .mockResolvedValueOnce({ id: fixtureId(999) })
     const result = await previewPlanImport(owner, command, JSON.stringify(initialResponseFixture()))
     expect(!result.valid && result.errors[0].code).toBe('stale_request')
+    expect(!result.valid && result.errors[0].path).toEqual(['requestId'])
+    expect(!result.valid && result.errors[0].message).toContain('different request')
     expect(!result.valid && result.repairPrompt).toBeNull()
   })
   it('rejects a concurrently edited draft, changed goal and changed constraints', async () => {
     const originalDraft = await tx.planDraft.findFirst()
     const originalGoal = await tx.goal.findFirst()
-    for (const [draft, goal] of [
-      [{ ...originalDraft, version: 1 }, originalGoal],
-      [originalDraft, { ...originalGoal, name: 'Changed selected goal' }],
-      [{ ...originalDraft, maxSessionMinutes: 15 }, originalGoal],
+    for (const [draft, goal, path] of [
+      [{ ...originalDraft, version: 1 }, originalGoal, ['draft']],
+      [originalDraft, { ...originalGoal, name: 'Changed selected goal' }, ['goal']],
+      [{ ...originalDraft, availableWeekdays: [1, 3, 5] }, originalGoal, ['draft', 'constraints']],
     ]) {
       tx.planDraft.findFirst.mockResolvedValue(draft)
       tx.goal.findFirst.mockResolvedValue(goal)
@@ -334,6 +392,7 @@ describe('RUN-36 live owner-bound preview', () => {
         JSON.stringify(initialResponseFixture()),
       )
       expect(!result.valid && result.errors[0].code).toBe('stale_request')
+      expect(!result.valid && result.errors[0].path).toEqual(path)
     }
   })
   it('rechecks revision identity against the current plan pointer', async () => {
@@ -375,7 +434,7 @@ describe('RUN-36 live owner-bound preview', () => {
     const text = JSON.stringify(response)
     const original = await previewPlanImport(owner, command, text)
     if (!original.valid) throw new Error('Expected an initial valid preview')
-    expect(original.preview.sessions.map((w) => w.workoutId)).toContain(rows[0].workoutId)
+    expect(original.preview.sessions.map((w) => w.workoutId)).not.toContain(rows[0].workoutId)
     rows[0].workout.completedAt = fixtureNow
     const result = await previewPlanImport(
       owner,
@@ -386,6 +445,8 @@ describe('RUN-36 live owner-bound preview', () => {
       text,
     )
     expect(!result.valid && result.errors[0].code).toBe('stale_request')
+    expect(!result.valid && result.errors[0].path).toEqual(['currentApprovedRevision', 'workouts'])
+    expect(!result.valid && result.errors[0].message).toContain('completion changed')
     expect(!result.valid && result.repairPrompt).toBeNull()
   })
   it('rejects a response whose previously completed match was unlinked after export', async () => {
@@ -431,9 +492,20 @@ describe('RUN-36 live owner-bound preview', () => {
   })
   it('requires a fresh export when the detail window is no longer entirely future', async () => {
     setupRefresh()
-    vi.setSystemTime(new Date('2026-11-17T00:00:00Z'))
+    vi.setSystemTime(new Date('2026-11-16T15:00:00Z'))
     const result = await previewPlanImport(owner, command, JSON.stringify(refreshResponseFixture()))
-    expect(!result.valid && result.errors[0].code).toBe('stale_request')
+    expect(result).toMatchObject({
+      valid: false,
+      errors: [
+        {
+          code: 'stale_request',
+          path: ['allowedDetailWindow'],
+          message:
+            'The start date in your ChatGPT request has already passed. Generate a new prompt with current dates.',
+        },
+      ],
+      repairPrompt: null,
+    })
   })
   it('refuses an elapsed workout in its own timezone even while the request window remains future', async () => {
     const { request, rows } = setupRefresh()
@@ -442,7 +514,7 @@ describe('RUN-36 live owner-bound preview', () => {
     request.currentApprovedRevision.workouts[0].timezone = 'Pacific/Kiritimati'
     rows[0].scheduledDate = new Date('2026-11-16')
     rows[0].timezone = 'Pacific/Kiritimati'
-    vi.setSystemTime(new Date('2026-11-15T10:00:00Z'))
+    vi.setSystemTime(new Date('2026-11-16T10:00:00Z'))
     const result = await previewPlanImport(owner, command, JSON.stringify(refreshResponseFixture()))
     expect(!result.valid && result.errors.some((e) => e.code === 'locked_workout')).toBe(true)
   })

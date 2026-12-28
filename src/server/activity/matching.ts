@@ -17,13 +17,40 @@ import {
   OwnedResourceNotFoundError,
   type OwnerContext,
 } from '@/server/authorization/ownership'
-import { planTransaction, PlanConflictError, assertActivePlan } from '@/server/plans/transaction'
+import {
+  planTransaction,
+  PlanConflictError,
+  assertRefreshablePlan,
+  refreshablePlanStatus,
+} from '@/server/plans/transaction'
 import { activityReadScope } from './visibility'
 import { matchCandidate, matchingMetrics } from './matching-metrics'
 import { activityDuplicateGroup } from './duplicate-group'
 import { preferredWorkoutFeedback } from '@/server/plans/assessment/feedback-selection'
 
 export class ActivityMatchError extends Error {}
+
+class AssessmentActivityMatchError extends ActivityMatchError {}
+
+type MatchCommand = {
+  activityId: string
+  expectedWorkoutId: string | null
+  planId: string
+  expectedRevisionId: string
+  workoutId: string
+}
+
+function matchablePlanAt(startedAt: Date) {
+  return {
+    status: refreshablePlanStatus,
+    pauses: {
+      none: {
+        startedAt: { lte: startedAt },
+        OR: [{ endedAt: null }, { endedAt: { gt: startedAt } }],
+      },
+    },
+  } satisfies Prisma.TrainingPlanWhereInput
+}
 
 async function requireActivity(
   tx: Prisma.TransactionClient,
@@ -72,8 +99,8 @@ export async function getActivityMatching(
           gte: new Date(`${addCalendarDays(searchDate, -7)}T00:00:00Z`),
           lte: new Date(`${addCalendarDays(searchDate, 7)}T00:00:00Z`),
         },
-        workout: { completedActivityId: null },
-        revision: { currentFor: { some: { userId, status: 'ACTIVE' as const } } },
+        workout: { completedActivityId: null, removedByPause: false },
+        revision: { currentFor: { some: { userId, ...matchablePlanAt(activity.startedAt) } } },
       }),
       orderBy: [{ scheduledDate: 'asc' }, { workoutId: 'asc' }],
     })
@@ -84,7 +111,7 @@ export async function getActivityMatching(
           activity.sportType !== 'OTHER',
       )
       .map((m) => matchCandidate(m, source))
-    const plausible = candidates.filter((c) => c.sameLocalDate)
+      .filter((candidate) => candidate.sameLocalDate && candidate.metricAgreement)
     const group = await activityDuplicateGroup(tx, owner, activity.id)
     const duplicateLinked =
       !!(await tx.plannedWorkout.findFirst({
@@ -137,14 +164,10 @@ export async function getActivityMatching(
       searchDate,
       candidates,
       suggestionWorkoutId:
-        !linked &&
-        !duplicateLinked &&
-        group.length === 1 &&
-        plausible.length === 1 &&
-        plausible[0].metricAgreement
-          ? plausible[0].workoutId
+        !linked && !duplicateLinked && group.length === 1 && candidates.length === 1
+          ? candidates[0].workoutId
           : null,
-      ambiguous: plausible.length > 1,
+      ambiguous: candidates.length > 1,
       duplicateCount: group.length - 1,
       duplicateLinked,
       linkedDuplicates: duplicateWorkouts.flatMap((w) =>
@@ -169,89 +192,173 @@ export async function getActivityMatching(
   })
 }
 
+async function linkActivityInTransaction(
+  tx: Prisma.TransactionClient,
+  owner: OwnerContext,
+  command: MatchCommand,
+  chooseMatch = false,
+) {
+  const activity = await requireActivity(tx, owner, command.activityId)
+  if ((activity.plannedWorkout?.id ?? null) !== command.expectedWorkoutId)
+    throw new PlanConflictError('Activity link changed; reload before continuing.')
+  if (chooseMatch && activity.plannedWorkout)
+    throw new ActivityMatchError('This activity is already matched to a planned session.')
+  const plan = await tx.trainingPlan.findFirst({
+    where: ownedWhere(owner, { id: command.planId }),
+  })
+  if (!plan) throw new OwnedResourceNotFoundError()
+  assertRefreshablePlan(plan)
+  if (plan.currentRevisionId !== command.expectedRevisionId) throw new PlanConflictError()
+  const member = await tx.planRevisionWorkout.findFirst({
+    where: ownedWhere(owner, {
+      planId: plan.id,
+      revisionId: command.expectedRevisionId,
+      workoutId: command.workoutId,
+      cancelled: false,
+      revision: { currentFor: { some: ownedWhere(owner, matchablePlanAt(activity.startedAt)) } },
+    }),
+    include: { workout: true },
+  })
+  if (!member || member.workout.removedByPause) throw new OwnedResourceNotFoundError()
+  const definition = workoutDefinitionSchema.parse(member.definition)
+  if (definition.sport !== activity.sportType || definition.sport === 'OTHER')
+    throw new ActivityMatchError('Choose a workout with the same supported sport.')
+  if (chooseMatch) {
+    const candidate = matchCandidate(member, {
+      startedAt: activity.startedAt,
+      sportType: activity.sportType,
+      metrics: matchingMetrics({ ...activity, timerMs: activity.totalMs }),
+    })
+    if (!candidate.sameLocalDate || !candidate.metricAgreement)
+      throw new ActivityMatchError('Choose a session on the same day that matches this activity.')
+  }
+  if (member.workout.completedActivityId && member.workout.completedActivityId !== activity.id)
+    throw new ActivityMatchError('This workout already has a linked activity. Unlink it first.')
+  const group = await activityDuplicateGroup(tx, owner, activity.id)
+  const assessment = await tx.goalAssessment.findFirst({
+    where: ownedWhere(owner, { activityId: { in: group } }),
+    select: { id: true },
+  })
+  if (assessment)
+    throw new AssessmentActivityMatchError(
+      'This activity or a flagged duplicate is linked to an assessment.',
+    )
+  const conflict = await tx.plannedWorkout.findFirst({
+    where: ownedWhere(owner, {
+      completedActivityId: { in: group.filter((id) => id !== activity.id) },
+    }),
+    select: { id: true },
+  })
+  if (conflict)
+    throw new ActivityMatchError(
+      'A flagged duplicate is already linked. Unlink that activity before using this one.',
+    )
+  // Serialize matching against refresh/reschedule, which also touch this plan.
+  await tx.trainingPlan.update({ where: { id: plan.id }, data: { updatedAt: new Date() } })
+  if (activity.plannedWorkout && activity.plannedWorkout.id !== member.workoutId) {
+    await tx.trainingPlan.update({
+      where: { id: activity.plannedWorkout.planId },
+      data: { updatedAt: new Date() },
+    })
+    await tx.plannedWorkout.update({
+      where: { id: activity.plannedWorkout.id },
+      data: {
+        completedActivityId: null,
+        completedRevisionId: null,
+        ...(activity.plannedWorkout.completionFromActivity ? { completionAt: null } : {}),
+      },
+    })
+  }
+  const updated = await tx.plannedWorkout.update({
+    where: { id: member.workoutId },
+    data: {
+      completedActivityId: activity.id,
+      completedRevisionId: member.revisionId,
+      completedAt: member.workout.completedAt ?? activity.startedAt,
+      lockedAt: member.workout.lockedAt ?? new Date(),
+      completionFromActivity: member.workout.completionFromActivity || !member.workout.completedAt,
+      completionAt:
+        member.workout.completionFromActivity || !member.workout.completedAt
+          ? activity.startedAt
+          : (member.workout.completionAt ?? member.workout.completedAt),
+    },
+  })
+  await reconcilePlanCompletion(tx, owner, plan.id)
+  if (activity.plannedWorkout && activity.plannedWorkout.planId !== plan.id)
+    await reconcilePlanCompletion(tx, owner, activity.plannedWorkout.planId)
+  return updated
+}
+
 export async function linkActivity(owner: OwnerContext, input: unknown) {
   ownerId(owner)
   const command = matchActivitySchema.parse(input)
-  return planTransaction(async (tx) => {
-    const activity = await requireActivity(tx, owner, command.activityId)
-    if ((activity.plannedWorkout?.id ?? null) !== command.expectedWorkoutId)
-      throw new PlanConflictError('Activity link changed; reload before continuing.')
-    const plan = await tx.trainingPlan.findFirst({
-      where: ownedWhere(owner, { id: command.planId }),
-    })
-    if (!plan) throw new OwnedResourceNotFoundError()
-    assertActivePlan(plan)
-    if (plan.currentRevisionId !== command.expectedRevisionId) throw new PlanConflictError()
-    const member = await tx.planRevisionWorkout.findFirst({
-      where: ownedWhere(owner, {
-        planId: plan.id,
-        revisionId: command.expectedRevisionId,
-        workoutId: command.workoutId,
-        cancelled: false,
-      }),
-      include: { workout: true },
-    })
-    if (!member) throw new OwnedResourceNotFoundError()
-    const definition = workoutDefinitionSchema.parse(member.definition)
-    if (definition.sport !== activity.sportType || definition.sport === 'OTHER')
-      throw new ActivityMatchError('Choose a workout with the same supported sport.')
-    if (member.workout.completedActivityId && member.workout.completedActivityId !== activity.id)
-      throw new ActivityMatchError('This workout already has a linked activity. Unlink it first.')
-    const group = await activityDuplicateGroup(tx, owner, activity.id)
-    const assessment = await tx.goalAssessment.findFirst({
-      where: ownedWhere(owner, { activityId: { in: group } }),
-      select: { id: true },
-    })
-    if (assessment)
-      throw new ActivityMatchError(
-        'This activity or a flagged duplicate is linked to an assessment.',
-      )
-    const conflict = await tx.plannedWorkout.findFirst({
-      where: ownedWhere(owner, {
-        completedActivityId: { in: group.filter((id) => id !== activity.id) },
-      }),
-      select: { id: true },
-    })
-    if (conflict)
-      throw new ActivityMatchError(
-        'A flagged duplicate is already linked. Unlink that activity before using this one.',
-      )
-    // Serialize matching against refresh/reschedule, which also touch this plan.
-    await tx.trainingPlan.update({ where: { id: plan.id }, data: { updatedAt: new Date() } })
-    if (activity.plannedWorkout && activity.plannedWorkout.id !== member.workoutId) {
-      await tx.trainingPlan.update({
-        where: { id: activity.plannedWorkout.planId },
-        data: { updatedAt: new Date() },
-      })
-      await tx.plannedWorkout.update({
-        where: { id: activity.plannedWorkout.id },
-        data: {
-          completedActivityId: null,
-          completedRevisionId: null,
-          ...(activity.plannedWorkout.completionFromActivity ? { completionAt: null } : {}),
-        },
-      })
-    }
-    const updated = await tx.plannedWorkout.update({
-      where: { id: member.workoutId },
-      data: {
-        completedActivityId: activity.id,
-        completedRevisionId: member.revisionId,
-        completedAt: member.workout.completedAt ?? activity.startedAt,
-        lockedAt: member.workout.lockedAt ?? new Date(),
-        completionFromActivity:
-          member.workout.completionFromActivity || !member.workout.completedAt,
-        completionAt:
-          member.workout.completionFromActivity || !member.workout.completedAt
-            ? activity.startedAt
-            : (member.workout.completionAt ?? member.workout.completedAt),
-      },
-    })
-    await reconcilePlanCompletion(tx, owner, plan.id)
-    if (activity.plannedWorkout && activity.plannedWorkout.planId !== plan.id)
-      await reconcilePlanCompletion(tx, owner, activity.plannedWorkout.planId)
-    return updated
+  return planTransaction((tx) => linkActivityInTransaction(tx, owner, command))
+}
+
+/** The activity picker can only confirm a matching session for an unlinked activity. */
+export async function chooseActivityMatch(owner: OwnerContext, input: unknown) {
+  ownerId(owner)
+  const command = matchActivitySchema.parse(input)
+  return planTransaction((tx) => linkActivityInTransaction(tx, owner, command, true))
+}
+
+/** Link only an unambiguous same-day match while the imported activity transaction is open. */
+export async function autoMatchImportedActivity(
+  tx: Prisma.TransactionClient,
+  owner: OwnerContext,
+  activityId: string,
+) {
+  const activity = await requireActivity(tx, owner, activityId)
+  if (activity.plannedWorkout) return false
+
+  const userId = ownerId(owner)
+  const profile = await tx.athleteProfile.findUnique({
+    where: { userId },
+    select: { preferredTimezone: true },
   })
+  const timezone = resolveAthleteTimezone(profile?.preferredTimezone, undefined)
+  const localDate = calendarToday(timezone, activity.startedAt)
+  const memberships = await tx.planRevisionWorkout.findMany({
+    where: ownedWhere(owner, {
+      cancelled: false,
+      scheduledDate: {
+        gte: new Date(`${addCalendarDays(localDate, -7)}T00:00:00Z`),
+        lte: new Date(`${addCalendarDays(localDate, 7)}T00:00:00Z`),
+      },
+      workout: { completedActivityId: null, removedByPause: false },
+      revision: { currentFor: { some: { userId, ...matchablePlanAt(activity.startedAt) } } },
+    }),
+    orderBy: [{ scheduledDate: 'asc' }, { workoutId: 'asc' }],
+  })
+  const source = {
+    startedAt: activity.startedAt,
+    sportType: activity.sportType,
+    metrics: matchingMetrics({ ...activity, timerMs: activity.totalMs }),
+  }
+  const matches = memberships
+    .filter(
+      (member) =>
+        workoutDefinitionSchema.parse(member.definition).sport === activity.sportType &&
+        activity.sportType !== 'OTHER',
+    )
+    .map((member) => matchCandidate(member, source))
+    .filter((candidate) => candidate.sameLocalDate && candidate.metricAgreement)
+  const group = await activityDuplicateGroup(tx, owner, activity.id)
+  if (group.length !== 1 || matches.length !== 1) return false
+  const candidate = matches[0]
+  try {
+    await linkActivityInTransaction(tx, owner, {
+      activityId,
+      expectedWorkoutId: null,
+      planId: candidate.planId,
+      expectedRevisionId: candidate.revisionId,
+      workoutId: candidate.workoutId,
+    })
+  } catch (error) {
+    if (error instanceof AssessmentActivityMatchError) return false
+    throw error
+  }
+  return true
 }
 
 export async function unlinkActivity(owner: OwnerContext, input: unknown) {

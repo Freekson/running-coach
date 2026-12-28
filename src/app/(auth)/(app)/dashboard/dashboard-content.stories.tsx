@@ -2,11 +2,13 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { fn } from 'storybook/test'
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime'
 import { buildDashboardWeeks } from '@/lib/dashboard'
-import { incrementalStreamIds } from '@/lib/garmin-incremental-sync'
+import type { GarminSyncState } from '@/lib/garmin-sync-state'
 import type { ActivityHistoryRow } from '@/lib/activity-history'
 import { DashboardContent } from './dashboard-content'
 import { DashboardSkeleton } from './dashboard-skeleton'
 import { AthleteTimezoneProvider } from '@/lib/use-athlete-timezone'
+import { ToastProvider } from '@/components/ui/Toast'
+import { calendarDefinition } from '@/components/training/TrainingCalendar/TrainingCalendar.fixtures'
 
 const asOfInstant = '2026-11-13T10:00:00.000Z'
 const activities: ActivityHistoryRow[] = Array.from({ length: 8 }, (_, index) => ({
@@ -25,6 +27,22 @@ const activities: ActivityHistoryRow[] = Array.from({ length: 8 }, (_, index) =>
   avgSpeedMps: null,
   avgHrBpm: index === 6 ? null : 140,
 }))
+const syncState: GarminSyncState = {
+  status: 'SUCCESS',
+  lastAttemptAt: asOfInstant,
+  lastSuccessAt: asOfInstant,
+  nextAttemptAt: null,
+  window: { start: '2026-11-01', end: '2026-11-13' },
+  nextDate: null,
+  processed: 8,
+  errorCode: null,
+}
+const notConnectedSyncState: GarminSyncState = {
+  ...syncState,
+  status: 'NOT_CONNECTED',
+  lastSuccessAt: null,
+  processed: 0,
+}
 const meta = {
   title: 'Dashboard/Overview',
   component: DashboardContent,
@@ -41,9 +59,11 @@ const meta = {
           bfcacheId: 'dashboard-story',
         }}
       >
-        <AthleteTimezoneProvider preferredTimezone="Asia/Tokyo" serverZone="Asia/Tokyo">
-          <Story />
-        </AthleteTimezoneProvider>
+        <ToastProvider>
+          <AthleteTimezoneProvider preferredTimezone="Asia/Tokyo" serverZone="Asia/Tokyo">
+            <Story />
+          </AthleteTimezoneProvider>
+        </ToastProvider>
       </AppRouterContext.Provider>
     ),
   ],
@@ -70,15 +90,18 @@ const meta = {
       sleepChecked: true,
       lastUpdatedAt: asOfInstant,
     },
-    sync: {
-      connection: 'connected',
-      streams: incrementalStreamIds.map((streamId) => ({
-        streamId,
-        status: 'completed',
-        reason: null,
-        lastSuccessAt: asOfInstant,
-        retryAt: null,
-      })),
+    trainingSync: syncState,
+    healthSync: syncState,
+    healthInitialImportReady: true,
+    nextWorkout: {
+      id: 'next-workout',
+      planId: 'plan-1',
+      planName: 'Base fitness plan',
+      name: 'Easy run',
+      sport: 'RUNNING',
+      date: '2026-11-13',
+      timezone: 'Asia/Tokyo',
+      definition: { ...calendarDefinition, name: 'Easy run' },
     },
   },
 } satisfies Meta<typeof DashboardContent>
@@ -109,20 +132,20 @@ export const NewAthlete: Story = {
       sleepChecked: false,
       lastUpdatedAt: null,
     },
-    sync: {
-      connection: 'disconnected',
-      streams: incrementalStreamIds.map((streamId) => ({
-        streamId,
-        status: 'skipped',
-        reason: 'NOT_CONNECTED',
-        lastSuccessAt: null,
-        retryAt: null,
-      })),
-    },
+    trainingSync: notConnectedSyncState,
+    healthSync: notConnectedSyncState,
+    nextWorkout: null,
   },
 }
 export const ReadFailures: Story = {
-  args: { overview: null, recent: null, health: null, sync: null },
+  args: {
+    overview: null,
+    recent: null,
+    health: null,
+    trainingSync: null,
+    healthSync: null,
+    nextWorkout: null,
+  },
 }
 export const MissingHealth: Story = { args: { health: NewAthlete.args!.health } }
 export const Imperial: Story = { args: { system: 'IMPERIAL' } }

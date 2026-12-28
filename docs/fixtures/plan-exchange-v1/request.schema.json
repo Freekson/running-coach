@@ -176,13 +176,7 @@
             "eventDate": { "$ref": "#/$defs/__schema23" },
             "timezone": { "$ref": "#/$defs/__schema5" }
           },
-          "required": [
-            "sessionsPerWeek",
-            "availableWeekdays",
-            "maxSessionMinutes",
-            "startDate",
-            "timezone"
-          ],
+          "required": ["availableWeekdays", "startDate", "timezone"],
           "additionalProperties": false
         }
       },

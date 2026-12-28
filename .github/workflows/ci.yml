@@ -79,6 +79,11 @@ jobs:
       - run: pnpm db:migrate
       - name: Mark the disposable CI database as nonproduction
         run: psql --no-psqlrc --set=ON_ERROR_STOP=1 --command "INSERT INTO database_identity (id, tier) VALUES (1, 'NON_PRODUCTION')"
+      - name: Verify plan assessment access as the runtime role
+        run: |
+          psql --no-psqlrc --set=ON_ERROR_STOP=1 --command 'CREATE ROLE running_coach_runtime NOLOGIN'
+          pnpm db:grant:runtime
+          psql --no-psqlrc --set=ON_ERROR_STOP=1 --command 'SET ROLE running_coach_runtime; SELECT assessment.id FROM public.goal_assessments AS assessment JOIN public.plan_setups AS setup ON setup.user_id = assessment.user_id AND setup.id = assessment.setup_id LIMIT 0'
       - run: pnpm test:db
       - name: Verify canonical routes through the real local HTTP server
         env:

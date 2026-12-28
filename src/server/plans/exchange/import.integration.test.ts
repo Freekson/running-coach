@@ -18,6 +18,7 @@ import {
   type ExchangeResponse,
 } from '@/schemas/plan-exchange.v1'
 import { createPlanDraft, updatePlanDraftConstraints } from '../drafts'
+import { constraintsFromDraft } from '../content'
 import {
   approvePlanDraft,
   createPlanRefreshDraft,
@@ -262,7 +263,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     await updatePlanDraftConstraints(
       owner,
       s.draft.id,
-      { ...current.draft.constraints, maxSessionMinutes: 30 },
+      { ...constraintsFromDraft(s.draft), availableWeekdays: [1, 3, 5] },
       0,
     )
     const before = await state(s.draft.id)
@@ -556,12 +557,11 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     expect(await listPlanRevisions(owner, approved.planId)).toHaveLength(2)
     await expect(listPlanRevisions(other, approved.planId)).rejects.toThrow()
   })
-  it('RUN-37 requires explicit approval and all warning acknowledgements without writes', async () => {
+  it('RUN-37 requires explicit approval and a valid prescription without writes', async () => {
     const s = await scenario()
     if (s.response.mode !== 'initial') throw new Error('Initial response required')
-    s.response.workouts[0].definition.steps = [
-      { type: 'step', termination: { type: 'lap' }, target: { type: 'free' } },
-    ]
+    const workout = s.response.workouts[0]
+    workout.definition = { ...workout.definition, steps: [] }
     const before = await state(s.draft.id)
     await expect(approvePlanImport(owner, s.command, JSON.stringify(s.response))).rejects.toThrow()
     await expect(
@@ -634,7 +634,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     await updatePlanDraftConstraints(
       owner,
       next.draft.id,
-      { ...next.request.draft.constraints, maxSessionMinutes: 90 },
+      { ...constraintsFromDraft(next.draft), availableWeekdays: [1, 3, 5] },
       next.draft.version,
     )
     const before = await state(next.draft.id)
@@ -698,13 +698,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
 
   async function richRefreshScenario() {
     const s = await scenario()
-    const draft = await updatePlanDraftConstraints(
-      owner,
-      s.draft.id,
-      { ...s.request.draft.constraints, sessionsPerWeek: 7 },
-      0,
-    )
-    const initial = await issue(draft.id, draft.version)
+    const initial = await issue(s.draft.id, s.draft.version)
     const initialResponse = responseFor(initial)
     if (initialResponse.mode !== 'initial') throw new Error('Wrong fixture')
     const ids: string[] = Array.from({ length: 6 }, () => randomUUID())
@@ -781,19 +775,15 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       ids,
     }
   }
-  it('RUN-38 approves explicit operations, preserves omitted definitions/locks/history and retains recoverable revisions without publication', async () => {
+  it('RUN-38 applies explicit operations and cancels omitted editable workouts without changing locks or history', async () => {
     const s = await richRefreshScenario()
     const prior = await getPlanRevision(owner, s.approved.planId, s.approved.revisionId)
     const beforePublications = await prisma.workoutPublication.count()
     const preview = await previewPlanImport(owner, s.command, JSON.stringify(s.response))
     if (!preview.valid) throw new Error(JSON.stringify(preview.errors))
     expect(preview.preview.refresh?.changes.map((c) => c.kind).sort()).toEqual(
-      ['canceled', 'changed', 'created', 'unchanged', 'unchanged', 'unchanged'].sort(),
+      ['canceled', 'canceled', 'canceled', 'changed', 'created', 'unchanged'].sort(),
     )
-    expect(
-      (await approvePlanImport(owner, { ...s.command, approve: true }, JSON.stringify(s.response)))
-        .approved,
-    ).toBe(false)
     const command = await approvalCommand(s)
     const next = await approvePlanImport(owner, command, JSON.stringify(s.response))
     if (!next.approved) throw new Error('Refresh approval failed')
@@ -806,6 +796,8 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       constraints: s.request.draft.constraints,
     })
     expect(saved.workouts.find((w) => w.workoutId === s.ids[2])?.cancelled).toBe(true)
+    expect(saved.workouts.find((w) => w.workoutId === s.ids[3])?.cancelled).toBe(true)
+    expect(saved.workouts.find((w) => w.workoutId === s.ids[5])?.cancelled).toBe(true)
     expect(
       saved.workouts
         .find((w) => w.workoutId === s.ids[1])
@@ -847,6 +839,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
       planId: s.approved.planId,
       baseRevisionId: s.approved.revisionId,
     })
+    expect(secondDraft.id).toBe(s.draft.id)
     const artifact = await issuePlanExport(owner, {
       draftId: secondDraft.id,
       expectedVersion: 0,
@@ -873,12 +866,15 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     ])
     expect(results.filter((r) => r.approved)).toHaveLength(1)
     const failed = results.find((r) => !r.approved)
-    expect(
-      failed &&
-        !failed.approved &&
-        !failed.validation.valid &&
-        failed.validation.errors[0].expected,
-    ).toContain('Reload')
+    expect(failed).toMatchObject({
+      approved: false,
+      validation: {
+        valid: false,
+        errors: [
+          { code: 'stale_request', expected: expect.stringContaining('Export a new request') },
+        ],
+      },
+    })
     expect(await listPlanRevisions(owner, s.approved.planId)).toHaveLength(2)
   })
   it('RUN-38 scopes selected plans, revision history, publication previews and approved readers to the owner', async () => {
@@ -907,16 +903,13 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     const edited = await updatePlanDraftConstraints(
       owner,
       s.draft.id,
-      { ...s.request.draft.constraints, maxSessionMinutes: 90 },
+      { ...constraintsFromDraft(s.draft), availableWeekdays: [1, 3, 5] },
       0,
     )
     const reopened = await openPlanExport(owner, { goalId: s.goal.id }, input)
     expect(reopened.mode).toBe('refresh')
-    expect(reopened.constraints).toEqual(s.request.draft.constraints)
-    expect(reopened.draftId).not.toBe(edited.id)
-    expect(
-      (await prisma.planDraft.findUniqueOrThrow({ where: { id: edited.id } })).maxSessionMinutes,
-    ).toBe(90)
+    expect(reopened.constraints).toEqual(edited.constraints)
+    expect(reopened.draftId).toBe(edited.id)
   })
   it('RUN-38 previews remote creates/reschedules/cancels from local receipts, with no provider access or writes', async () => {
     const s = await richRefreshScenario()
@@ -959,7 +952,7 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
     const preview = await previewRevisionPublication(owner, input)
     expect(preview.changes.find((c) => c.workoutId === s.ids[1])?.operation).toBe('RESCHEDULE')
     expect(preview.changes.find((c) => c.workoutId === s.ids[2])?.operation).toBe('CANCEL')
-    expect(preview.changes.find((c) => c.workoutId === s.ids[3])).toBeUndefined()
+    expect(preview.changes.find((c) => c.workoutId === s.ids[3])?.operation).toBe('CANCEL')
     expect(preview.changes.some((c) => c.operation === 'CREATE')).toBe(true)
     expect(preview.changes.some((c) => [s.ids[0], s.ids[4]].includes(c.workoutId))).toBe(false)
     const change = preview.changes[0]
@@ -1340,9 +1333,9 @@ describe.skipIf(!enabled)('RUN-36/37/38 PostgreSQL import, approval and owner is
           expect(result.status).toBe('FAILED')
           expect(provider.calls.filter((call) => call.method !== 'GET')).toHaveLength(writesBefore)
           expect(provider.events.get(key)?.size).toBe(1)
-          expect(await getPlanRevision(owner, input.planId, input.expectedRevisionId)).toEqual(
-            snapshot,
-          )
+          expect(
+            (await getPlanRevision(owner, input.planId, input.expectedRevisionId)).snapshot,
+          ).toEqual(snapshot.snapshot)
           const receipt = await prisma.workoutPublication.findUniqueOrThrow({
             where: { id: uncertain.id },
           })

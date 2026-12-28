@@ -1,7 +1,7 @@
 import 'server-only'
 
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { goalInputSchema } from '@/lib/goals'
 import { healthLocalDay } from '@/lib/health-history'
@@ -32,7 +32,7 @@ import {
   OwnedResourceNotFoundError,
   type OwnerContext,
 } from '@/server/authorization/ownership'
-import { constraintsFromDraft } from '../content'
+import { constraintsFromDraft, exchangeConstraintsFromDraft } from '../content'
 import {
   planTransaction,
   requireDraft,
@@ -41,6 +41,7 @@ import {
   PlanStateError,
   RefreshWindowError,
   assertNoActivePlan,
+  refreshablePlanStatus,
 } from '../transaction'
 import { buildTrainingEvidence, readTrainingEvidence } from './evidence'
 import { createPlanExchangePackage, PLAN_EXCHANGE_OUTPUT_INSTRUCTIONS } from './package'
@@ -55,6 +56,7 @@ import { planCalibrationForExport } from '../assessment/service'
 import { bindAssessmentSetup } from '../assessment/plan-setup'
 import { resolvePrePlanAssessmentId } from '../assessment/preplan-link'
 import { prePlanAssessmentContextSchema } from '@/lib/plan-assessment'
+import { completedWorkoutOnPlanDay } from '../pause-period'
 import {
   projectPrePlanObservation,
   readPrePlanActivity,
@@ -90,16 +92,33 @@ export async function openPlanExport(
     const initialOnly = options && 'initialOnly' in options
     if (initialOnly) await assertNoActivePlan(tx, owner)
     const selected = options && 'planId' in options ? options : null
-    const plan = initialOnly
+    let plan = initialOnly
       ? null
       : await tx.trainingPlan.findFirst({
           where: ownedWhere(owner, {
-            status: 'ACTIVE' as const,
+            status: selected ? refreshablePlanStatus : ('ACTIVE' as const),
             goalId,
             ...(selected ? { id: selected.planId } : {}),
           }),
           orderBy: { updatedAt: 'desc' },
         })
+    // Serialize update-draft creation per plan. The partial unique index below
+    // is the final guard; this lock keeps two tabs from racing into a conflict.
+    if (plan && !initialOnly) {
+      await tx.$queryRaw`
+        SELECT id
+        FROM training_plans
+        WHERE user_id = ${userId}::uuid AND id = ${plan.id}::uuid
+        FOR UPDATE
+      `
+      plan = await tx.trainingPlan.findFirst({
+        where: ownedWhere(owner, {
+          id: plan.id,
+          status: selected ? refreshablePlanStatus : ('ACTIVE' as const),
+          goalId,
+        }),
+      })
+    }
     const base = plan?.currentRevisionId
       ? await tx.planRevision.findFirst({
           where: ownedWhere(owner, { id: plan.currentRevisionId, planId: plan.id, goalId }),
@@ -114,31 +133,40 @@ export async function openPlanExport(
         z.object({ macroPlan: z.unknown() }).parse(base.snapshot).macroPlan,
         null,
       )
+    const refreshConstraints = base
+      ? planConstraintsSchema.parse(
+          z.object({ constraints: z.unknown() }).parse(base.snapshot).constraints,
+        )
+      : null
     let draft = await tx.planDraft.findFirst({
       where: ownedWhere(owner, {
         goalId,
         state: { not: 'APPROVED' },
-        baseRevisionId: base?.id ?? null,
-        ...(initialOnly ? { planId: null } : {}),
+        ...(initialOnly || !base ? { planId: null, baseRevisionId: null } : { planId: plan!.id }),
       }),
       orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     })
-    if (base && draft) {
-      const saved = planConstraintsSchema.parse(
-        z.object({ constraints: z.unknown() }).parse(base.snapshot).constraints,
-      )
-      if (
-        JSON.stringify({ ...saved, eventDate: null }) !==
-        JSON.stringify({ ...constraintsFromDraft(draft), eventDate: null })
-      )
-        draft = null
+    if (base && draft && draft.baseRevisionId !== base.id) {
+      // A prior update draft is stale after another revision was approved.
+      // Rebase that same workspace instead of creating a second draft.
+      if (!refreshConstraints) throw new PlanStateError()
+      draft = await tx.planDraft.update({
+        where: { id: draft.id },
+        data: {
+          baseRevisionId: base.id,
+          ...refreshConstraints,
+          eventDate: refreshConstraints.eventDate ? new Date(refreshConstraints.eventDate) : null,
+          startDate: refreshConstraints.startDate ? new Date(refreshConstraints.startDate) : null,
+          state: 'DRAFT',
+          content: Prisma.DbNull,
+          approvalReceiptHash: null,
+          validatedGoalUpdatedAt: null,
+          version: { increment: 1 },
+        },
+      })
     }
     if (!draft) {
-      const constraints = base
-        ? planConstraintsSchema.parse(
-            z.object({ constraints: z.unknown() }).parse(base.snapshot).constraints,
-          )
-        : planConstraintDefaults(profile, browserTimezone)
+      const constraints = refreshConstraints ?? planConstraintDefaults(profile, browserTimezone)
       draft = await tx.planDraft.create({
         data: {
           userId,
@@ -167,6 +195,11 @@ export async function openPlanExport(
         feasibility.assessment.assessmentRecommendation,
         draft.id,
       )
+    const today = healthLocalDay(new Date().toISOString(), draft.timezone)
+    const completedToday =
+      plan?.status === 'PAUSED' &&
+      base &&
+      (await completedWorkoutOnPlanDay(tx, owner, plan.id, base.id, today))
     return {
       feasibilityContext: feasibility.context,
       runningBackground: feasibility.context.background,
@@ -176,7 +209,8 @@ export async function openPlanExport(
       version: draft.version,
       constraints: constraintsFromDraft(draft),
       measurementSystem: normalizeMeasurementSystem(profile?.measurementSystem),
-      today: healthLocalDay(new Date().toISOString(), draft.timezone),
+      today,
+      ...(completedToday ? { completedPlanDay: today } : {}),
     }
   })
 }
@@ -203,12 +237,11 @@ export async function issuePlanExport(
     if (draft.goalId && !goal) throw new OwnedResourceNotFoundError()
     const constraints = constraintsFromDraft(draft)
     const timezone = constraints.timezone
+    const exchangeConstraints = exchangeConstraintsFromDraft(draft)
     const today = healthLocalDay(now.toISOString(), timezone)
     const window = selection.allowedDetailWindow
     const windowDays = (Date.parse(window.endDate) - Date.parse(window.startDate)) / 86400000 + 1
     if (window.startDate < today) throw new PlanExportValidationError('start_date')
-    if (draft.baseRevisionId && window.startDate === today)
-      throw new PlanExportValidationError('refresh_start_date')
     if (windowDays < 14 || windowDays > 28) throw new PlanExportValidationError('window_length')
     // A legacy browser draft may contain an explicit novice selection that has
     // not reached the new profile field. It may tighten safety, never override
@@ -448,7 +481,7 @@ export async function issuePlanExport(
             elevationGainM: goal.elevationGainM,
           })
         : null,
-      draft: { draftId: draft.id, version: draft.version, constraints },
+      draft: { draftId: draft.id, version: draft.version, constraints: exchangeConstraints },
       allowedDetailWindow: window,
       lockedDates: [] as string[],
       consent,
@@ -506,9 +539,19 @@ export async function issuePlanExport(
       const approvedConstraints = planConstraintsSchema.parse(
         z.object({ constraints: z.unknown() }).parse(base.snapshot).constraints,
       )
+      const approvedImmutableConstraints = {
+        startDate: approvedConstraints.startDate,
+        eventDate: approvedConstraints.eventDate ?? null,
+        timezone: approvedConstraints.timezone,
+      }
+      const requestedImmutableConstraints = {
+        startDate: constraints.startDate,
+        eventDate: constraints.eventDate ?? null,
+        timezone: constraints.timezone,
+      }
       if (
-        JSON.stringify({ ...approvedConstraints, eventDate: null }) !==
-        JSON.stringify({ ...constraints, eventDate: null })
+        JSON.stringify(approvedImmutableConstraints) !==
+        JSON.stringify(requestedImmutableConstraints)
       )
         throw new PlanConflictError()
       const snapshot = z
@@ -517,11 +560,12 @@ export async function issuePlanExport(
       readApprovedMacroStrategy(snapshot.macroPlan, null)
       if (window.startDate < snapshot.macroPlan.startDate)
         throw new RefreshWindowError(snapshot.macroPlan.startDate, window.endDate)
-      const rows = await tx.planRevisionWorkout.findMany({
+      const storedRows = await tx.planRevisionWorkout.findMany({
         where: ownedWhere(owner, { revisionId: base.id, planId: plan.id }),
         include: { workout: true },
         orderBy: [{ scheduledDate: 'asc' }, { workoutId: 'asc' }],
       })
+      const rows = storedRows.filter((row) => !row.workout.removedByPause)
       const { required, history } = selectRefreshCommitments(rows, window, timezone, now)
       const workouts = required.map((row) =>
         projectCommitment(row, consent.recordedActivityMetrics),
@@ -699,11 +743,7 @@ export async function validatePlanExportArtifact(
     if (row.goalId ? !goal || !exchangeGoalIsCurrent(snapshot, goal) : snapshot.schemaVersion !== 3)
       return null
     const today = healthLocalDay(now.toISOString(), snapshot.timezone)
-    if (
-      snapshot.allowedDetailWindow.startDate < today ||
-      (snapshot.mode === 'refresh' && snapshot.allowedDetailWindow.startDate === today)
-    )
-      return null
+    if (snapshot.allowedDetailWindow.startDate < today) return null
     let linkedAssessmentId: string | null = null
     if (draft.planId) {
       if (snapshot.mode !== 'refresh' || !draft.baseRevisionId) return null
@@ -711,7 +751,7 @@ export async function validatePlanExportArtifact(
         where: ownedWhere(owner, {
           id: draft.planId,
           goalId: draft.goalId,
-          status: 'ACTIVE' as const,
+          status: refreshablePlanStatus,
         }),
         select: { currentRevisionId: true, goalAssessmentId: true },
       })

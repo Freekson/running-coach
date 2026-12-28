@@ -401,9 +401,9 @@ describe.skipIf(!enabled)(
             },
           },
         })
-        expect(await getPlanRevision(owner, input.planId, input.expectedRevisionId)).toEqual(
-          snapshot,
-        )
+        expect(
+          (await getPlanRevision(owner, input.planId, input.expectedRevisionId)).snapshot,
+        ).toEqual(snapshot.snapshot)
         expect(
           await prisma.activity.count({
             where: { userId: owner.userId, sourceProvider: 'INTERVALS' },

@@ -13,7 +13,8 @@ import {
   OwnedResourceNotFoundError,
   type OwnerContext,
 } from '@/server/authorization/ownership'
-import { planTransaction, PlanConflictError } from './transaction'
+import { planTransaction, PlanConflictError, refreshablePlanStatus } from './transaction'
+import { closePlanPause } from './pause-period'
 
 /** Strategy estimates and workout checkmarks are never evidence of Goal achievement. */
 export function planCompletionReached(
@@ -98,9 +99,10 @@ export async function reconcilePlanCompletion(
   }
   if (complete === (plan.status === 'COMPLETED') && (!complete || plan.completionSource === 'AUTO'))
     return
+  if (plan.status === 'PAUSED' && !plan.remoteCleanupFinishedAt) return
   if (!complete && plan.status === 'COMPLETED') {
     const active = await tx.trainingPlan.findFirst({
-      where: ownedWhere(owner, { status: 'ACTIVE' as const, id: { not: id } }),
+      where: ownedWhere(owner, { status: refreshablePlanStatus, id: { not: id } }),
       select: { id: true },
     })
     if (active) return
@@ -123,6 +125,8 @@ export async function reconcilePlanCompletion(
         },
   })
   if (changed.count !== 1) throw new PlanConflictError()
+  if (plan.status === 'PAUSED' && snapshot.success)
+    await closePlanPause(tx, owner, plan.id, now, snapshot.data.constraints.timezone)
 }
 
 export async function reconcileOwnerPlanCompletionsInTransaction(

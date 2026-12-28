@@ -1,17 +1,20 @@
 .page {
   width: 100%;
-}
-.topbar {
-  min-height: var(--control-height);
-}
-.shortLine {
-  display: block;
-  width: min(10rem, 40%);
-  height: 1rem;
-  border-radius: 6px;
-  background: var(--color-surface-raised);
-}
-.loadingCard {
-  min-height: 10rem;
+  max-width: 72rem;
+  margin-inline: auto;
+  min-height: calc(100dvh - (2 * var(--content-padding, 0px)));
+  display: grid;
+  place-items: center;
   align-content: center;
+  text-align: center;
+}
+.loadingCenter {
+  display: grid;
+  place-items: center;
+
+  :global(.button__spinner) {
+    width: 3rem;
+    height: 3rem;
+    border-width: 4px;
+  }
 }

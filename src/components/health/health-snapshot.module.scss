@@ -4,6 +4,18 @@
   padding: clamp(18px, 2.5vw, 24px);
   min-width: 0;
 }
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.headerLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  white-space: nowrap;
+}
 
 .note,
 .measurement p {
@@ -92,37 +104,6 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-.footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding-top: 20px;
-  border-top: 1px solid var(--color-border);
-  p {
-    display: flex;
-    align-items: center;
-    gap: var(--icon-gap);
-    margin: 0;
-    color: var(--color-text-muted);
-    font-size: var(--type-size-caption);
-    flex: 1 1 220px;
-  }
-  svg {
-    flex: none;
-  }
-  a,
-  .loadingLink {
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--icon-gap);
-    min-inline-size: 8rem;
-    white-space: nowrap;
-  }
 }
 
 @media (max-width: 600px) {

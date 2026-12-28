@@ -14,6 +14,7 @@ import { estimateWorkout } from '@/lib/workout-estimate'
 import { activityReadScope } from '@/server/activity/visibility'
 import { activityDayBoundary } from '@/server/activity/history'
 import { readPrePlanObservation } from './assessment/preplan-observation'
+import { workoutCompletionAt } from './completion'
 
 export async function getPlansOverview(owner: OwnerContext): Promise<PlansOverview> {
   const where = ownedWhere(owner, {})
@@ -83,7 +84,7 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
           !draft.goal?.archived &&
           !seen.has(key) &&
           (draft.planId
-            ? draft.plan?.status === 'ACTIVE' &&
+            ? (draft.plan?.status === 'ACTIVE' || draft.plan?.status === 'PAUSED') &&
               draft.baseRevisionId === draft.plan.currentRevisionId
             : !draft.baseRevisionId)
         seen.add(key)
@@ -200,19 +201,26 @@ export async function getPlansOverview(owner: OwnerContext): Promise<PlansOvervi
         assessments: assessmentEntries,
         plans: plans.map((plan) => {
           const snapshot = planSnapshotSchema.safeParse(plan.currentRevision?.snapshot)
-          const next = plan.currentRevision?.workouts?.find(
-            (row) =>
-              !row.cancelled &&
-              !row.workout.completedAt &&
-              !snapshot.data?.skippedWorkoutIds?.includes(row.workoutId) &&
-              row.scheduledDate.toISOString().slice(0, 10) >=
-                healthLocalDay(new Date().toISOString(), row.timezone),
-          )
+          const next =
+            plan.status === 'ACTIVE'
+              ? plan.currentRevision?.workouts?.find(
+                  (row) =>
+                    !row.cancelled &&
+                    !row.workout.removedByPause &&
+                    !workoutCompletionAt(row.workout) &&
+                    !snapshot.data?.skippedWorkoutIds?.includes(row.workoutId) &&
+                    row.scheduledDate.toISOString().slice(0, 10) >=
+                      healthLocalDay(new Date().toISOString(), row.timezone),
+                )
+              : undefined
           const nextDefinition = next ? workoutDefinitionSchema.parse(next.definition) : null
-          const publishable = plan.currentRevision?.workouts.filter((row) => !row.cancelled) ?? []
+          const publishable =
+            plan.currentRevision?.workouts.filter(
+              (row) => !row.cancelled && !row.workout.removedByPause,
+            ) ?? []
           const progress = publishable.length
             ? {
-                completed: publishable.filter((row) => !!row.workout.completedAt).length,
+                completed: publishable.filter((row) => !!workoutCompletionAt(row.workout)).length,
                 total: publishable.length,
               }
             : null

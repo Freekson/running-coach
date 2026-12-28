@@ -42,6 +42,12 @@
 .summary[data-status='PARTIAL_FAILURE'] i {
   background: var(--color-warning);
 }
+.compact .summary {
+  display: none;
+}
+.compact .topline {
+  justify-content: flex-end;
+}
 .spinning {
   animation: activity-refresh 0.9s linear infinite;
 }

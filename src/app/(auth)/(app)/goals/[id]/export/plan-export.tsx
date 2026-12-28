@@ -7,7 +7,6 @@ import { Card } from '@/components/ui/Card'
 import { Checkbox } from '@/components/ui/Checkbox'
 import { DateField } from '@/components/ui/DateField'
 import { Dialog } from '@/components/ui/Dialog'
-import { FormField } from '@/components/ui/FormField'
 import { InfoTooltip } from '@/components/ui/InfoTooltip'
 import { Select } from '@/components/ui/Select'
 import { useToast } from '@/components/ui/Toast'
@@ -33,6 +32,7 @@ import type { RunningBackground } from '@/lib/goal-feasibility'
 
 type Result<T> =
   { success: true; value: T } | { success: false; error: string; recovery?: 'schedule' }
+type InvalidationReason = 'export-inputs'
 type Props = {
   allowEventDate?: boolean
   legacyTargetDate?: string | null
@@ -42,12 +42,11 @@ type Props = {
   initialSetup?: ExportSetup
   stage?: 'all' | 'constraints' | 'exchange'
   formId?: string
-  preserveConstraints?: boolean
   initialState?: ExportFormState
   onStateChange?: (state: ExportFormState) => void
   onPendingChange?: (pending: boolean) => void
   onContinue?: (setup: ExportSetup) => void
-  onInvalidate?: () => void
+  onInvalidate?: (reason?: InvalidationReason) => void
   onOpen: (input: {
     goalId: string | null
     browserTimezone?: string
@@ -71,8 +70,6 @@ type Props = {
     }>
   >
 }
-const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
 export function PlanExportScreen({
   goalId,
   goalName,
@@ -85,7 +82,6 @@ export function PlanExportScreen({
   onSchedule,
   stage = 'all',
   formId,
-  preserveConstraints = false,
   initialState,
   onStateChange,
   onPendingChange,
@@ -102,11 +98,9 @@ export function PlanExportScreen({
     initialState ? normalizeExportFormState(initialState) : undefined,
   )
   const [setup, setSetup] = useState(initialSetup)
-  const keepConstraints = preserveConstraints || setup?.mode === 'refresh'
+  const isRefresh = setup?.mode === 'refresh'
   const [constraints, setConstraints] = useState(
-    preserveConstraints || initialSetup?.mode === 'refresh'
-      ? initialSetup?.constraints
-      : (initialState?.constraints ?? initialSetup?.constraints),
+    initialState?.constraints ?? initialSetup?.constraints,
   )
   const [planningEvent, setPlanningEvent] = useState(
     Boolean(initialSetup?.constraints.eventDate || initialState?.constraints?.eventDate),
@@ -117,12 +111,14 @@ export function PlanExportScreen({
     restored?.consent ?? { ...defaultExportConsent },
   )
   const [background, setBackground] = useState<ExportBackground>(
-    restored?.background ?? {
-      experience: initialSetup?.runningBackground ?? 'unknown',
-      firstWorkoutEver: null,
-    },
+    initialSetup?.mode === 'refresh'
+      ? { experience: initialSetup.runningBackground ?? 'unknown', firstWorkoutEver: null }
+      : (restored?.background ?? {
+          experience: initialSetup?.runningBackground ?? 'unknown',
+          firstWorkoutEver: null,
+        }),
   )
-  const [start, setStart] = useState(
+  const [manualStart, setStart] = useState(
     initialState?.start ?? (initialSetup ? laterStart(initialSetup, today) : ''),
   )
   const [length, setLength] = useState<'14' | '21' | '28'>(initialState?.length ?? '28')
@@ -142,6 +138,10 @@ export function PlanExportScreen({
     restored?.race ?? { date: '', distance: '', seconds: '', kind: 'race' as const },
   )
   const Container = stage === 'all' ? 'main' : 'section'
+  const start =
+    isRefresh && setup && constraints
+      ? refreshStart(setup, today, constraints.availableWeekdays)
+      : manualStart
 
   useEffect(() => {
     onStateChange?.({
@@ -170,9 +170,9 @@ export function PlanExportScreen({
     onPendingChange?.(pending)
   }, [pending, onPendingChange])
 
-  function invalidate() {
+  function invalidate(reason?: InvalidationReason) {
     setPreparedRequest(undefined)
-    onInvalidate?.()
+    onInvalidate?.(reason)
     setResult(undefined)
     setInspecting(false)
     setServerError(false)
@@ -206,6 +206,12 @@ export function PlanExportScreen({
       }
       setSetup(response.value)
       setConstraints(response.value.constraints)
+      if (response.value.mode === 'refresh') {
+        setBackground({
+          experience: response.value.runningBackground ?? 'unknown',
+          firstWorkoutEver: null,
+        })
+      }
       setStart(
         laterStart(
           response.value,
@@ -222,40 +228,31 @@ export function PlanExportScreen({
   async function preview() {
     if (!setup || !constraints) return
     const currentDay = healthLocalDay(new Date().toISOString(), timezone)
+    const selectedStart = isRefresh
+      ? refreshStart(setup, currentDay, constraints.availableWeekdays)
+      : start
     if (stage !== 'exchange') {
       const schedule = planConstraintsSchema.safeParse(constraints)
       if (!schedule.success) {
         const field = schedule.error.issues[0]?.path[0]
         reportError(
           field === 'availableWeekdays'
-            ? 'Choose at least as many available training days as sessions per week.'
-            : field === 'sessionsPerWeek'
-              ? 'Choose between 1 and 7 sessions per week.'
-              : field === 'maxSessionMinutes'
-                ? 'Enter a session limit between 5 and 1,440 minutes, or leave it blank.'
-                : 'Check the optional strategy start date and saved training timezone.',
+            ? 'Choose one or more available training days.'
+            : 'Check the optional strategy start date and saved training timezone.',
         )
         return
       }
-      if (
-        !localDateSchema.safeParse(start).success ||
-        start < currentDay ||
-        (setup.mode === 'refresh' && start === currentDay)
-      ) {
-        reportError(
-          setup.mode === 'refresh'
-            ? 'Choose a training start date from tomorrow onward for this update.'
-            : 'Choose today or a later training start date.',
-        )
+      if (!localDateSchema.safeParse(selectedStart).success || selectedStart < currentDay) {
+        reportError('Choose today or a later training start date.')
         return
       }
-      if (constraints.startDate && start < constraints.startDate) {
+      if (constraints.startDate && selectedStart < constraints.startDate) {
         reportError('Workouts cannot start before the overall strategy start date.')
         return
       }
       if (
         constraints.eventDate &&
-        addHealthDays(start, Number(length) - 1) > constraints.eventDate
+        addHealthDays(selectedStart, Number(length) - 1) > constraints.eventDate
       ) {
         reportError(
           'Choose a start date and workout window that finish on or before your confirmed event date.',
@@ -267,7 +264,8 @@ export function PlanExportScreen({
     const backgroundChanged =
       setup.runningBackground !== undefined && background.experience !== setup.runningBackground
     setPending(true)
-    if (stage !== 'constraints' || constraintsChanged || backgroundChanged) invalidate()
+    if (stage !== 'constraints' || constraintsChanged || backgroundChanged)
+      invalidate(constraintsChanged || backgroundChanged ? 'export-inputs' : undefined)
     setServerError(false)
     let savingSchedule = false
     try {
@@ -307,8 +305,8 @@ export function PlanExportScreen({
         draftId: setup.draftId,
         expectedVersion: version,
         allowedDetailWindow: {
-          startDate: start,
-          endDate: addHealthDays(start, Number(length) - 1),
+          startDate: selectedStart,
+          endDate: addHealthDays(selectedStart, Number(length) - 1),
         },
         consent,
         runningBackground: background.experience,
@@ -469,13 +467,10 @@ export function PlanExportScreen({
                 <SectionHeading icon={CalendarDays} title="Training schedule" iconVariant="plain" />
                 <fieldset disabled={pending} className={styles.scheduleFields}>
                   <legend className={styles.visuallyHidden}>Training schedule</legend>
-                  {keepConstraints && (
+                  {isRefresh && (
                     <p>
-                      Saved schedule: {constraints.sessionsPerWeek} sessions per week,{' '}
-                      {constraints.maxSessionMinutes ?? 'no maximum'} minutes per session. Available
-                      weekdays:{' '}
-                      {constraints.availableWeekdays.map((day) => weekdays[day]).join(', ')}. Your
-                      goal and saved schedule stay the same. Phase estimates may be revised.
+                      Adjust the schedule for future workouts. Your goal and running background stay
+                      the same; completed workouts and old plan versions are preserved.
                     </p>
                   )}
                   {allowEventDate && (
@@ -524,97 +519,35 @@ export function PlanExportScreen({
                       )}
                     </>
                   )}
-                  <div className={styles.scheduleGrid}>
-                    {!keepConstraints && (
-                      <>
-                        <FormField
-                          id="sessions"
-                          label="Sessions per week"
-                          type="number"
-                          min={1}
-                          max={7}
-                          required
-                          value={constraints.sessionsPerWeek}
-                          onChange={(e) => {
-                            invalidate()
-                            setConstraints({
-                              ...constraints,
-                              sessionsPerWeek: Number(e.target.value),
-                            })
-                          }}
-                        />
-                      </>
-                    )}
-                    <DateField
-                      id="detail-start"
-                      label={keepConstraints ? 'Next workouts start' : 'Plan starts'}
-                      locale={locale}
-                      min={laterStart({ ...setup, constraints }, today)}
-                      max={constraints.eventDate ?? undefined}
-                      value={start}
-                      onChange={(value) => {
-                        invalidate()
-                        setStart(value)
-                      }}
-                    />
-                    <Select
-                      id="window-length"
-                      label="Generate workouts for"
-                      value={length}
-                      options={[
-                        { value: '14', label: 'Next 2 weeks' },
-                        { value: '21', label: 'Next 3 weeks' },
-                        { value: '28', label: 'Next 4 weeks' },
-                      ]}
-                      onChange={(value) => {
-                        invalidate()
-                        setLength(value)
-                      }}
-                    />
-                    {!keepConstraints && (
-                      <div className={styles.timeLimit}>
-                        <FormField
-                          id="duration"
-                          label="Session time limit"
-                          aria-label="Session time limit in minutes"
-                          placeholder="No limit"
-                          type="number"
-                          min={5}
-                          max={1440}
-                          value={constraints.maxSessionMinutes ?? ''}
-                          onChange={(e) => {
-                            invalidate()
-                            setConstraints({
-                              ...constraints,
-                              maxSessionMinutes: e.target.value ? Number(e.target.value) : null,
-                            })
-                          }}
-                        />
-                        <span className={styles.inputUnit} aria-hidden="true">
-                          min
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                  <p className={styles.hint}>
-                    Generate the next few weeks now; refresh your workouts as you progress.
-                  </p>
-                  {!keepConstraints && (
-                    <div className={styles.daySection}>
-                      <WeekdayPicker
-                        value={constraints.availableWeekdays}
-                        sessions={constraints.sessionsPerWeek}
-                        onChange={(availableWeekdays) => {
+                  {!isRefresh && (
+                    <div className={styles.scheduleGrid}>
+                      <DateField
+                        id="detail-start"
+                        label="Plan starts"
+                        locale={locale}
+                        min={today}
+                        max={constraints.eventDate ?? undefined}
+                        value={start}
+                        onChange={(value) => {
                           invalidate()
-                          setConstraints({ ...constraints, availableWeekdays })
+                          setStart(value)
                         }}
                       />
                     </div>
                   )}
+                  <div className={styles.daySection}>
+                    <WeekdayPicker
+                      value={constraints.availableWeekdays}
+                      onChange={(availableWeekdays) => {
+                        invalidate()
+                        setConstraints({ ...constraints, availableWeekdays })
+                      }}
+                    />
+                  </div>
                 </fieldset>
               </Card>
             )}
-            {stage !== 'exchange' && (
+            {stage !== 'exchange' && !isRefresh && (
               <Card className={styles.paddedCard}>
                 <SectionHeading
                   icon={UserRound}
@@ -646,6 +579,21 @@ export function PlanExportScreen({
             {stage !== 'constraints' && (
               <Card className={styles.paddedCard}>
                 <SectionHeading icon={FileJson} title="Request for ChatGPT" iconVariant="plain" />
+                <Select
+                  id="window-length"
+                  label="Generate workouts for"
+                  value={length}
+                  disabled={pending}
+                  options={[
+                    { value: '14', label: 'Next 2 weeks' },
+                    { value: '21', label: 'Next 3 weeks' },
+                    { value: '28', label: 'Next 4 weeks' },
+                  ]}
+                  onChange={(value) => {
+                    invalidate()
+                    setLength(value)
+                  }}
+                />
                 <p className={styles.hint} aria-label="Selected data categories">
                   Always includes your training focus, schedule, running background, available
                   running history and saved workout effort, discomfort and stopped-early feedback.
@@ -675,6 +623,10 @@ export function PlanExportScreen({
                   />
                 </fieldset>
                 <div className={styles.actions}>
+                  <Button type="submit" disabled={pending || blocked}>
+                    <Copy size={18} strokeWidth={2} aria-hidden="true" />
+                    Copy prompt
+                  </Button>
                   <Button
                     variant="secondary"
                     loading={sharing === 'inspect'}
@@ -682,10 +634,6 @@ export function PlanExportScreen({
                     onClick={() => void share('inspect')}
                   >
                     Preview exact shared data
-                  </Button>
-                  <Button type="submit" disabled={pending || blocked}>
-                    <Copy size={18} strokeWidth={2} aria-hidden="true" />
-                    Copy prompt
                   </Button>
                   <Button
                     variant="secondary"
@@ -733,8 +681,21 @@ export function PlanExportScreen({
 }
 
 function laterStart(setup: ExportSetup, today = setup.today) {
-  const firstAllowed = setup.mode === 'refresh' ? addHealthDays(today, 1) : today
+  const firstAllowed = today
   return setup.constraints.startDate && setup.constraints.startDate > firstAllowed
     ? setup.constraints.startDate
     : firstAllowed
+}
+
+function nextAvailableStart(today: string, weekdays: number[]) {
+  for (let offset = 0; offset < 7; offset++) {
+    const date = addHealthDays(today, offset)
+    if (weekdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay())) return date
+  }
+  return today
+}
+
+function refreshStart(setup: ExportSetup, today: string, weekdays: number[]) {
+  const firstDay = setup.completedPlanDay === today ? addHealthDays(today, 1) : today
+  return nextAvailableStart(laterStart(setup, firstDay), weekdays)
 }

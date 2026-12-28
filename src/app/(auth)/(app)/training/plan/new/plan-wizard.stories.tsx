@@ -312,12 +312,7 @@ export const ChangedGoalDate: Story = {
 }
 export const RefreshReview: Story = {
   render: () => (
-    <PlanReview
-      preview={refreshPreview.preview}
-      timezone="Asia/Tokyo"
-      goalName={wizardGoal.name}
-      sessionsPerWeek={3}
-    />
+    <PlanReview preview={refreshPreview.preview} timezone="Asia/Tokyo" goalName={wizardGoal.name} />
   ),
 }
 export const NarrowRefreshReview: Story = {
@@ -341,12 +336,7 @@ export const ServiceFailure: Story = {
 }
 export const Review: Story = {
   render: () => (
-    <PlanReview
-      preview={wizardPreview.preview}
-      timezone="Asia/Tokyo"
-      goalName={wizardGoal.name}
-      sessionsPerWeek={3}
-    />
+    <PlanReview preview={wizardPreview.preview} timezone="Asia/Tokyo" goalName={wizardGoal.name} />
   ),
 }
 export const NarrowReview: Story = {
@@ -374,22 +364,12 @@ demandingPreview.warnings.push({
 })
 export const SessionDurationConcern: Story = {
   render: () => (
-    <PlanReview
-      preview={demandingPreview}
-      timezone="Asia/Tokyo"
-      goalName={wizardGoal.name}
-      sessionsPerWeek={3}
-    />
+    <PlanReview preview={demandingPreview} timezone="Asia/Tokyo" goalName={wizardGoal.name} />
   ),
 }
 export const InitialAssessmentRecommendation: Story = {
   render: () => (
-    <PlanReview
-      preview={wizardPreview.preview}
-      timezone="Asia/Tokyo"
-      goalName={wizardGoal.name}
-      sessionsPerWeek={3}
-    />
+    <PlanReview preview={wizardPreview.preview} timezone="Asia/Tokyo" goalName={wizardGoal.name} />
   ),
 }
 export const ReviewAndSave: Story = {

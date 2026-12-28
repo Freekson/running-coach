@@ -72,11 +72,20 @@ describe('RUN-38 persisted refresh proposal', () => {
     })
     expect(p.refresh.changes.find((w) => w.workoutId === fixtureId(201))?.kind).toBe('unchanged')
   })
-  it('preserves omitted editable sessions instead of cancelling them', () => {
+  it('cancels omitted future editable sessions while preserving locked history', () => {
     const s = scenario()
     s.response.operations = []
-    expect(s.resolve().refresh.changes.every((w) => w.kind === 'unchanged')).toBe(true)
-    expect(s.resolve().workouts.filter((w) => !w.cancelled)).toHaveLength(3)
+    const outsideId = fixtureId(204)
+    s.rows.push({ ...s.rows[0], workoutId: outsideId, scheduledDate: new Date('2026-12-31') })
+    const proposal = s.resolve()
+    expect(
+      proposal.refresh.changes.filter((w) => w.kind === 'canceled').map((w) => w.workoutId),
+    ).toEqual([fixtureId(200), outsideId])
+    expect(proposal.workouts.filter((w) => !w.cancelled).map((w) => w.workoutId)).toEqual([
+      fixtureId(202),
+      fixtureId(201),
+    ])
+    expect(proposal.refresh.retainedOutsideWindow).toBe(1)
   })
   it.each(['completedAt', 'lockedAt'] as const)(
     'blocks a late %s on an updated workout',

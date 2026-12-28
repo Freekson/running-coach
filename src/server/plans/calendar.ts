@@ -29,6 +29,7 @@ import { appendApprovedRevision } from './snapshots'
 import { planTransaction, PlanConflictError, assertActivePlan } from './transaction'
 import { workoutCompletionAt } from './completion'
 import { calendarPublicationState } from './calendar-publication'
+import { pausePeriod } from './pause-period'
 
 export class CalendarEditError extends Error {}
 
@@ -54,6 +55,16 @@ export async function getTrainingCalendar(
     const plans = await tx.trainingPlan.findMany({
       where: ownedWhere(owner, { currentRevisionId: { not: null } }),
       include: {
+        pauses: {
+          orderBy: [{ startDate: 'asc' }, { startedAt: 'asc' }],
+          where: {
+            startedAt: { lt: new Date(`${addCalendarDays(range.end, 2)}T00:00:00Z`) },
+            OR: [
+              { endedAt: null },
+              { endedAt: { gte: new Date(`${addCalendarDays(range.start, -1)}T00:00:00Z`) } },
+            ],
+          },
+        },
         currentRevision: {
           include: {
             workouts: {
@@ -275,7 +286,8 @@ export async function getTrainingCalendar(
       for (const member of revision.workouts) {
         const date = member.scheduledDate.toISOString().slice(0, 10)
         if (date < range.start || date > range.end) continue
-        const terminal = plan.status !== 'ACTIVE'
+        if (member.workout.removedByPause) continue
+        const terminal = plan.status === 'CANCELED' || plan.status === 'COMPLETED'
         const endedDay = plan.endedAt ? calendarToday(member.timezone, plan.endedAt) : null
         if (terminal && !workoutCompletionAt(member.workout) && (!endedDay || date >= endedDay))
           continue
@@ -329,7 +341,7 @@ export async function getTrainingCalendar(
               }
             : {}),
           editable:
-            !terminal &&
+            plan.status === 'ACTIVE' &&
             !completed &&
             !member.workout.lockedAt &&
             !member.cancelled &&
@@ -372,13 +384,19 @@ export async function getTrainingCalendar(
             workout.activity?.id === activity.id,
         ),
     )
+    const paused = plans.find((plan) => plan.status === 'PAUSED')
+    const pauses = plans.flatMap((plan) =>
+      (plan.pauses ?? []).map((period) => pausePeriod(period, timezone)),
+    )
     return {
       date,
       view: query.view,
       timezone,
       preferredTimezone,
       today,
-      hasPlan: plans.some((plan) => plan.status === 'ACTIVE'),
+      hasPlan: !!paused || plans.some((plan) => plan.status === 'ACTIVE'),
+      ...(paused ? { pausedPlanId: paused.id } : {}),
+      ...(pauses.length ? { pauses } : {}),
       ...(assessments.some(
         (assessment) =>
           !assessment.setup.goal?.archived &&

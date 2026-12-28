@@ -213,15 +213,12 @@ export function evaluateGoalFeasibility(
     )
   if (
     schedule &&
-    (!Number.isInteger(schedule.sessionsPerWeek) ||
-      schedule.sessionsPerWeek < 1 ||
-      schedule.sessionsPerWeek > 7 ||
-      schedule.availableWeekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6) ||
-      new Set(schedule.availableWeekdays).size < schedule.sessionsPerWeek)
+    (schedule.availableWeekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6) ||
+      new Set(schedule.availableWeekdays).size !== schedule.availableWeekdays.length)
   )
     return blocked(
       'schedule_capacity',
-      'Choose 1–7 sessions per week and at least that many available training days.',
+      'Choose one or more available training days without duplicates.',
     )
   const periodDate = context.constraints?.eventDate ?? context.today
   const year = Number(periodDate.slice(0, 4))
@@ -240,7 +237,7 @@ export function evaluateGoalFeasibility(
     const weeklyRuns = (goal.targetCount * 7) / periodDays
     let scheduledCapacity = periodDays
     if (schedule) {
-      if (goal.measurementWindow === 'WEEK') scheduledCapacity = schedule.sessionsPerWeek
+      if (goal.measurementWindow === 'WEEK') scheduledCapacity = schedule.availableWeekdays.length
       else {
         const firstDate =
           goal.measurementWindow === 'MONTH'
@@ -254,10 +251,7 @@ export function evaluateGoalFeasibility(
           const week = addHealthDays(date, -((weekday + 6) % 7))
           weeks.set(week, (weeks.get(week) ?? 0) + 1)
         }
-        scheduledCapacity = [...weeks.values()].reduce(
-          (sum, days) => sum + Math.min(days, schedule.sessionsPerWeek),
-          0,
-        )
+        scheduledCapacity = [...weeks.values()].reduce((sum, days) => sum + days, 0)
       }
     }
     if (schedule && goal.targetCount > scheduledCapacity) {

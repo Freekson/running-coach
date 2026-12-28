@@ -259,26 +259,29 @@ describe('RUN-97 shared goal feasibility', () => {
       ).status,
     ).toBe('caution')
   })
-  it('keeps required frequency compatible with selected training days', () => {
+  it('uses available running days without treating sessions per week as a hard input', () => {
     const goal = {
       ...marathon,
       type: 'CONSISTENCY' as const,
       distanceMeters: null,
-      targetCount: 4,
+      targetCount: 3,
       measurementWindow: 'WEEK' as const,
     }
     expect(
       evaluateGoalFeasibility(goal, {
         ...experienced,
-        constraints: { sessionsPerWeek: 3, availableWeekdays: [1, 3, 5] },
-      }).reasons,
-    ).toContain('goal_schedule_mismatch')
+        constraints: { sessionsPerWeek: 1, availableWeekdays: [1, 3, 5] },
+      }).status,
+    ).toBe('allowed')
     expect(
-      evaluateGoalFeasibility(goal, {
-        ...experienced,
-        constraints: { sessionsPerWeek: 4, availableWeekdays: [1, 3, 5] },
-      }).reasons,
-    ).toContain('schedule_capacity')
+      evaluateGoalFeasibility(
+        { ...goal, targetCount: 4 },
+        {
+          ...experienced,
+          constraints: { sessionsPerWeek: 7, availableWeekdays: [1, 3, 5] },
+        },
+      ).reasons,
+    ).toContain('goal_schedule_mismatch')
   })
   it('handles leap/non-leap February and years without permitting two runs per day', () => {
     const goal = {

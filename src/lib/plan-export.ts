@@ -82,6 +82,7 @@ export type ExportSetup = {
   constraints: z.infer<typeof planConstraintsSchema>
   measurementSystem: 'METRIC' | 'IMPERIAL'
   today: string
+  completedPlanDay?: string
 }
 export type ExportArtifact = {
   requestId: string

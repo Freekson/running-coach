@@ -10,7 +10,9 @@ import { publicationPreviewFixture } from '../training/plan/revision-publication
 import { PlansScreen } from './plans-screen'
 import { PlanCard } from './plan-card'
 import { AthleteTimezoneProvider } from '@/lib/use-athlete-timezone'
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+import { unavailableGarminSyncState, type GarminSyncState } from '@/lib/garmin-sync-state'
+const { routerRefresh } = vi.hoisted(() => ({ routerRefresh: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: routerRefresh }) }))
 import {
   browserDrafts,
   browserDraftChanged,
@@ -28,9 +30,9 @@ vi.mock('@/components/ui/Toast', () => ({ useToast: () => notify }))
 let host: HTMLDivElement, root: Root
 const onDelete = vi.fn<LifecycleActions['onDelete']>()
 const onEnd = vi.fn<LifecycleActions['onEnd']>()
+const onPause = vi.fn<NonNullable<LifecycleActions['onPause']>>()
 const onCleanup = vi.fn<LifecycleActions['onCleanup']>()
 const onDeleteAssessment = vi.fn<LifecycleActions['onDeleteAssessment']>()
-const onRename = vi.fn<NonNullable<LifecycleActions['onRename']>>()
 const refresh = vi.fn()
 const plan: PlansOverview['plans'][number] = {
   id: 'plan',
@@ -77,10 +79,11 @@ beforeEach(() => {
   root = createRoot(host)
   onDelete.mockReset().mockResolvedValue({ success: true })
   onEnd.mockReset().mockResolvedValue({ success: true })
+  onPause.mockReset().mockResolvedValue({ success: true })
   onCleanup.mockReset().mockResolvedValue({ success: true })
   onDeleteAssessment.mockReset().mockResolvedValue({ success: true, draftId: draft.id })
-  onRename.mockReset().mockResolvedValue({ success: true })
   refresh.mockReset()
+  routerRefresh.mockReset()
   notify.mockReset()
 })
 afterEach(() => {
@@ -97,36 +100,27 @@ async function render(
   },
   publicationActions?: PublicationActions,
   publicationDisconnected = false,
+  trainingSync?: GarminSyncState,
 ) {
   await act(async () =>
     root.render(
       <PlansScreen
         data={{ assessments: [], ...data }}
         ownerId="owner"
-        actions={{ onDelete, onEnd, onCleanup, onDeleteAssessment, onRename }}
+        actions={{ onDelete, onEnd, onPause, onCleanup, onDeleteAssessment }}
         onChanged={refresh}
         publicationActions={publicationActions}
         publicationDisconnected={publicationDisconnected}
+        trainingSync={trainingSync}
       />,
     ),
   )
 }
 
-it('renames a plan without changing its revision and permits restoring the default name', async () => {
+it('does not show the plan rename control on the plans list', async () => {
   await render({ plans: [{ ...plan, name: 'My plan' }], drafts: [] })
   expect(host.querySelector('a[href="/training/plan/plan"]')?.textContent).toContain('My plan')
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="Rename plan My plan"]')!.click(),
-  )
-  const dialog = host.querySelector('dialog[open]')!
-  const input = dialog.querySelector<HTMLInputElement>('input')!
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-  await button('Save name', dialog)
-  expect(onRename).toHaveBeenCalledWith({ planId: plan.id, name: '' })
-  expect(refresh).toHaveBeenCalled()
+  expect(host.querySelector('[aria-label="Rename plan My plan"]')).toBeNull()
 })
 
 it('reviews the active plan publication and sends only after confirmation', async () => {
@@ -186,8 +180,8 @@ it('reviews the active plan publication and sends only after confirmation', asyn
   expect(onPreview).toHaveBeenCalledWith({ planId: plan.id, expectedRevisionId: plan.revisionId })
   expect(onSend).not.toHaveBeenCalled()
   const dialog = host.querySelector('dialog[open]')!
-  expect(dialog.textContent).toContain('Review publication')
-  await button('Confirm and publish 1 change', dialog)
+  expect(dialog.textContent).toContain('Publish to Intervals.icu')
+  await button('Publish 1 change', dialog)
   expect(onSend).toHaveBeenCalledWith(
     expect.objectContaining({
       planId: plan.id,
@@ -198,6 +192,7 @@ it('reviews the active plan publication and sends only after confirmation', asyn
   )
   expect(refresh).toHaveBeenCalled()
   expect(badge.textContent).toContain('Published to Intervals.icu')
+  expect(host.textContent).not.toContain('Review changes')
 })
 
 it('offers connection settings instead of publication when Intervals.icu is disconnected', async () => {
@@ -215,13 +210,28 @@ it('does not offer publication for an archived plan', async () => {
   expect(host.textContent).not.toContain('Publish workouts')
 })
 
-it('shows a review action for a plan already sent to Intervals.icu', async () => {
+it('hides the review action if an already sent plan has no pending changes', async () => {
   const actions = { onPreview: vi.fn(), onSend: vi.fn() }
-  await render({ plans: [{ ...plan, publication: 'sent' }], drafts: [] }, actions)
+  await render(
+    {
+      plans: [
+        {
+          ...plan,
+          publication: 'partial',
+          publicationStatus: 'Published to Intervals.icu',
+          hasPublicationChanges: false,
+        },
+      ],
+      drafts: [],
+    },
+    actions,
+  )
   expect(host.querySelector('[role="status"].badge')?.textContent).toContain(
     'Published to Intervals.icu',
   )
-  expect(host.textContent).toContain('Review changes')
+  expect(host.textContent).not.toContain('Review changes')
+  expect(host.textContent).not.toContain('Publish workouts')
+  expect(actions.onPreview).not.toHaveBeenCalled()
   expect(actions.onSend).not.toHaveBeenCalled()
 })
 async function button(name: string, scope: ParentNode = host) {
@@ -337,16 +347,31 @@ it('shows the next workout and progress for a single current plan', async () => 
   expect(host.querySelector('[aria-label="1 plans"]')).toBeNull()
   const next = host.querySelector('section[aria-label="Next workout"]')!
   expect(next.textContent).toContain('Easy run')
-  expect(next.textContent).toContain('Workouts completed')
-  expect(next.textContent).toContain('2 / 8')
-  const progress = next.querySelector<HTMLProgressElement>(
+  expect(next.querySelector('time')?.dateTime).toBe('2027-01-02')
+  expect(next.textContent).toContain('36:00–38:00')
+  expect(host.textContent).toContain('2 of 8 workouts completed')
+  const progress = host.querySelector<HTMLProgressElement>(
     'progress[aria-label="Workouts completed in this schedule"]',
   )!
   expect(progress.value).toBe(2)
   expect(progress.max).toBe(8)
-  expect(host.querySelector('a[aria-label="Cancel plan for Synthetic goal"]')).toBeNull()
-  expect(host.querySelector('button[aria-label="Cancel plan for Synthetic goal"]')).not.toBeNull()
+  expect(host.textContent).not.toContain('Finish plan')
+  await button('Plan actions')
+  const menu = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Plan actions for Synthetic goal"]',
+  )!
+  expect(menu.getAttribute('aria-expanded')).toBe('true')
+  expect(host.textContent).toContain('Finish plan')
+  expect(host.querySelector('a[href="/training/plan/refresh?planId=plan"]')?.textContent).toBe(
+    'Update plan',
+  )
+  await act(async () =>
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+  )
+  expect(menu.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(menu)
   expect(host.querySelector('h3 a[href="/training/plan/plan"]')?.textContent).toBe('Synthetic goal')
+  expect(host.querySelectorAll('a[href="/training/plan/plan"]')).toHaveLength(1)
   const trigger = next.querySelector<HTMLButtonElement>(
     'button[aria-label="View Easy run details"]',
   )!
@@ -361,6 +386,35 @@ it('shows the next workout and progress for a single current plan', async () => 
     dialog.querySelector<HTMLButtonElement>('button[aria-label="Close dialog"]')!.click(),
   )
   expect(host.querySelector('dialog[open]')).toBeNull()
+})
+
+it('refreshes the current plan after running the shared Garmin activity sync', async () => {
+  const trainingSync: GarminSyncState = { ...unavailableGarminSyncState, status: 'IDLE' }
+  const data = { plans: [plan], drafts: [] }
+  const synced: GarminSyncState = { ...trainingSync, status: 'SUCCESS', processed: 1 }
+  const fetchSync = vi.fn().mockResolvedValue({ ok: true, json: async () => synced })
+  vi.stubGlobal('fetch', fetchSync)
+  await render(data, undefined, false, trainingSync)
+  expect(fetchSync).not.toHaveBeenCalled()
+  await button('Sync workouts')
+  expect(fetchSync).toHaveBeenCalledExactlyOnceWith(
+    '/api/integrations/garmin/sync',
+    expect.objectContaining({ method: 'POST', credentials: 'same-origin' }),
+  )
+  expect(routerRefresh).toHaveBeenCalledOnce()
+  expect(notify).toHaveBeenCalledWith(
+    'success',
+    'Garmin activities are up to date.',
+    'garmin-activity-sync',
+  )
+  await render(
+    { ...data, plans: [{ ...plan, progress: { completed: 3, total: 8 }, nextSession: null }] },
+    undefined,
+    false,
+    synced,
+  )
+  expect(host.textContent).toContain('3 of 8 workouts completed')
+  expect(host.querySelector('button[aria-label="View Easy run details"]')).toBeNull()
 })
 
 it('handles an empty upcoming schedule without inventing progress', async () => {
@@ -476,14 +530,17 @@ it('replaces the assessment card with the saved plan after approval', async () =
 it('offers confirmed cancellation with automatic remote removal', async () => {
   await render()
   expect(host.querySelector('[aria-label*="Complete plan"]')).toBeNull()
-  expect(host.querySelector('a[aria-label="Update plan for Synthetic goal"]')).not.toBeNull()
   expect(host.querySelector('a[aria-label="Plan history for Synthetic goal"]')).toBeNull()
-  await button('Cancel plan')
+  await button('Plan actions')
+  await button('Finish plan')
   expect(onEnd).not.toHaveBeenCalled()
   const dialog = host.querySelector('dialog[open]')!
-  expect(dialog.textContent).toContain('published future workouts removed from Intervals.icu')
+  expect(dialog.textContent).toContain('Finish "Synthetic goal"?')
+  expect(dialog.textContent).toContain(
+    'Published future workouts will be removed from Intervals.icu',
+  )
   expect(dialog.querySelector('input[type=checkbox]')).toBeNull()
-  await button('Cancel plan', dialog)
+  await button('Finish plan', dialog)
   expect(onEnd).toHaveBeenCalledWith({
     planId: 'plan',
     expectedRevisionId: 'revision',
@@ -493,13 +550,42 @@ it('offers confirmed cancellation with automatic remote removal', async () => {
   })
   expect(refresh).toHaveBeenCalledOnce()
 })
+it('keeps a paused plan current with separate resume and workout removal actions', async () => {
+  await render()
+  await button('Plan actions')
+  await button('Pause plan')
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('from today onward')
+  expect(onPause).not.toHaveBeenCalled()
+  await button('Pause plan', dialog)
+  expect(onPause).toHaveBeenCalledExactlyOnceWith({
+    planId: 'plan',
+    expectedRevisionId: 'revision',
+    confirm: true,
+  })
+  await render({ plans: [{ ...plan, status: 'PAUSED', cleanup: 'pending' }], drafts: [] })
+  expect(host.querySelector('article .badge')?.textContent).toContain('Paused')
+  expect(host.querySelector('a[href="/training/plan/refresh?planId=plan"]')?.textContent).toContain(
+    'Resume plan',
+  )
+  expect(host.textContent).not.toContain('Create plan')
+  expect(host.textContent).not.toContain('Next workout')
+  await button('Retry workout removal')
+  expect(onCleanup).toHaveBeenCalledExactlyOnceWith({
+    planId: 'plan',
+    expectedRevisionId: 'revision',
+    confirm: true,
+  })
+})
+
 it('retains cancellation failure for retry', async () => {
   onEnd.mockResolvedValue({ success: false, error: 'Reload Plans before trying again.' })
   await render()
   expect(host.textContent).not.toContain('Mark as completed')
   expect(host.querySelector('article .badge')?.textContent).toContain('Not published')
-  await button('Cancel plan')
-  await button('Cancel plan', host.querySelector('dialog')!)
+  await button('Plan actions')
+  await button('Finish plan')
+  await button('Finish plan', host.querySelector('dialog')!)
   expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ removeRemoteWorkouts: true }))
   expect(notify).toHaveBeenCalledWith('error', 'Reload Plans before trying again.')
   expect(host.querySelector('dialog[open]')).not.toBeNull()
@@ -536,7 +622,7 @@ it('filters past outcomes, separates history, and never offers terminal update/p
   expect(host.textContent).toContain('Completed goal')
   expect(host.textContent).toContain('Canceled goal')
   expect(host.textContent).not.toContain('Update plan')
-  expect(host.textContent).not.toContain('Cancel plan')
+  expect(host.textContent).not.toContain('Finish plan')
   expect(
     Array.from(host.querySelectorAll('button')).some((button) => button.textContent === 'Publish'),
   ).toBe(false)
@@ -553,7 +639,7 @@ it('keeps an incomplete cancellation visible and retries without another confirm
     drafts: [],
   })
   expect(host.querySelector('a[href="/training/plan/new"]')).toBeNull()
-  await button('Retry cancellation')
+  await button('Retry workout removal')
   expect(onCleanup).toHaveBeenCalledWith({
     planId: 'canceled',
     expectedRevisionId: 'revision',
@@ -672,7 +758,7 @@ it.each(['sent', 'partial', 'attention'] as const)(
       drafts: [],
     })
     await button('Past')
-    expect(host.querySelector('[aria-label^="Cancel plan"]')).toBeNull()
+    expect(host.querySelector('[aria-label^="Finish plan"]')).toBeNull()
     expect(onCleanup).not.toHaveBeenCalled()
     await button('Remove future workouts from Intervals.icu')
     expect(onCleanup).not.toHaveBeenCalled()

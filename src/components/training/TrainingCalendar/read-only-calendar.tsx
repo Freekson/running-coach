@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { calendarRange } from '@/lib/training-calendar'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
+import type { PlanPause } from '@/lib/plan-lifecycle'
 import { ScheduleCalendar, type CalendarNavigation } from '.'
 
 export type ReadOnlyScheduleWorkout = {
@@ -12,6 +13,7 @@ export type ReadOnlyScheduleWorkout = {
   definition: WorkoutDefinition
   cancelled?: boolean
   skipped?: boolean
+  completed?: boolean
 }
 export function ReadOnlyTrainingCalendar({
   workouts,
@@ -19,15 +21,19 @@ export function ReadOnlyTrainingCalendar({
   timezone,
   today,
   proposed = false,
+  pauses,
+  paused = false,
 }: {
   workouts: ReadOnlyScheduleWorkout[]
   detailWindow: { startDate: string; endDate: string }
   timezone: string
   today: string
   proposed?: boolean
+  pauses?: PlanPause[]
+  paused?: boolean
 }) {
   const [navigation, setNavigation] = useState<CalendarNavigation>({
-    date: detailWindow.startDate,
+    date: paused ? today : detailWindow.startDate,
     view: 'week',
   })
   const days = calendarRange(navigation.date, navigation.view).dates.map((date) => {
@@ -44,9 +50,11 @@ export function ReadOnlyTrainingCalendar({
           ? ('skipped' as const)
           : workout.cancelled
             ? ('cancelled' as const)
-            : proposed
-              ? ('proposed' as const)
-              : ('saved' as const),
+            : workout.completed
+              ? ('completed' as const)
+              : proposed
+                ? ('proposed' as const)
+                : ('saved' as const),
       })),
       activities: [],
       rest:
@@ -55,5 +63,13 @@ export function ReadOnlyTrainingCalendar({
         date <= detailWindow.endDate,
     }
   })
-  return <ScheduleCalendar {...navigation} days={days} today={today} onNavigate={setNavigation} />
+  return (
+    <ScheduleCalendar
+      {...navigation}
+      days={days}
+      today={today}
+      pauses={pauses}
+      onNavigate={setNavigation}
+    />
+  )
 }

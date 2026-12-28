@@ -8,6 +8,7 @@ import type { PlanDraftResume } from '@/lib/plan-export'
 import { planUuidSchema } from '@/schemas/plan-content.v1'
 import {
   ownedIdWhere,
+  ownedWhere,
   ownerId,
   OwnedResourceNotFoundError,
   type OwnerContext,
@@ -15,6 +16,7 @@ import {
 import { constraintsFromDraft } from '../content'
 import { getPrismaClient } from '@/server/db/client'
 import { planTransaction, requireDraft, PlanConflictError, PlanStateError } from '../transaction'
+import { completedWorkoutOnPlanDay } from '../pause-period'
 
 const resumeSchema = z.strictObject({
   draftId: planUuidSchema,
@@ -43,6 +45,33 @@ export async function findInitialDraftForGoal(owner: OwnerContext, rawGoalId: st
   return draft?.id ?? null
 }
 
+export async function readPausedPlanDraft(
+  owner: OwnerContext,
+  plan: {
+    id: string
+    goalId: string | null
+    revisionId: string
+  },
+) {
+  const prisma = await getPrismaClient()
+  const draft = await prisma.planDraft.findFirst({
+    where: ownedWhere(owner, {
+      planId: plan.id,
+      goalId: plan.goalId,
+      baseRevisionId: plan.revisionId,
+      state: { not: 'APPROVED' },
+    }),
+    select: { id: true },
+  })
+  if (draft)
+    return readPlanDraftResume(owner, {
+      draftId: draft.id,
+      goalId: plan.goalId,
+      planId: plan.id,
+      expectedRevisionId: plan.revisionId,
+    })
+}
+
 /** Read exactly the requested draft; never create or silently substitute another draft. */
 export async function readPlanDraftResume(
   owner: OwnerContext,
@@ -60,9 +89,19 @@ export async function readPlanDraftResume(
       draft.baseRevisionId !== command.expectedRevisionId
     )
       throw new PlanConflictError()
+    const today = healthLocalDay(new Date().toISOString(), draft.timezone)
+    let completedToday = false
     if (draft.planId) {
       const plan = await tx.trainingPlan.findFirst({ where: ownedIdWhere(owner, draft.planId) })
       if (!plan || plan.currentRevisionId !== draft.baseRevisionId) throw new PlanConflictError()
+      if (plan.status === 'PAUSED' && draft.baseRevisionId)
+        completedToday = await completedWorkoutOnPlanDay(
+          tx,
+          owner,
+          plan.id,
+          draft.baseRevisionId,
+          today,
+        )
     } else if (draft.baseRevisionId) throw new PlanConflictError()
     const goal = draft.goalId
       ? await tx.goal.findFirst({
@@ -82,7 +121,8 @@ export async function readPlanDraftResume(
         version: draft.version,
         constraints: constraintsFromDraft(draft),
         measurementSystem: normalizeMeasurementSystem(profile?.measurementSystem),
-        today: healthLocalDay(new Date().toISOString(), draft.timezone),
+        today,
+        ...(completedToday ? { completedPlanDay: today } : {}),
       },
       ...(draft.content === null
         ? {}

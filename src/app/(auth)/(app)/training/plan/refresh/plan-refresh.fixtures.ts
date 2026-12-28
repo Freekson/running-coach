@@ -42,6 +42,7 @@ export const refreshChoice: ApprovedPlanChoice = {
 }
 export const refreshSaved = {
   ...wizardSaved,
+  setup: { ...wizardSaved.setup!, mode: 'refresh' as const },
   text: JSON.stringify(response),
   exportState: {
     ...wizardSaved.exportState!,

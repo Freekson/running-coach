@@ -58,9 +58,13 @@ function syncFailureMessage(status: number, code: string | null): string {
 export function ActivitySyncPanel({
   initial,
   savedAt = null,
+  compact = false,
+  syncLabel = 'Sync now',
 }: {
   initial: GarminSyncState
   savedAt?: string | null
+  compact?: boolean
+  syncLabel?: string
 }) {
   const { refresh } = useRouter()
   const toast = useToast()
@@ -202,7 +206,10 @@ export function ActivitySyncPanel({
     state.status === 'NOT_CONNECTED' || (state.status === 'ACTION_REQUIRED' && !verify)
   const timestamp = state.lastSuccessAt ?? savedAt
   return (
-    <section className={styles.panel} aria-label="Garmin activity sync">
+    <section
+      className={`${styles.panel} ${compact ? styles.compact : ''}`}
+      aria-label="Garmin activity sync"
+    >
       <div className={styles.topline} aria-busy={pending}>
         <span className={styles.summary} data-status={state.status}>
           <i aria-hidden="true" />
@@ -242,7 +249,7 @@ export function ActivitySyncPanel({
               aria-hidden="true"
               focusable="false"
             />
-            {verify ? 'Verify & sync' : 'Sync now'}
+            {verify ? 'Verify & sync' : syncLabel}
           </Button>
         )}
       </div>

@@ -1,6 +1,5 @@
 import 'server-only'
 
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { estimateWorkout } from '@/lib/workout-estimate'
 import type { ImportError, PlanImportResult } from '@/lib/plan-import'
@@ -23,7 +22,16 @@ export function resolveResponseWorkouts(
   const schedule = new Map<string, LoadWorkout>()
   if (request.mode === 'refresh') {
     request.currentApprovedRevision.workouts.forEach((w, index) => {
-      if (!w.cancelled && !w.completedAt && w.outcome !== 'missed' && w.outcome !== 'completed')
+      // Refresh replaces omitted future prescriptions. Keep only protected
+      // commitments in the baseline; submitted operations add the replacement
+      // schedule below.
+      if (
+        !w.cancelled &&
+        !w.completedAt &&
+        w.outcome !== 'missed' &&
+        w.outcome !== 'completed' &&
+        (w.lockedAt !== null || w.scheduledDate < request.athleteLocalDate)
+      )
         schedule.set(w.workoutId, { ...w, path: ['currentApprovedRevision', 'workouts', index] })
     })
   }
@@ -56,7 +64,6 @@ export function validatePlanResponse(
     z.infer<typeof planImportCommandSchema>,
     'acknowledgedWarningIds' | 'warningRationale'
   > = { acknowledgedWarningIds: [] },
-  evaluatedOn = request.athleteLocalDate,
 ): PlanImportResult {
   let response: ExchangeResponse
   try {
@@ -67,13 +74,6 @@ export function validatePlanResponse(
   }
   const workouts = resolveResponseWorkouts(request, response)
   const errors: ImportError[] = []
-  const lockedIds = new Set(
-    request.mode === 'refresh'
-      ? request.currentApprovedRevision.workouts
-          .filter((w) => w.lockedAt || w.completedAt)
-          .map((w) => w.workoutId)
-      : [],
-  )
   let importedExpandedSteps = 0
   for (const workout of workouts) {
     const estimate = estimateWorkout(workout.definition)
@@ -90,19 +90,6 @@ export function validatePlanResponse(
           ),
         )
     }
-    const max = request.draft.constraints.maxSessionMinutes
-    // Existing protected commitments cannot be rewritten to match newer draft
-    // preferences. Keep the contract's preservation exception for these entries.
-    const preservedLock =
-      workout.path[0] === 'currentApprovedRevision' && lockedIds.has(workout.workoutId)
-    if (!preservedLock && max !== null && estimate.durationSeconds.max > max * 60)
-      errors.push(
-        importError(
-          'max_duration',
-          [...workout.path, 'definition', 'steps'],
-          `Expected prescribed session duration at most ${max * 60} seconds, including pace-based estimates`,
-        ),
-      )
   }
   if (importedExpandedSteps > IMPORT_WORK_LIMITS.expandedStepsTotal)
     errors.push(
@@ -114,44 +101,6 @@ export function validatePlanResponse(
     )
   if (errors.length) return invalidImport(errors)
   const load = reviewTrainingLoad(response, workouts)
-  // Mixed sports still obey duration/structure limits and appear in the uncertainty review.
-  for (const workout of workouts) {
-    const estimate = estimateWorkout(workout.definition)
-    if (
-      request.draft.constraints.maxSessionMinutes !== null &&
-      estimate.durationSeconds.incomplete
-    ) {
-      const id = createHash('sha256')
-        .update(
-          JSON.stringify({
-            requestId: request.requestId,
-            response,
-            evaluatedOn,
-            method: load.methodVersion,
-            workoutId: workout.workoutId,
-            code: 'duration_unknown',
-          }),
-        )
-        .digest('hex')
-        .slice(0, 24)
-      load.warnings.push({
-        id,
-        severity: 'warning',
-        code: 'duration_unknown',
-        confidence: 'low',
-        path: [...workout.path, 'definition', 'steps'],
-        workoutIds: [workout.workoutId],
-        message:
-          'Distance-only or manual-lap steps do not establish an upper session duration. Review against the selected maximum; no pace or baseline has been invented.',
-        evidence: {
-          proposed: estimate.durationSeconds.min,
-          observed: request.draft.constraints.maxSessionMinutes * 60,
-          unit: 's',
-          window: response.detailWindow,
-        },
-      })
-    }
-  }
   const acknowledged = new Set(review.acknowledgedWarningIds)
   const acknowledgedWarningIds = load.warnings
     .filter((w) => acknowledged.has(w.id))

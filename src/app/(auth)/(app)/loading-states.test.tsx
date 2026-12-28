@@ -4,7 +4,6 @@ import { expect, it } from 'vitest'
 import { AdminSkeleton } from './admin/admin-skeleton'
 import { SettingsSkeleton } from './settings/settings-skeleton'
 import { ActivityDetailSkeleton } from './training/[id]/activity-detail-skeleton'
-import { MatchingSkeleton } from './training/[id]/match/matching-skeleton'
 import { PlanHistorySkeleton } from './training/plan/[id]/plan-history-skeleton'
 import { PlanReviewSkeleton, PlanSetupSkeleton } from './training/plan/new/plan-wizard-skeleton'
 import { AuthSkeleton } from '../auth-skeleton'
@@ -38,7 +37,6 @@ it('server-renders distinct noninteractive page, table, form and chart layouts b
       admin: <AdminSkeleton />,
       settings: <SettingsSkeleton />,
       activity: <ActivityDetailSkeleton />,
-      matching: <MatchingSkeleton />,
       history: <PlanHistorySkeleton />,
       setup: <PlanSetupSkeleton />,
       review: <PlanReviewSkeleton />,
@@ -86,13 +84,6 @@ it('server-renders distinct noninteractive page, table, form and chart layouts b
       "invitation": {
         "calendar": 0,
         "cards": 0,
-        "charts": 0,
-        "fields": 4,
-        "rows": 0,
-      },
-      "matching": {
-        "calendar": 0,
-        "cards": 2,
         "charts": 0,
         "fields": 4,
         "rows": 0,

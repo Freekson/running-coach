@@ -43,7 +43,7 @@ export const ReviewPublication: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: 'Publish workouts' }))
-    await expect(canvas.getByRole('dialog', { name: 'Review publication' })).toBeVisible()
+    await expect(canvas.getByRole('dialog', { name: 'Publish to Intervals.icu' })).toBeVisible()
   },
 }
 export const Adaptive: Story = {

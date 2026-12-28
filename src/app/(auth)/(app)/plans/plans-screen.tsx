@@ -7,28 +7,30 @@ import { Card } from '@/components/ui/Card'
 import { Dialog } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
-import { EmptyState } from '@/components/ui/States'
-import { Skeleton, SkeletonRegion } from '@/components/ui/Skeleton'
+import { EmptyState, LoadingState } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
 import type { PlansOverview } from '@/lib/plans-overview'
 import type { LifecycleActions } from '@/lib/plan-lifecycle'
+import type { GarminSyncState } from '@/lib/garmin-sync-state'
 import type { PublicationActions } from '../training/plan/revision-publication'
 import { BrowserDraftsPanel } from './browser-drafts-panel'
 import { PlanCard } from './plan-card'
+import { PlanLifecycleDialog } from './plan-lifecycle-dialog'
 import { AssessmentPlanCard } from './assessment-plan-card'
 import { browserDrafts, removeBrowserDrafts, type BrowserDraft } from './browser-drafts'
 import { wizardGoalStorageKey, wizardStorageKey } from '../training/plan/new/wizard-state'
 import styles from './plans.module.scss'
 type Plan = PlansOverview['plans'][number]
 type Choice =
-  | { kind: 'cancel' | 'cleanup'; plan: Plan }
+  | { kind: 'cancel' | 'pause' | 'cleanup'; plan: Plan }
   | { kind: 'delete-assessment'; assessment: PlansOverview['assessments'][number] }
 export function PlansScreen({
   data,
   ownerId,
   loading = false,
   actions,
+  trainingSync,
   onChanged,
   publicationActions,
   publicationDisconnected,
@@ -37,6 +39,7 @@ export function PlansScreen({
   ownerId?: string
   loading?: boolean
   actions?: LifecycleActions
+  trainingSync?: GarminSyncState
   onChanged?: () => void
   publicationActions?: PublicationActions
   publicationDisconnected?: boolean
@@ -52,11 +55,10 @@ export function PlansScreen({
   const [removedAssessments, setRemovedAssessments] = useState<string[]>([])
   const plans = (data?.plans ?? []).filter((plan) => {
     const retryCancellation = plan.status === 'CANCELED' && plan.cleanup === 'pending'
+    const current = plan.status === 'ACTIVE' || plan.status === 'PAUSED'
     return view === 'active'
-      ? plan.status === 'ACTIVE' || retryCancellation
-      : plan.status !== 'ACTIVE' &&
-          !retryCancellation &&
-          (filter === 'ALL' || plan.status === filter)
+      ? current || retryCancellation
+      : !current && !retryCancellation && (filter === 'ALL' || plan.status === filter)
   })
   const assessments =
     view === 'active'
@@ -74,7 +76,7 @@ export function PlansScreen({
   function choose(next: Choice) {
     setChoice(next)
   }
-  async function retryCancellation(plan: Plan) {
+  async function retryWorkoutRemoval(plan: Plan) {
     if (!actions || !plan.revisionId || pending) return
     setPending(true)
     try {
@@ -84,11 +86,7 @@ export function PlansScreen({
         confirm: true,
       })
       if (!result.success) notify('error', result.error)
-      else
-        notify(
-          'success',
-          'The plan was canceled and its future workouts were removed from Intervals.icu.',
-        )
+      else notify('success', 'Future workouts were removed from Intervals.icu.')
       onChanged?.()
     } catch {
       notify('error', 'Workouts could not be removed from Intervals.icu. Please retry.')
@@ -159,7 +157,7 @@ export function PlansScreen({
       }
       return
     }
-    if (!choice.plan.revisionId) return
+    if (!choice.plan.revisionId || (choice.kind === 'pause' && !actions.onPause)) return
     setPending(true)
     try {
       const command = {
@@ -170,13 +168,19 @@ export function PlansScreen({
       const result =
         choice.kind === 'cleanup'
           ? await actions.onCleanup(command)
-          : await actions.onEnd({
-              ...command,
-              status: 'CANCELED',
-              removeRemoteWorkouts: true,
-            })
+          : choice.kind === 'pause' && actions.onPause
+            ? await actions.onPause(command)
+            : await actions.onEnd({
+                ...command,
+                status: 'CANCELED',
+                removeRemoteWorkouts: true,
+              })
       if (!result.success) {
         notify('error', result.error)
+        if (choice.kind === 'pause') {
+          setChoice(undefined)
+          onChanged?.()
+        }
         return
       }
       setChoice(undefined)
@@ -185,7 +189,9 @@ export function PlansScreen({
         'success',
         choice.kind === 'cleanup'
           ? 'Future workouts were removed from Intervals.icu.'
-          : 'The plan was canceled and its future workouts were removed from Intervals.icu.',
+          : choice.kind === 'pause'
+            ? 'Plan paused.'
+            : 'Plan finished.',
       )
     } catch {
       notify('error', 'The action could not be confirmed. Reload Plans before retrying.')
@@ -205,6 +211,7 @@ export function PlansScreen({
           !data?.plans.some(
             (plan) =>
               plan.status === 'ACTIVE' ||
+              plan.status === 'PAUSED' ||
               (plan.status === 'CANCELED' && plan.cleanup === 'pending'),
           ) && (
             <ButtonLink href="/training/plan/new">
@@ -214,18 +221,11 @@ export function PlansScreen({
           )}
       </header>
       {loading ? (
-        <SkeletonRegion label="Loading your plans" className={styles.section}>
-          <Skeleton shape="control" />
-          <div className={styles.list}>
-            <Card className={`${styles.planCard} ${styles.featuredPlan}`}>
-              <Skeleton shape="title" />
-              <Skeleton shape="short" />
-              <Skeleton shape="value" />
-              <Skeleton />
-              <Skeleton shape="control" />
-            </Card>
+        <section className={`${styles.section} ${styles.loadingSection}`}>
+          <div className={styles.loadingCenter}>
+            <LoadingState label="Loading your plans" />
           </div>
-        </SkeletonRegion>
+        </section>
       ) : !data ? (
         <Card className={styles.planCard}>
           <EmptyState
@@ -336,21 +336,27 @@ export function PlansScreen({
                         locale={locale}
                         pending={pending}
                         featured={singleCurrentPlan}
+                        trainingSync={trainingSync}
                         publicationActions={publicationActions}
                         publicationDisconnected={publicationDisconnected}
                         onPublicationChanged={onChanged}
-                        onRename={actions?.onRename}
                         onCancel={
                           actions ? () => choose({ kind: 'cancel', plan: item.plan }) : undefined
+                        }
+                        onPause={
+                          actions?.onPause
+                            ? () => choose({ kind: 'pause', plan: item.plan })
+                            : undefined
                         }
                         onCleanup={
                           actions
                             ? () => {
                                 if (
-                                  item.plan.status === 'CANCELED' &&
+                                  (item.plan.status === 'CANCELED' ||
+                                    item.plan.status === 'PAUSED') &&
                                   item.plan.cleanup === 'pending'
                                 )
-                                  void retryCancellation(item.plan)
+                                  void retryWorkoutRemoval(item.plan)
                                 else choose({ kind: 'cleanup', plan: item.plan })
                               }
                             : undefined
@@ -385,22 +391,27 @@ export function PlansScreen({
           )}
         </>
       )}
-      {choice && (
+      {choice && (choice.kind === 'pause' || choice.kind === 'cancel') && (
+        <PlanLifecycleDialog
+          action={choice.kind === 'pause' ? 'pause' : 'finish'}
+          name={choice.plan.name ?? choice.plan.goalName}
+          pending={pending}
+          onClose={() => setChoice(undefined)}
+          onConfirm={() => void confirm()}
+        />
+      )}
+      {choice && (choice.kind === 'delete-assessment' || choice.kind === 'cleanup') && (
         <Dialog
           open
           title={
             choice.kind === 'delete-assessment'
               ? `Delete "${choice.assessment.goalName}"?`
-              : choice.kind === 'cleanup'
-                ? 'Remove future workouts from Intervals.icu?'
-                : `Cancel "${choice.plan.name ?? choice.plan.goalName}"?`
+              : 'Remove future workouts from Intervals.icu?'
           }
           description={
             choice.kind === 'delete-assessment'
               ? 'The plan draft and assessment will be deleted. Its published workout will also be removed from Intervals.icu. Your goal and recorded activities will remain.'
-              : choice.kind === 'cleanup'
-                ? 'Only future, uncompleted and unlocked sessions are eligible for removal.'
-                : 'The plan will be canceled and its published future workouts removed from Intervals.icu. Recorded activities and saved versions stay intact.'
+              : 'Only future, uncompleted and unlocked sessions are eligible for removal.'
           }
           pending={pending}
           onClose={() => setChoice(undefined)}
@@ -414,11 +425,7 @@ export function PlansScreen({
                 loading={pending}
                 onClick={() => void confirm()}
               >
-                {choice.kind === 'delete-assessment'
-                  ? 'Delete plan'
-                  : choice.kind === 'cleanup'
-                    ? 'Confirm remote cleanup'
-                    : 'Cancel plan'}
+                {choice.kind === 'delete-assessment' ? 'Delete plan' : 'Confirm remote cleanup'}
               </Button>
             </>
           }

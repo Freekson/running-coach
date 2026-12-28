@@ -324,6 +324,7 @@ export async function importGarminActivityPage(
       imported.push(
         await importCanonicalActivity(owner, activity, {
           garminAccountId: verifiedAccountId,
+          automaticMatching: true,
           sourceObservedAt,
           summaryOnly: true,
           beforeWrite: async (tx) => {
@@ -430,6 +431,7 @@ export async function importGarminActivityPage(
         imported.push(
           await importCanonicalActivity(owner, normalized, {
             garminAccountId: verifiedAccountId,
+            automaticMatching: true,
             sourceObservedAt,
             fitCheckedAt:
               !skipFit && (fit.status === 200 || fit.status === 204 || fit.status === 404)

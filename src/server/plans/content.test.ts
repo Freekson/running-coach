@@ -12,7 +12,7 @@ import { contentFixture, constraintsFixture, definitionFixture } from './fixture
 vi.mock('server-only', () => ({}))
 
 describe('plan persistence content', () => {
-  it('allows new same-day sessions only when explicitly creating an initial plan', () => {
+  it('allows new same-day sessions only when explicitly enabled', () => {
     const content = contentFixture()
     content.workouts[0].scheduledDate = '2090-01-01'
     const constraints = { ...constraintsFixture, timezone: 'Asia/Tokyo' }
@@ -33,7 +33,7 @@ describe('plan persistence content', () => {
     }
     expect(() =>
       mergePlanWorkouts([previous], content, constraints, [], now, { allowNewToday: true }),
-    ).toThrow(PlanValidationError)
+    ).not.toThrow()
   })
   it('normalizes UUIDs before duplicate validation', () => {
     const c = contentFixture()
@@ -150,36 +150,74 @@ describe('plan persistence content', () => {
     expect(result.find((w) => w.workoutId === future.workoutId)?.cancelled).toBe(true)
   })
 
-  it.each(['past', 'today', 'completed', 'locked', 'newPast'])(
-    'rejects rewriting %s workouts',
-    (kind) => {
-      const c = contentFixture()
-      const old = { ...c.workouts[0], timezone: 'UTC' }
-      c.workouts[0] = { ...old, definition: { ...definitionFixture, name: 'Changed' } }
-      const locks = [
-        {
-          id: old.workoutId,
-          completedAt: kind === 'completed' ? new Date() : null,
-          lockedAt: kind === 'locked' ? new Date() : null,
-        },
-      ]
-      expect(() =>
-        mergePlanWorkouts(
-          kind === 'newPast' ? [] : [old],
-          c,
-          constraintsFixture,
-          locks,
-          new Date(
-            (kind === 'past' || kind === 'newPast'
-              ? '2090-01-10'
-              : kind === 'today'
-                ? old.scheduledDate
-                : '2089-12-31') + 'T12:00:00Z',
-          ),
+  it.each(['past', 'completed', 'locked', 'newPast'])('rejects rewriting %s workouts', (kind) => {
+    const c = contentFixture()
+    const old = { ...c.workouts[0], timezone: 'UTC' }
+    c.workouts[0] = { ...old, definition: { ...definitionFixture, name: 'Changed' } }
+    const locks = [
+      {
+        id: old.workoutId,
+        completedAt: kind === 'completed' ? new Date() : null,
+        lockedAt: kind === 'locked' ? new Date() : null,
+      },
+    ]
+    expect(() =>
+      mergePlanWorkouts(
+        kind === 'newPast' ? [] : [old],
+        c,
+        constraintsFixture,
+        locks,
+        new Date(
+          (kind === 'past' || kind === 'newPast'
+            ? '2090-01-10'
+            : kind === 'today'
+              ? old.scheduledDate
+              : '2089-12-31') + 'T12:00:00Z',
         ),
-      ).toThrow(PlanValidationError)
-    },
-  )
+      ),
+    ).toThrow(PlanValidationError)
+  })
+
+  it('allows rewriting an unfinished workout scheduled for today', () => {
+    const c = contentFixture()
+    const old = { ...c.workouts[0], timezone: 'UTC' }
+    c.workouts[0] = { ...old, definition: { ...definitionFixture, name: 'Updated today' } }
+    expect(() =>
+      mergePlanWorkouts(
+        [old],
+        c,
+        constraintsFixture,
+        [],
+        new Date(`${old.scheduledDate}T12:00:00Z`),
+        { allowNewToday: true },
+      ),
+    ).not.toThrow()
+  })
+
+  it('cancels every future unfinished workout when replacement starts today', () => {
+    const c = contentFixture()
+    const today = '2090-01-10'
+    const current = {
+      ...c.workouts[0],
+      workoutId: randomUUID(),
+      scheduledDate: today,
+      timezone: 'UTC',
+    }
+    const future = { ...current, workoutId: randomUUID(), scheduledDate: '2090-02-10' }
+    const completed = { ...current, workoutId: randomUUID(), scheduledDate: '2090-03-10' }
+    c.workouts = []
+    const result = mergePlanWorkouts(
+      [current, future, completed],
+      c,
+      constraintsFixture,
+      [{ id: completed.workoutId, completedAt: new Date(), lockedAt: null }],
+      new Date(`${today}T12:00:00Z`),
+      { allowNewToday: true, replaceFutureFrom: today },
+    )
+    expect(result.find((w) => w.workoutId === current.workoutId)?.cancelled).toBe(true)
+    expect(result.find((w) => w.workoutId === future.workoutId)?.cancelled).toBe(true)
+    expect(result.find((w) => w.workoutId === completed.workoutId)).toEqual(completed)
+  })
 
   it('extends a window while retaining stable identities and unchanged past definitions', () => {
     const c = contentFixture()

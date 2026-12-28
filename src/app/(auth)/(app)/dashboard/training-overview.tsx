@@ -41,12 +41,55 @@ function label(week: DashboardWeek, metric: Metric, system: MeasurementSystem) {
       : String(week.sessions)
 }
 
-export function TrainingOverview({
+export function TrainingSummary({
   data,
   system,
 }: {
   data: DashboardActivityOverview
   system: MeasurementSystem
+}) {
+  const current = data.weeks[7]
+  const currentMetrics = formatted(current, system)
+  const entries = [
+    { name: 'Distance', text: currentMetrics.distance, Icon: Footprints },
+    { name: 'Duration', text: currentMetrics.duration, Icon: Timer },
+    { name: 'Sessions', text: String(current.sessions), Icon: Layers },
+    { name: 'Avg HR', text: currentMetrics.heartRate, Icon: Activity },
+  ]
+  return (
+    <Card as="section" className={styles.summary} aria-labelledby="dashboard-week-heading">
+      <div className={styles.period}>
+        <h2 id="dashboard-week-heading">This week</h2>
+        <p>
+          {dashboardDate(current.start)} {'–'} {dashboardDate(current.end)}
+        </p>
+      </div>
+      <dl className={styles.metrics}>
+        {entries.map(({ name, text, Icon }) => (
+          <div key={name}>
+            <Icon size={20} strokeWidth={2} aria-hidden="true" />
+            <dt>{name}</dt>
+            <dd>{text}</dd>
+          </div>
+        ))}
+      </dl>
+      {(current.missingDistance || current.missingDuration) && (
+        <p className={styles.summaryNote}>
+          Totals include available values; some activities have missing distance or duration.
+        </p>
+      )}
+    </Card>
+  )
+}
+
+export function TrainingOverview({
+  data,
+  system,
+  includeSummary = true,
+}: {
+  data: DashboardActivityOverview
+  system: MeasurementSystem
+  includeSummary?: boolean
 }) {
   const [metric, setMetric] = useState<Metric>('Distance')
   const [selected, setSelected] = useState<number | null>(null)
@@ -63,28 +106,30 @@ export function TrainingOverview({
   ]
   return (
     <>
-      <Card as="section" className={styles.summary} aria-labelledby="dashboard-week-heading">
-        <div className={styles.period}>
-          <h2 id="dashboard-week-heading">This week</h2>
-          <p>
-            {dashboardDate(current.start)} – {dashboardDate(current.end)}
-          </p>
-        </div>
-        <dl className={styles.metrics}>
-          {entries.map(({ name, text, Icon }) => (
-            <div key={name}>
-              <Icon size={20} strokeWidth={2} aria-hidden="true" />
-              <dt>{name}</dt>
-              <dd>{text}</dd>
-            </div>
-          ))}
-        </dl>
-        {(current.missingDistance || current.missingDuration) && (
-          <p className={styles.summaryNote}>
-            Totals include available values; some activities have missing distance or duration.
-          </p>
-        )}
-      </Card>
+      {includeSummary && (
+        <Card as="section" className={styles.summary} aria-labelledby="dashboard-week-heading">
+          <div className={styles.period}>
+            <h2 id="dashboard-week-heading">This week</h2>
+            <p>
+              {dashboardDate(current.start)} – {dashboardDate(current.end)}
+            </p>
+          </div>
+          <dl className={styles.metrics}>
+            {entries.map(({ name, text, Icon }) => (
+              <div key={name}>
+                <Icon size={20} strokeWidth={2} aria-hidden="true" />
+                <dt>{name}</dt>
+                <dd>{text}</dd>
+              </div>
+            ))}
+          </dl>
+          {(current.missingDistance || current.missingDuration) && (
+            <p className={styles.summaryNote}>
+              Totals include available values; some activities have missing distance or duration.
+            </p>
+          )}
+        </Card>
+      )}
       <Card
         as="section"
         className={`${styles.card} ${styles.progress}`}

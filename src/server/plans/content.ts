@@ -12,6 +12,11 @@ export {
 } from '@/schemas/plan-content.v1'
 export type { PlanContent, ScheduledPlanWorkout } from '@/schemas/plan-content.v1'
 
+export type WorkoutScheduleConstraints = Pick<
+  PlanConstraints,
+  'availableWeekdays' | 'startDate' | 'eventDate' | 'timezone'
+>
+
 export class PlanValidationError extends Error {}
 
 function dayNumber(date: string) {
@@ -21,26 +26,39 @@ function dayNumber(date: string) {
 export { localToday }
 
 export function constraintsFromDraft(draft: {
-  sessionsPerWeek: number
+  sessionsPerWeek?: number
   availableWeekdays: number[]
-  maxSessionMinutes: number | null
+  maxSessionMinutes?: number | null
   eventDate?: Date | null
   startDate: Date | null
   timezone: string
 }) {
   return planConstraintsSchema.parse({
-    sessionsPerWeek: draft.sessionsPerWeek,
+    // These legacy fields remain persisted for compatibility, but are no
+    // longer part of the coach-facing scheduling contract.
+    sessionsPerWeek: draft.sessionsPerWeek ?? Math.min(3, draft.availableWeekdays.length),
     ...(draft.eventDate ? { eventDate: draft.eventDate.toISOString().slice(0, 10) } : {}),
     availableWeekdays: draft.availableWeekdays,
-    maxSessionMinutes: draft.maxSessionMinutes,
+    maxSessionMinutes: draft.maxSessionMinutes ?? null,
     timezone: draft.timezone,
     startDate: draft.startDate?.toISOString().slice(0, 10) ?? null,
   })
 }
 
+/** Fields included in the current coach-facing exchange contract. */
+export function exchangeConstraintsFromDraft(draft: Parameters<typeof constraintsFromDraft>[0]) {
+  const constraints = constraintsFromDraft(draft)
+  return {
+    availableWeekdays: constraints.availableWeekdays,
+    startDate: constraints.startDate,
+    ...(constraints.eventDate !== undefined ? { eventDate: constraints.eventDate } : {}),
+    timezone: constraints.timezone,
+  }
+}
+
 export function validatePlanContent(
   content: PlanContent,
-  constraints: PlanConstraints,
+  constraints: WorkoutScheduleConstraints,
   _legacyTargetDate: string | null = null,
 ) {
   void _legacyTargetDate
@@ -85,6 +103,24 @@ export function validatePlanContent(
 export type HistoricalWorkout = ScheduledPlanWorkout & { timezone: string; skipped?: boolean }
 export type WorkoutLock = { id: string; completedAt: Date | null; lockedAt: Date | null }
 
+export function planWorkoutReplacementOptions(
+  previous: HistoricalWorkout[],
+  locks: WorkoutLock[],
+  timezone: string,
+  now: Date,
+  initial: boolean,
+) {
+  if (initial) return { allowNewToday: true }
+  const protectedIds = new Set(locks.filter((w) => w.completedAt || w.lockedAt).map((w) => w.id))
+  const protectedToday = previous.some(
+    (w) =>
+      !w.cancelled &&
+      protectedIds.has(w.workoutId) &&
+      w.scheduledDate === localToday(w.timezone, now),
+  )
+  return { allowNewToday: !protectedToday, replaceFutureFrom: localToday(timezone, now) }
+}
+
 function sameWorkout(a: HistoricalWorkout, b: HistoricalWorkout) {
   // Parsed schema property order is deterministic, independent of JSONB key order.
   return (
@@ -96,17 +132,18 @@ function sameWorkout(a: HistoricalWorkout, b: HistoricalWorkout) {
   )
 }
 
-// A refresh replaces only its future window; omitted future sessions become explicit cancellations.
+// A refresh replaces its future window; the refresh flow can also explicitly
+// tombstone every mutable commitment from a given local date onward.
 export function mergePlanWorkouts(
   previous: HistoricalWorkout[],
   incoming: PlanContent,
-  constraints: PlanConstraints,
+  constraints: WorkoutScheduleConstraints,
   locks: WorkoutLock[],
   now: Date,
-  options: { allowNewToday?: boolean } = {},
+  options: { allowNewToday?: boolean; replaceFutureFrom?: string } = {},
 ): HistoricalWorkout[] {
   const isPast = (workout: HistoricalWorkout) =>
-    workout.scheduledDate <= localToday(workout.timezone, now)
+    workout.scheduledDate < localToday(workout.timezone, now)
   const fail = (): never => {
     throw new PlanValidationError('Past, completed or locked workouts cannot be changed')
   }
@@ -115,12 +152,11 @@ export function mergePlanWorkouts(
   const prior = new Map(previous.map((w) => [w.workoutId, w]))
   const result = new Map(prior)
   for (const old of previous) {
-    if (
-      old.scheduledDate >= incoming.detailWindow.startDate &&
-      old.scheduledDate <= incoming.detailWindow.endDate &&
-      !isPast(old) &&
-      !lockIds.has(old.workoutId)
-    )
+    const withinReplacementScope = options.replaceFutureFrom
+      ? old.scheduledDate >= options.replaceFutureFrom
+      : old.scheduledDate >= incoming.detailWindow.startDate &&
+        old.scheduledDate <= incoming.detailWindow.endDate
+    if (withinReplacementScope && !isPast(old) && !lockIds.has(old.workoutId))
       result.set(old.workoutId, { ...old, cancelled: true })
   }
   for (const w of incoming.workouts) {

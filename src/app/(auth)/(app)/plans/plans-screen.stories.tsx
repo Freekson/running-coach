@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import type { PlansOverview } from '@/lib/plans-overview'
+import { unavailableGarminSyncState } from '@/lib/garmin-sync-state'
 import { ToastProvider } from '@/components/ui/Toast'
 import { PlansScreen } from './plans-screen'
 import { publicationPreviewFixture } from '../training/plan/revision-publication.fixtures'
@@ -60,6 +61,7 @@ const meta = {
   ],
   args: {
     data,
+    trainingSync: { ...unavailableGarminSyncState, status: 'IDLE' },
     publicationActions: {
       onPreview: fn(async () => ({ success: true as const, value: publicationPreviewFixture })),
       onSend: fn(async () => ({
@@ -70,9 +72,9 @@ const meta = {
     actions: {
       onDelete: fn(async () => ({ success: true as const })),
       onEnd: fn(async () => ({ success: true as const })),
+      onPause: fn(async () => ({ success: true as const })),
       onCleanup: fn(async () => ({ success: true as const })),
       onDeleteAssessment: fn(async () => ({ success: true as const, draftId: null })),
-      onRename: fn(async () => ({ success: true as const })),
     },
   },
 } satisfies Meta<typeof PlansScreen>
@@ -82,9 +84,10 @@ export const SavedPlans: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(canvas.queryByRole('button', { name: /Complete plan/i })).not.toBeInTheDocument()
+    await expect(canvas.getByRole('button', { name: 'Sync workouts' })).toBeVisible()
     await expect(
-      canvas.getByRole('button', { name: 'Cancel plan for First comfortable 10 km' }),
-    ).toBeInTheDocument()
+      canvas.getByRole('button', { name: 'Plan actions for First comfortable 10 km' }),
+    ).toBeVisible()
     await expect(canvas.getByRole('region', { name: 'Next workout' })).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Publish workouts' })).toBeVisible()
   },
@@ -128,15 +131,6 @@ export const FitnessWorkoutDetails: Story = {
     const dialog = canvas.getByRole('dialog', { name: 'Easy run walk — conversational effort' })
     await expect(within(dialog).getByText('Workout steps')).toBeVisible()
     await expect(within(dialog).getByText('Warm up')).toBeVisible()
-  },
-}
-export const FitnessRename: Story = {
-  args: FitnessPlan.args,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await userEvent.click(canvas.getByRole('button', { name: 'Rename plan Running fitness' }))
-    const dialog = within(document.body).getByRole('dialog')
-    await expect(within(dialog).getByLabelText(/Plan name/)).toBeVisible()
   },
 }
 export const FitnessPlanNarrow: Story = {
@@ -392,13 +386,24 @@ export const PastPlans: Story = {
     ).toBeVisible()
   },
 }
-export const CancelConfirmation: Story = {
+export const PausedPlan: Story = {
+  args: {
+    data: {
+      ...data,
+      plans: [{ ...data.plans[0], status: 'PAUSED', cleanup: 'finished', nextSession: null }],
+    },
+  },
+}
+
+export const FinishConfirmation: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await userEvent.click(canvas.getByRole('button', { name: /^Cancel plan for/ }))
+    await userEvent.click(canvas.getByRole('button', { name: /^Plan actions for/ }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Finish plan' }))
     const dialog = within(canvas.getByRole('dialog'))
     await expect(dialog.queryByRole('checkbox')).not.toBeInTheDocument()
     await expect(dialog.getByRole('button', { name: 'Keep plan' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Finish plan' })).toBeVisible()
   },
 }
 

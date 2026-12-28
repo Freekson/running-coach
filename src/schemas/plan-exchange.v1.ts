@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { goalInputSchema, legacyGoalInputSchema, localDateSchema } from '@/lib/goals'
-import { planConstraintsSchema, timezoneSchema } from '@/lib/plan-constraints'
+import { availableWeekdaysSchema, timezoneSchema } from '@/lib/plan-constraints'
 import {
   dateWindowSchema,
   macroPlanSchema,
@@ -44,6 +44,28 @@ export const approvedRevisionSchema = z.strictObject({
   omittedHistoricalCommitments: z.number().int().nonnegative().optional(),
   narrativePolicy: z.literal('withheld').optional(),
 })
+// The database still carries legacy frequency and duration fields for existing
+// drafts, but they are no longer part of the coach-facing scheduling contract.
+// Keep them optional so older exported requests remain readable.
+const exchangeConstraintsSchema = z
+  .strictObject({
+    sessionsPerWeek: z.number().int().min(1).max(7).optional(),
+    availableWeekdays: availableWeekdaysSchema,
+    maxSessionMinutes: z.number().int().min(5).max(1440).nullable().optional(),
+    startDate: localDateSchema.nullable(),
+    eventDate: localDateSchema.nullable().optional(),
+    timezone: timezoneSchema,
+  })
+  .refine(
+    (constraints) =>
+      !constraints.eventDate ||
+      !constraints.startDate ||
+      constraints.eventDate >= constraints.startDate,
+    {
+      path: ['eventDate'],
+      message: 'Event date must be on or after the Plan start date',
+    },
+  )
 const requestFields = {
   schemaVersion: z.union([z.literal(1), z.literal(2)]),
   requestId: planUuidSchema,
@@ -55,7 +77,7 @@ const requestFields = {
   draft: z.strictObject({
     draftId: planUuidSchema,
     version: z.number().int().nonnegative(),
-    constraints: planConstraintsSchema,
+    constraints: exchangeConstraintsSchema,
   }),
   allowedDetailWindow: dateWindowSchema,
   lockedDates: z.array(localDateSchema).max(28),
@@ -121,15 +143,10 @@ const validateExchangeRequest = (request: z.infer<typeof requestUnion>, ctx: z.R
   if (request.draft.constraints.eventDate && window.endDate > request.draft.constraints.eventDate)
     issue(['allowedDetailWindow'], 'The detail window must fit the confirmed Plan event date')
   const length = days(window.endDate) - days(window.startDate) + 1
-  if (
-    length < 14 ||
-    length > 28 ||
-    window.startDate < request.athleteLocalDate ||
-    (request.mode === 'refresh' && window.startDate === request.athleteLocalDate)
-  )
+  if (length < 14 || length > 28 || window.startDate < request.athleteLocalDate)
     issue(
       ['allowedDetailWindow'],
-      'Detail window must be 14–28 local days, starting today or later for a new plan, or tomorrow or later for an update',
+      'Detail window must be 14–28 local days, starting today or later',
     )
   if (
     request.timezone !== request.draft.constraints.timezone ||
@@ -347,7 +364,7 @@ function protectedWorkout(workout: ApprovedCommitment, request: ExchangeRequest)
     workout.lockedAt ||
     workout.outcome === 'completed' ||
     workout.outcome === 'missed' ||
-    workout.scheduledDate <= localDateAt(request.generatedAt, workout.timezone) ||
+    workout.scheduledDate < localDateAt(request.generatedAt, workout.timezone) ||
     request.lockedDates.includes(workout.scheduledDate),
   )
 }
@@ -465,12 +482,11 @@ export function responseSchemaForRequest(input: unknown) {
           entry.scheduledDate < request.allowedDetailWindow.startDate ||
           entry.scheduledDate > request.allowedDetailWindow.endDate ||
           entry.scheduledDate < request.athleteLocalDate ||
-          (response.mode === 'refresh' && entry.scheduledDate === request.athleteLocalDate) ||
           request.lockedDates.includes(entry.scheduledDate)
         )
           issue(
             [key, index, 'scheduledDate'],
-            'Workout must be on an editable date in the allowed window; updates cannot change today',
+            'Workout must be on an editable date in the allowed window',
           )
       }
     })
@@ -497,34 +513,38 @@ export function responseSchemaForRequest(input: unknown) {
     )
     const schedule = new Map<string, z.infer<typeof exchangeWorkoutSchema>>()
     for (const workout of approved.values())
-      if (!workout.cancelled) schedule.set(workout.workoutId, workout)
-    for (const entry of entries) {
-      if ('operation' in entry && entry.operation === 'cancel') schedule.delete(entry.workoutId)
-      else if ('scheduledDate' in entry) schedule.set(entry.workoutId, entry)
+      if (!workout.cancelled && protectedWorkout(workout, request))
+        schedule.set(workout.workoutId, workout)
+    for (const [index, entry] of entries.entries()) {
+      const prior = approved.get(entry.workoutId)
+      if ('operation' in entry && entry.operation === 'cancel') {
+        if (prior && protectedWorkout(prior, request))
+          issue(
+            [key, index, 'workoutId'],
+            'Completed, missed, locked or past workouts cannot be cancelled',
+          )
+        schedule.delete(entry.workoutId)
+      } else if ('scheduledDate' in entry) {
+        if (prior && protectedWorkout(prior, request))
+          issue(
+            [key, index, 'workoutId'],
+            'Completed, missed, locked or past workouts cannot be changed',
+          )
+        schedule.set(entry.workoutId, entry)
+      }
     }
-    const counts = new Map<number, number>()
-    const futureWeeks = new Set<number>()
-    const todayDay = new Date(request.athleteLocalDate + 'T00:00:00Z').getUTCDay()
-    const currentWeek = days(request.athleteLocalDate) - ((todayDay + 6) % 7)
+    const todaySchedule = [...schedule.values()].filter(
+      (workout) => workout.scheduledDate === request.athleteLocalDate,
+    )
+    if (todaySchedule.length > 1) issue([key], 'Only one workout may remain scheduled for today')
     for (const workout of schedule.values()) {
       const prior = approved.get(workout.workoutId)
       const completed = Boolean(prior?.completedAt || prior?.outcome === 'completed')
       const isRetainedProtected = prior !== undefined && protectedWorkout(prior, request)
       const past =
-        workout.scheduledDate <=
+        workout.scheduledDate <
         (prior ? localDateAt(request.generatedAt, prior.timezone) : request.athleteLocalDate)
       const day = new Date(workout.scheduledDate + 'T00:00:00Z').getUTCDay()
-      const monday = days(workout.scheduledDate) - ((day + 6) % 7)
-      // Count commitments once by stable workout ID, including completed and
-      // protected current-week sessions. Activity samples are separate evidence.
-      if (prior?.outcome !== 'missed' && monday >= currentWeek) {
-        counts.set(monday, (counts.get(monday) ?? 0) + 1)
-        if (
-          workout.scheduledDate > request.athleteLocalDate ||
-          (response.mode === 'initial' && workout.scheduledDate === request.athleteLocalDate)
-        )
-          futureWeeks.add(monday)
-      }
       // RUN-33 preserves completed/past history outside the macro period, but an
       // unfinished future prescription must fit even when it cannot be edited.
       if (
@@ -539,30 +559,6 @@ export function responseSchemaForRequest(input: unknown) {
       if (isRetainedProtected) continue
       if (!request.draft.constraints.availableWeekdays.includes(day))
         issue([key], 'Workout falls on an unavailable weekday')
-      const max = request.draft.constraints.maxSessionMinutes
-      if (max !== null && knownDuration(workout.definition.steps) > max * 60)
-        issue([key], 'Workout exceeds maximum session duration')
     }
-    // Past-only weeks cannot be repaired by this refresh; enforce capacity in
-    // weeks that still contain future commitments or proposed workouts.
-    if (
-      [...counts].some(
-        ([week, count]) =>
-          futureWeeks.has(week) && count > request.draft.constraints.sessionsPerWeek,
-      )
-    )
-      issue([key], 'Schedule exceeds sessions per calendar week')
   })
-}
-function knownDuration(nodes: z.infer<typeof workoutDefinitionSchema>['steps']): number {
-  return nodes.reduce(
-    (sum, node) =>
-      sum +
-      (node.type === 'repeat'
-        ? node.count * knownDuration(node.steps)
-        : node.termination.type === 'time'
-          ? node.termination.durationSeconds
-          : 0),
-    0,
-  )
 }

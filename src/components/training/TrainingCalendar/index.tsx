@@ -20,9 +20,11 @@ import {
   adjacentCalendarDate,
   addCalendarDays,
   calendarRange,
+  isPausedDay,
   type CalendarActivity,
   type CalendarQuery,
 } from '@/lib/training-calendar'
+import type { PlanPause } from '@/lib/plan-lifecycle'
 import { estimateWorkout, formatEstimate } from '@/lib/workout-estimate'
 import { formatLocalDate } from '@/lib/local-date-format'
 import { useBrowserLocale } from '@/lib/use-browser-locale'
@@ -54,6 +56,7 @@ export type CalendarNavigation = { date: string; view: CalendarQuery['view'] }
 export type ScheduleCalendarProps = CalendarNavigation & {
   days: ScheduleDay[]
   today: string
+  pauses?: PlanPause[]
   onNavigate: (value: CalendarNavigation) => void
   busy?: boolean
   renderSessionActions?: (session: ScheduleSession, closeDetails: () => void) => ReactNode
@@ -245,6 +248,7 @@ export function ScheduleCalendar({
   date,
   view,
   today,
+  pauses = [],
   days,
   onNavigate,
   busy = false,
@@ -256,6 +260,7 @@ export function ScheduleCalendar({
     .find((day) => day.date === details?.date)
     ?.sessions.find((s) => s.id === details?.id)
   const range = calendarRange(date, view)
+  const pausedDays = days.map((day) => isPausedDay(pauses, day.date, today))
   const detailActions = session
     ? renderSessionActions?.(session, () => setDetails(null))
     : undefined
@@ -321,7 +326,7 @@ export function ScheduleCalendar({
             className={styles.days}
             aria-label={`${view === 'week' ? 'Weekly' : 'Monthly'} training calendar`}
           >
-            {days.map((day) => (
+            {days.map((day, index) => (
               <section
                 key={day.date}
                 className={styles.day}
@@ -341,6 +346,15 @@ export function ScheduleCalendar({
                     <span className={styles.dayNumber}>{Number(day.date.slice(8))}</span>
                   </time>
                 </h3>
+                {pausedDays[index] && (
+                  <div
+                    className={styles.pauseBand}
+                    data-continuation={(index % 7 > 0 && pausedDays[index - 1]) || undefined}
+                    data-continues={(index % 7 < 6 && pausedDays[index + 1]) || undefined}
+                  >
+                    <span>Plan paused</span>
+                  </div>
+                )}
                 {day.sessions.map((item) => (
                   <SessionCard
                     key={item.id}
@@ -365,7 +379,7 @@ export function ScheduleCalendar({
                     </Link>
                   </article>
                 ))}
-                {day.rest && (
+                {day.rest && !pausedDays[index] && (
                   <span
                     className={styles.rest}
                     role="img"

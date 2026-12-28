@@ -9,9 +9,16 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { buildDashboardWeeks } from '@/lib/dashboard'
 import type { ActivityHistoryRow } from '@/lib/activity-history'
+import { calendarDefinition } from '@/components/training/TrainingCalendar/TrainingCalendar.fixtures'
 import { DashboardContent, type DashboardContentProps } from './dashboard-content'
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+HTMLDialogElement.prototype.showModal = function () {
+  this.setAttribute('open', '')
+}
+HTMLDialogElement.prototype.close = function () {
+  this.removeAttribute('open')
+}
 const asOfInstant = '2026-11-13T10:00:00.000Z'
 const activity: ActivityHistoryRow = {
   id: 'synthetic-a',
@@ -44,7 +51,6 @@ const props: DashboardContentProps = {
     sleepChecked: false,
     lastUpdatedAt: null,
   },
-  sync: null,
 }
 let root: Root
 let host: HTMLDivElement
@@ -70,11 +76,71 @@ it('renders the persisted overview, independent HR labels and existing detail/na
   expect(host.textContent).toContain('Resting HR')
   expect(host.textContent).toContain('Avg HR')
   expect(host.textContent).toContain('Not checked yet')
-  expect(host.textContent).toContain('No workout scheduled yet')
+  expect(host.textContent).toContain('No upcoming workout')
   expect(host.querySelector('a[href="/training/synthetic-a"]')).not.toBeNull()
   expect(host.querySelector('a[href="/training"]')).not.toBeNull()
   expect(host.querySelector('a[href="/health"]')).not.toBeNull()
   expect(fetchMock).not.toHaveBeenCalled()
+})
+
+it('shows a paused plan with a direct Resume link on the dashboard', async () => {
+  await act(async () => root.render(<DashboardContent {...props} pausedPlanId="paused-plan" />))
+  expect(host.querySelector('#next-workout-heading')?.textContent).toBe('Plan paused')
+  expect(
+    host.querySelector('a[href="/training/plan/refresh?planId=paused-plan"]')?.textContent,
+  ).toContain('Resume plan')
+  expect(host.textContent).not.toContain('No upcoming workout')
+})
+
+it('shows the next planned workout with direct plan and calendar links', async () => {
+  await act(async () =>
+    root.render(
+      <DashboardContent
+        {...props}
+        nextWorkout={{
+          id: 'planned-workout',
+          planId: 'plan-123',
+          planName: 'Base fitness plan',
+          name: 'Easy run',
+          sport: 'RUNNING',
+          date: '2026-11-13',
+          timezone: 'Asia/Tokyo',
+          definition: { ...calendarDefinition, name: 'Easy run' },
+        }}
+      />,
+    ),
+  )
+  expect(host.textContent).toContain('Easy run')
+  expect(host.textContent).toContain('Base fitness plan')
+  expect(host.querySelector('a[href="/training/plan/plan-123"]')?.textContent).toContain(
+    'Open plan',
+  )
+  expect(host.textContent).not.toContain('View calendar')
+})
+
+it('opens the current next workout in the workout details dialog', async () => {
+  await act(async () =>
+    root.render(
+      <DashboardContent
+        {...props}
+        nextWorkout={{
+          id: 'planned-workout',
+          planId: 'plan-123',
+          planName: 'Base fitness plan',
+          name: 'Easy run',
+          sport: 'RUNNING',
+          date: '2026-11-13',
+          timezone: 'Asia/Tokyo',
+          definition: { ...calendarDefinition, name: 'Easy run' },
+        }}
+      />,
+    ),
+  )
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="View Easy run details"]')?.click(),
+  )
+  expect(host.querySelector('dialog[open] h2')?.textContent).toBe('Easy run')
+  expect(host.querySelector('dialog[open]')?.textContent).toContain('Workout steps')
 })
 
 it('changes chart metrics and exposes keyboard-readable week values without fetching Garmin', async () => {

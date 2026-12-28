@@ -116,7 +116,7 @@ describe('plan constraints', () => {
   it.each([
     { availableWeekdays: [1, 1, 2] },
     { availableWeekdays: [0, 7, 2] },
-    { availableWeekdays: [1] },
+    { availableWeekdays: [] },
     { maxSessionMinutes: 0 },
     { sessionsPerWeek: 8 },
     { timezone: 'Mars/Orbit' },
@@ -135,6 +135,6 @@ describe('plan constraints', () => {
         defaultAvailableWeekdays: [1, 2],
         preferredTimezone: null,
       }).availableWeekdays,
-    ).toHaveLength(7)
+    ).toEqual([1, 2])
   })
 })

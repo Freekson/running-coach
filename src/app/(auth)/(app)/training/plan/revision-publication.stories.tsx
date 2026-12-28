@@ -70,7 +70,10 @@ export const ReviewAndConfirm: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: /Review & publish/ }))
-    await expect(canvas.getByRole('dialog', { name: 'Review publication' })).toBeInTheDocument()
+    const review = within(canvas.getByRole('dialog', { name: 'Publish to Intervals.icu' }))
+    await expect(review.getByRole('heading', { name: 'Removals (1)' })).toBeVisible()
+    await expect(review.getByRole('button', { name: /^Remove / })).toBeEnabled()
+    await expect(review.getByRole('button', { name: 'Publish 3 changes' })).toBeEnabled()
   },
 }
 export const PaceSettingsConsent: Story = {
@@ -98,9 +101,7 @@ export const PaceSettingsConsent: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: /Review & publish/ }))
-    await userEvent.click(
-      await canvas.findByRole('button', { name: 'Confirm and publish 1 change' }),
-    )
+    await userEvent.click(await canvas.findByRole('button', { name: 'Publish 1 change' }))
     await expect(
       canvas.getByRole('dialog', { name: 'Allow missing Run pace settings?' }),
     ).toBeInTheDocument()

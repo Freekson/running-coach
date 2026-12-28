@@ -443,7 +443,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     )
   })
 
-  it('rejects a shortened goal horizon until its affected future sessions are explicitly rescheduled', async () => {
+  it('validates omitted future sessions and permits moving one into the shortened horizon', async () => {
     const privateGoal = await prisma.goal.create({
       data: {
         userId: owner.userId,
@@ -471,9 +471,11 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
     c.detailWindow.endDate = '2090-01-14'
     c.workouts = []
     const generated = await saveGeneratedPlan(owner, { draftId: draft.id, expectedVersion: 0 }, c)
-    await expect(
-      validateGeneratedPlan(owner, { draftId: draft.id, expectedVersion: generated.version }),
-    ).rejects.toBeInstanceOf(PlanValidationError)
+    const withoutFutureWorkouts = await validateGeneratedPlan(owner, {
+      draftId: draft.id,
+      expectedVersion: generated.version,
+    })
+    expect(withoutFutureWorkouts.state).toBe('VALIDATED')
     expect((await getTrainingPlan(owner, first.planId)).currentRevisionId).toBe(first.id)
     expect(await getPlanRevision(owner, first.planId, first.id)).toEqual(original)
     expect(await listPlanRevisions(owner, first.planId)).toHaveLength(1)
@@ -485,7 +487,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
         cancelled: false,
       },
     ]
-    const ready = await validate(draft.id, generated.version, c)
+    const ready = await validate(draft.id, withoutFutureWorkouts.version, c)
     const next = await approvePlanDraft(owner, {
       draftId: draft.id,
       expectedVersion: ready.version,
@@ -676,14 +678,10 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       planId: first.planId,
       baseRevisionId: first.id,
     })
-    // Prepare sequentially so predicate-lock retries during setup do not mask
-    // the competing approvals that this test exercises below.
-    const ready = [
-      await validate(a.id, 0, contentFixture()),
-      await validate(b.id, 0, contentFixture()),
-    ]
+    expect(b.id).toBe(a.id)
+    const ready = await validate(a.id, 0, contentFixture())
     const results = await Promise.allSettled(
-      ready.map((d) =>
+      [ready, ready].map((d) =>
         approvePlanDraft(owner, {
           draftId: d.id,
           expectedVersion: d.version,
@@ -1524,7 +1522,17 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       workouts: [],
     })
     expect((await getTrainingPlan(owner, revision.planId)).status).toBe('ACTIVE')
-    expect(await getPlanRevision(owner, revision.planId, finalSnapshot.id)).toEqual(finalSnapshot)
+    const saved = await getPlanRevision(owner, revision.planId, finalSnapshot.id)
+    expect(saved.snapshot).toEqual(finalSnapshot.snapshot)
+    const membership = (rows: typeof saved.workouts) =>
+      rows.map(({ workoutId, scheduledDate, timezone, definition, cancelled }) => ({
+        workoutId,
+        scheduledDate,
+        timezone,
+        definition,
+        cancelled,
+      }))
+    expect(membership(saved.workouts)).toEqual(membership(finalSnapshot.workouts))
   })
 
   it('RUN-99 resumes exact persisted drafts across devices and rejects foreign, deleted, wrong-parent and stale-base selections', async () => {
@@ -1572,6 +1580,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       planId: approvedRevision.planId,
       baseRevisionId: approvedRevision.id,
     })
+    expect(competing.id).toBe(refresh.id)
     const validated = await validate(competing.id, competing.version, content)
     const next = await approvePlanDraft(owner, {
       draftId: competing.id,
@@ -1579,7 +1588,7 @@ describe.skipIf(!enabled)('RUN-33 immutable plans and ownership in PostgreSQL', 
       expectedRevisionId: approvedRevision.id,
       approve: true,
     })
-    await expect(readPlanDraftResume(owner, readRefresh)).rejects.toBeInstanceOf(PlanConflictError)
+    await expect(readPlanDraftResume(owner, readRefresh)).rejects.toBeInstanceOf(PlanStateError)
     const terminalDraft = await createPlanRefreshDraft(owner, {
       planId: next.planId,
       baseRevisionId: next.id,

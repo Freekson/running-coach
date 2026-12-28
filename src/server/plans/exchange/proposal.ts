@@ -1,6 +1,6 @@
 import 'server-only'
 
-import type { PlanConstraints } from '@/lib/plan-constraints'
+import { planConstraintsSchema, type PlanConstraints } from '@/lib/plan-constraints'
 import type { PlanRefreshPreview, RefreshDiff } from '@/lib/plan-import'
 import type { ExchangeResponse } from '@/schemas/plan-exchange.v1'
 import {
@@ -8,18 +8,36 @@ import {
   scheduledPlanWorkoutSchema,
   type PlanContent,
 } from '@/schemas/plan-content.v1'
-import { localToday, mergePlanWorkouts, validatePlanContent, PlanValidationError } from '../content'
+import {
+  localToday,
+  mergePlanWorkouts,
+  planWorkoutReplacementOptions,
+  validatePlanContent,
+  PlanValidationError,
+} from '../content'
 import { projectMacroPlan, type StoredCommitment } from './refresh-context'
+
+type ProposalConstraints = Omit<PlanConstraints, 'sessionsPerWeek' | 'maxSessionMinutes'> &
+  Partial<Pick<PlanConstraints, 'sessionsPerWeek' | 'maxSessionMinutes'>>
+
+function normalizeConstraints(input: ProposalConstraints): PlanConstraints {
+  return planConstraintsSchema.parse({
+    ...input,
+    sessionsPerWeek: input.sessionsPerWeek ?? Math.min(3, input.availableWeekdays.length),
+    maxSessionMinutes: input.maxSessionMinutes ?? null,
+  })
+}
 
 /** Use complete persisted definitions, never the privacy projection in an AI request. */
 export function buildImportProposal(
   rows: StoredCommitment[],
   response: ExchangeResponse,
-  constraints: PlanConstraints,
+  rawConstraints: ProposalConstraints,
   now: Date,
   approvedMacro?: unknown,
   targetDate: string | null = null,
 ) {
+  const constraints = normalizeConstraints(rawConstraints)
   if (
     response.mode === 'refresh' &&
     response.macroPlan.startDate !== macroPlanSchema.parse(approvedMacro).startDate
@@ -51,7 +69,7 @@ export function buildImportProposal(
         old &&
         (old.skipped ||
           protectedIds.has(old.workoutId) ||
-          old.scheduledDate <= localToday(old.timezone, now))
+          old.scheduledDate < localToday(old.timezone, now))
       )
         throw new PlanValidationError('Past, completed or locked workouts cannot be changed')
       if (entry.operation === 'cancel') {
@@ -71,6 +89,10 @@ export function buildImportProposal(
   const inWindow = (w: { scheduledDate: string }) =>
     w.scheduledDate >= response.detailWindow.startDate &&
     w.scheduledDate <= response.detailWindow.endDate
+  const incomingWorkouts =
+    response.mode === 'initial'
+      ? response.workouts
+      : response.operations.filter((entry) => entry.operation !== 'cancel')
   const content: PlanContent = {
     schemaVersion: response.schemaVersion === 3 ? 2 : response.schemaVersion,
     // RUN-38 refreshes near-term detail. Withheld labels must never replace the saved strategy.
@@ -81,29 +103,36 @@ export function buildImportProposal(
         ? macroPlanSchema.parse(approvedMacro)
         : response.macroPlan,
     detailWindow: response.detailWindow,
-    // Tombstones already survive the merge; do not make accumulated cancellations
-    // consume the bounded detail-content capacity on later refreshes.
-    workouts: [...schedule.values()]
-      .filter((w) => inWindow(w) && !w.cancelled)
+    // Refresh operations are the only future commitments carried into the new
+    // prescription. The merge below tombstones every omitted mutable future
+    // commitment, including commitments outside this bounded detail window.
+    workouts: incomingWorkouts
+      .filter((w) => inWindow(w))
       .map((w) => ({
         workoutId: w.workoutId,
         scheduledDate: w.scheduledDate,
         definition: w.definition,
-        cancelled: w.cancelled,
+        cancelled: false,
       })),
   }
   validatePlanContent(content, constraints, targetDate)
-  const workouts = mergePlanWorkouts(
+  const locks = rows.map((w) => ({ id: w.workoutId, ...w.workout }))
+  const replacement = planWorkoutReplacementOptions(
     previous,
-    content,
-    constraints,
-    rows.map((w) => ({ id: w.workoutId, ...w.workout })),
+    locks,
+    constraints.timezone,
     now,
-    { allowNewToday: response.mode === 'initial' },
+    response.mode === 'initial',
   )
+  const workouts = mergePlanWorkouts(previous, content, constraints, locks, now, replacement)
   const old = new Map(previous.map((w) => [w.workoutId, w]))
   const changes: RefreshDiff[] = workouts
-    .filter((w) => inWindow(w) || (old.has(w.workoutId) && inWindow(old.get(w.workoutId)!)))
+    .filter(
+      (w) =>
+        inWindow(w) ||
+        (old.has(w.workoutId) && inWindow(old.get(w.workoutId)!)) ||
+        (w.cancelled && old.get(w.workoutId) && !old.get(w.workoutId)!.cancelled),
+    )
     .map((after) => {
       const before = old.get(after.workoutId) ?? null
       const kind: RefreshDiff['kind'] = !before
@@ -124,7 +153,7 @@ export function buildImportProposal(
     macroPlan: content.macroPlan,
     changes,
     schedule: workouts.filter(inWindow),
-    retainedOutsideWindow: workouts.filter((w) => !inWindow(w)).length,
+    retainedOutsideWindow: workouts.filter((w) => !inWindow(w) && !w.cancelled).length,
   }
-  return { content, workouts, refresh }
+  return { content, workouts, refresh, allowNewToday: replacement.allowNewToday }
 }

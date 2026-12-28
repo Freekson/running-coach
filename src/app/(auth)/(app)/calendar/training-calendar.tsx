@@ -166,6 +166,17 @@ export function TrainingCalendar({
           <p>Plan your training, one local day at a time.</p>
         </div>
       </header>
+      {data.pausedPlanId && (
+        <Card className={styles.pauseNotice}>
+          <p>Plan paused</p>
+          <ButtonLink
+            href={`/training/plan/refresh?planId=${data.pausedPlanId}`}
+            variant="secondary"
+          >
+            Resume plan
+          </ButtonLink>
+        </Card>
+      )}
       {!data.hasPlan && (
         <Card>
           <EmptyState
@@ -195,6 +206,7 @@ export function TrainingCalendar({
         date={data.date}
         view={data.view}
         today={data.today}
+        pauses={data.pauses}
         busy={refreshing}
         onNavigate={onNavigate}
         days={data.days.map((day) => ({ ...day, sessions: day.workouts }))}

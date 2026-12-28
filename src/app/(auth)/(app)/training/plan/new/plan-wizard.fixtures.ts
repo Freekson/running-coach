@@ -1,6 +1,7 @@
 import packet from '@/../docs/fixtures/plan-exchange-v2/initial.package.json'
 import responseJson from '@/../docs/fixtures/plan-exchange-v2/initial.response.json'
 import type { GoalRecord } from '@/lib/goals'
+import { planConstraintsSchema } from '@/lib/plan-constraints'
 import { defaultExportConsent, type ExportSetup } from '@/lib/plan-export'
 import type { PlanImportResult } from '@/lib/plan-import'
 import { estimateWorkout } from '@/lib/workout-estimate'
@@ -21,7 +22,7 @@ export const wizardSetup: ExportSetup = {
   goalDate: null,
   draftId: request.draft.draftId,
   version: 0,
-  constraints: request.draft.constraints,
+  constraints: planConstraintsSchema.parse(packet.request.draft.constraints),
   measurementSystem: 'METRIC',
   today: '2026-11-15',
 }

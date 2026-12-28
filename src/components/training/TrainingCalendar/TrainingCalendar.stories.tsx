@@ -16,6 +16,9 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const SavedRevision: Story = {}
+export const WithPauseHistory: Story = {
+  args: { pauses: [{ startDate: '2026-12-29', endDate: '2026-12-30' }] },
+}
 export const Proposed: Story = { args: { proposed: true } }
 export const Canceled: Story = {
   args: { workouts: calendarWorkouts.map((w) => ({ ...w, cancelled: true })) },

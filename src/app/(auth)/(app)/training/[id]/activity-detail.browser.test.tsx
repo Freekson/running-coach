@@ -9,6 +9,9 @@ import { HeartRateZones } from './heart-rate-zones'
 import { MeasurementSystemProvider } from '../../measurement-system-provider'
 import { detailFixture, chartsFixture } from './activity-detail.fixtures'
 import type { ActivityCharts } from '@/lib/activity-detail'
+import type { ActivityMatchingData, MatchCandidate } from '@/lib/activity-matching'
+
+const matchActivity = vi.fn().mockResolvedValue({ success: true, data: undefined })
 
 const mapMock = vi.hoisted(() => ({
   create: vi.fn(),
@@ -74,7 +77,11 @@ async function render(activity = detailFixture) {
   await act(async () =>
     root.render(
       <MeasurementSystemProvider initialSystem="METRIC">
-        <ActivityDetailView activity={activity} backHref="/training?page=2" />
+        <ActivityDetailView
+          activity={activity}
+          backHref="/training?page=2"
+          onMatchAction={matchActivity}
+        />
       </MeasurementSystemProvider>,
     ),
   )
@@ -87,6 +94,61 @@ function button(text: string) {
 function tab(name: string) {
   return host.querySelector<HTMLButtonElement>(`#detail-tab-${name}`)!
 }
+
+it('shows the matched session without offering to change or unlink it', async () => {
+  const candidate: MatchCandidate = {
+    workoutId: 'workout',
+    planId: 'plan',
+    revisionId: 'revision',
+    name: 'Planned easy run',
+    sport: 'RUNNING',
+    date: '2026-11-09',
+    timezone: 'Asia/Tokyo',
+    estimate: {
+      durationSeconds: { min: 3300, max: 3300, incomplete: false },
+      distanceMeters: { min: 0, max: 0, incomplete: true },
+      stepCount: 1,
+    },
+    paceSecondsPerKm: null,
+    heartRateTargetBpm: null,
+    sameLocalDate: true,
+    metricAgreement: true,
+  }
+  const matching: ActivityMatchingData = {
+    activityId: detailFixture.id,
+    title: detailFixture.title ?? 'Evening Base Run',
+    sport: 'RUNNING',
+    startedAt: detailFixture.startedAt,
+    localDate: candidate.date,
+    timezone: candidate.timezone,
+    sourceRecordType: 'API_ACTIVITY',
+    externalActivityId: detailFixture.externalActivityId,
+    importedAt: detailFixture.startedAt,
+    actual: {
+      distanceMeters: 10020,
+      durationSeconds: 3268,
+      durationBasis: 'timer',
+      paceSecondsPerKm: null,
+      paceBasis: 'unavailable',
+      avgHrBpm: null,
+      maxHrBpm: null,
+    },
+    laps: [],
+    searchDate: candidate.date,
+    candidates: [],
+    suggestionWorkoutId: null,
+    ambiguous: false,
+    duplicateCount: 0,
+    duplicateLinked: false,
+    linkedDuplicates: [],
+    linked: { workoutId: candidate.workoutId, comparison: candidate },
+  }
+  await render({ ...detailFixture, matching })
+  expect(host.textContent).toContain('Matched: Planned easy run')
+  expect(button('Match planned session')).toBeUndefined()
+  expect(button('Change planned session')).toBeUndefined()
+  expect(button('Unlink activity')).toBeUndefined()
+})
 
 const partialDistanceCharts: ActivityCharts = {
   ...chartsFixture,

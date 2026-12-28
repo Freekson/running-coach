@@ -264,7 +264,7 @@ it('reopens exactly the selected draft instead of choosing the latest draft or c
   ).toBe(false)
   expect(mocks.resume).not.toHaveBeenCalled()
 })
-it('revalidates calendar and Training only after successful local approval', async () => {
+it('revalidates the dashboard and plan surfaces only after successful local approval', async () => {
   mocks.approve.mockResolvedValue({
     approved: false,
     validation: { valid: false, errors: [], repairPrompt: null },
@@ -274,6 +274,7 @@ it('revalidates calendar and Training only after successful local approval', asy
   mocks.approve.mockResolvedValue({ approved: true, planId: 'plan', revisionNumber: 1 })
   await approveWizardPlanAction({ approve: true }, '{}')
   expect(mocks.revalidate.mock.calls).toEqual([
+    ['/'],
     ['/calendar'],
     ['/training'],
     ['/plans'],

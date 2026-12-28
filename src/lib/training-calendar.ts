@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { localDateSchema } from './goals'
 import { timezoneSchema } from './plan-constraints'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
+import type { PlanPause } from './plan-lifecycle'
 
 // Leave room for padded weeks and timestamp-query margins at both ends.
 export const calendarMinDate = '1900-01-01'
@@ -124,8 +125,14 @@ export type TrainingCalendarData = {
   today: string
   preferredTimezone?: string | null
   hasPlan: boolean
+  pauses?: PlanPause[]
+  pausedPlanId?: string
   assessmentStatus?: 'in_progress' | 'recorded'
   days: CalendarDay[]
+}
+
+export function isPausedDay(pauses: PlanPause[], date: string, today: string) {
+  return pauses.some(({ startDate, endDate }) => date >= startDate && date <= (endDate ?? today))
 }
 
 export type RescheduleResult =

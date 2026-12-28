@@ -1,6 +1,7 @@
 import type { GoalInput } from './goals'
 import type { PlanStatus } from './plan-lifecycle'
 import type { WorkoutDefinition } from '@/schemas/workout-definition.v1'
+import type { PlanPublicationStatus } from './plan-publication'
 export type PlansOverview = {
   assessments: {
     assessmentId: string
@@ -26,6 +27,8 @@ export type PlansOverview = {
     revisionId: string | null
     cleanup: 'kept' | 'pending' | 'finished'
     publication: 'unsent' | 'sent' | 'partial' | 'attention'
+    publicationStatus?: PlanPublicationStatus
+    hasPublicationChanges?: boolean
     nextSession: {
       id: string
       name: string

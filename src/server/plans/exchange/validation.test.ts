@@ -127,26 +127,15 @@ describe('RUN-36 shared contract and workload validation', () => {
     expect(value.weeks[0].intervalSeconds).toBe(2160)
   })
 
-  it('requires fresh acknowledgement of an uncheckable time limit and never treats it as approval', () => {
+  it('allows workouts without a determinable duration because duration is no longer a hard constraint', () => {
     const request = initialFixture(owner)
     const response = initialResponseFixture()
     response.workouts[0].definition.steps = [
       { type: 'step', termination: { type: 'lap' }, target: { type: 'free' } },
     ]
     const original = preview(request, response)
-    expect(original.warnings.map((w) => w.code)).toEqual(['duration_unknown'])
-    expect(original.review.readyForExplicitApproval).toBe(false)
-    const ids = original.warnings.map((w) => w.id)
-    const reviewed = validatePlanResponse(request, JSON.stringify(response), {
-      acknowledgedWarningIds: ids,
-      warningRationale: 'Athlete reviewed the uncheckable duration.',
-    })
-    expect(reviewed.valid && reviewed.preview.review).toMatchObject({
-      readyForExplicitApproval: true,
-      approved: false,
-      published: false,
-      warningRationale: 'Athlete reviewed the uncheckable duration.',
-    })
+    expect(original.warnings).toEqual([])
+    expect(original.review.readyForExplicitApproval).toBe(true)
     response.workouts[0].definition.steps = [
       {
         type: 'step',
@@ -154,22 +143,14 @@ describe('RUN-36 shared contract and workload validation', () => {
         target: { type: 'free' },
       },
     ]
-    const changed = validatePlanResponse(request, JSON.stringify(response), {
-      acknowledgedWarningIds: ids,
-    })
-    expect(changed.valid && changed.preview.review.readyForExplicitApproval).toBe(false)
+    const changed = validatePlanResponse(request, JSON.stringify(response))
+    expect(changed.valid && changed.preview.review.readyForExplicitApproval).toBe(true)
   })
   it.each([
     [
       'weekday',
       (r: ExchangeRequest) => {
         r.draft.constraints.availableWeekdays = [0]
-      },
-    ],
-    [
-      'max duration',
-      (r: ExchangeRequest) => {
-        r.draft.constraints.maxSessionMinutes = 10
       },
     ],
     [
@@ -182,12 +163,6 @@ describe('RUN-36 shared contract and workload validation', () => {
       'goal date',
       (r: ExchangeRequest) => {
         r.draft.constraints.eventDate = '2026-11-25'
-      },
-    ],
-    [
-      'weekly capacity',
-      (r: ExchangeRequest) => {
-        r.draft.constraints.sessionsPerWeek = 1
       },
     ],
   ])('blocks contradictory %s constraints regardless of acknowledgements', (_, patch) => {
@@ -312,7 +287,7 @@ describe('RUN-36 shared contract and workload validation', () => {
     const result = validatePlanResponse(request, JSON.stringify(response))
     expect(!result.valid && result.errors[0]).toMatchObject({ code: 'step_limit', path: [] })
   })
-  it('blocks inferred duration contradictions and warns when duration cannot be established', () => {
+  it('does not reject workouts based on inferred duration', () => {
     const request = initialFixture(owner)
     const response = initialResponseFixture()
     response.workouts[0].definition.steps = [
@@ -323,13 +298,13 @@ describe('RUN-36 shared contract and workload validation', () => {
       },
     ]
     const result = validatePlanResponse(request, JSON.stringify(response))
-    expect(!result.valid && result.errors[0].code).toBe('max_duration')
+    expect(result.valid).toBe(true)
     response.workouts[0].definition.steps = [
       { type: 'step', termination: { type: 'lap' }, target: { type: 'free' } },
     ]
-    expect(preview(request, response).warnings.map((w) => w.code)).toContain('duration_unknown')
+    expect(preview(request, response).warnings).toEqual([])
   })
-  it('keeps omitted refresh commitments and removes only explicit cancellations', () => {
+  it('keeps protected refresh commitments and removes omitted mutable commitments', () => {
     const request = refreshFixture(owner)
     const response = refreshResponseFixture()
     const value = preview(request, response)
@@ -344,9 +319,12 @@ describe('RUN-36 shared contract and workload validation', () => {
       request.currentApprovedRevision.workouts[1].lockedAt = lockedAt
       const before = JSON.stringify(request)
       const value = preview(request, refreshResponseFixture())
-      expect(value.sessions.find((s) => s.workoutId === fixtureId(201))?.estimate.stepCount).toBe(
-        1000000,
-      )
+      if (lockedAt === null)
+        expect(value.sessions.find((s) => s.workoutId === fixtureId(201))).toBeUndefined()
+      else
+        expect(value.sessions.find((s) => s.workoutId === fixtureId(201))?.estimate.stepCount).toBe(
+          1000000,
+        )
       expect(value.sessions.map((s) => s.workoutId)).toContain(fixtureId(203))
       expect(JSON.stringify(request)).toBe(before)
     },

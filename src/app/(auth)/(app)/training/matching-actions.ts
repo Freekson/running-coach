@@ -4,17 +4,14 @@ import { z } from 'zod'
 import type { MatchingResult } from '@/lib/activity-matching'
 import { AccountUnavailableError, getCurrentUser } from '@/server/auth/current-user'
 import { getOwnerContext, OwnedResourceNotFoundError } from '@/server/authorization/ownership'
-import { ActivityMatchError, linkActivity, unlinkActivity } from '@/server/activity/matching'
+import { ActivityMatchError, chooseActivityMatch } from '@/server/activity/matching'
 import { PlanConflictError } from '@/server/plans/transaction'
 
-async function mutate(
-  operation: typeof linkActivity | typeof unlinkActivity,
-  input: unknown,
-): Promise<MatchingResult> {
+export async function linkActivityAction(input: unknown): Promise<MatchingResult> {
   try {
     const user = await getCurrentUser()
     if (!user) return { success: false, error: 'Sign in to match an activity.' }
-    await operation(getOwnerContext(user), input)
+    await chooseActivityMatch(getOwnerContext(user), input)
     return { success: true, data: undefined }
   } catch (error) {
     if (error instanceof AccountUnavailableError)
@@ -27,11 +24,4 @@ async function mutate(
       return { success: false, error: error.message }
     return { success: false, error: 'The activity link could not be saved. Reload and try again.' }
   }
-}
-
-export async function linkActivityAction(input: unknown) {
-  return mutate(linkActivity, input)
-}
-export async function unlinkActivityAction(input: unknown) {
-  return mutate(unlinkActivity, input)
 }

@@ -7,20 +7,17 @@ export function PlanHistorySkeleton() {
   return (
     <SkeletonRegion as="main" label="Loading training plan" className={styles.screen}>
       <Skeleton shape="short" />
-      <Skeleton shape="title" />
-      <Skeleton />
+      <header className={styles.historyHeader}>
+        <div className={styles.historyHeading}>
+          <Skeleton shape="title" />
+          <Skeleton />
+        </div>
+        <div className={styles.historyMenuSkeleton}>
+          <Skeleton shape="action" />
+        </div>
+      </header>
       <Card className={`${styles.card} ${styles.planActions}`}>
         <div className={styles.planActionRow}>
-          <div className={`${styles.planActionHeading} ${styles.planActionSkeleton}`}>
-            <Skeleton shape="short" />
-            <Skeleton />
-          </div>
-          <div className={styles.planActionControls}>
-            <Skeleton shape="action" />
-            <Skeleton shape="action" />
-          </div>
-        </div>
-        <div className={`${styles.planActionRow} ${styles.planActionDivider}`}>
           <div className={`${styles.planActionHeading} ${styles.planActionSkeleton}`}>
             <Skeleton shape="short" />
             <Skeleton />

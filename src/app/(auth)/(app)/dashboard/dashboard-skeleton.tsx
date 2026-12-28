@@ -24,7 +24,7 @@ export function DashboardSkeleton() {
             <span className={skeleton.greeting} />
             <span className={skeleton.subtitle} />
           </header>
-          <div className={styles.overviewGrid}>
+          <div className={styles.overviewSummary}>
             <Card className={styles.summary}>
               <div className={`${styles.period} ${skeleton.period}`}>
                 <span className={skeleton.line} />
@@ -40,61 +40,66 @@ export function DashboardSkeleton() {
                 ))}
               </div>
             </Card>
-            <Card className={styles.card}>
-              <div className={styles.cardHeader}>
-                <TitleSkeleton />
-                <span className={skeleton.control} />
-              </div>
-              <span className={skeleton.subtitle} />
-              <div className={skeleton.chart}>
-                {Array.from({ length: 8 }, (_, index) => (
-                  <span key={index} className={skeleton.column}>
-                    <span className={skeleton.bar} />
-                    <span className={skeleton.line} />
-                  </span>
-                ))}
-              </div>
-              <span className={skeleton.line} />
-            </Card>
-            <Card className={`${styles.card} ${styles.next}`}>
-              <TitleSkeleton />
-              <div className={styles.empty}>
-                <span className={skeleton.icon} />
-                <span className={skeleton.subtitle} />
-                <span className={skeleton.line} />
-                <span className={skeleton.subtitle} />
-              </div>
-            </Card>
           </div>
-          <div className={styles.detailsGrid}>
-            <Card className={styles.card}>
-              <div className={styles.cardHeader}>
-                <TitleSkeleton />
-                <span className={skeleton.shortLine} />
-              </div>
-              <div className={styles.activities}>
-                {Array.from({ length: 3 }, (_, index) => (
-                  <div key={index} className={styles.activity}>
-                    <span className={`${skeleton.icon} ${skeleton.activityIcon}`} />
-                    <div className={skeleton.activityCopy}>
+          <div className={styles.dashboardColumns}>
+            <div className={styles.dashboardColumn}>
+              <Card className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <TitleSkeleton />
+                  <span className={skeleton.control} />
+                </div>
+                <span className={skeleton.subtitle} />
+                <div className={skeleton.chart}>
+                  {Array.from({ length: 8 }, (_, index) => (
+                    <span key={index} className={skeleton.column}>
+                      <span className={skeleton.bar} />
                       <span className={skeleton.line} />
-                      <span className={skeleton.shortLine} />
+                    </span>
+                  ))}
+                </div>
+                <span className={skeleton.line} />
+              </Card>
+              <Card className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <TitleSkeleton />
+                  <span className={skeleton.shortLine} />
+                </div>
+                <div className={styles.activities}>
+                  {Array.from({ length: 3 }, (_, index) => (
+                    <div key={index} className={styles.activity}>
+                      <span className={`${skeleton.icon} ${skeleton.activityIcon}`} />
+                      <div className={skeleton.activityCopy}>
+                        <span className={skeleton.line} />
+                        <span className={skeleton.shortLine} />
+                      </div>
+                      <div className={`${styles.activityMetrics} ${skeleton.activityMetrics}`}>
+                        {Array.from({ length: 4 }, (_, metric) => (
+                          <span key={metric} className={skeleton.line} />
+                        ))}
+                      </div>
                     </div>
-                    <div className={`${styles.activityMetrics} ${skeleton.activityMetrics}`}>
-                      {Array.from({ length: 4 }, (_, metric) => (
-                        <span key={metric} className={skeleton.line} />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Card>
-            <HealthSnapshot data={null} asOfInstant="" variant="compact" loading />
+                  ))}
+                </div>
+              </Card>
+            </div>
+            <div className={styles.dashboardColumn}>
+              <Card className={styles.card}>
+                <TitleSkeleton />
+                <div className={styles.empty}>
+                  <span className={skeleton.subtitle} />
+                  <span className={skeleton.line} />
+                  <span className={skeleton.subtitle} />
+                </div>
+              </Card>
+              <HealthSnapshot
+                data={null}
+                asOfInstant=""
+                variant="compact"
+                loading
+                className={styles.fullWidthCard}
+              />
+            </div>
           </div>
-          <Card className={`${styles.card} ${styles.cardHeader}`}>
-            <TitleSkeleton />
-            <span className={skeleton.control} />
-          </Card>
         </div>
       </SkeletonRegion>
     </main>

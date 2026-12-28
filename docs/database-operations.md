@@ -17,6 +17,17 @@ retry behavior. Rolling application code back leaves the nullable column in
 place; do not remove it while the new code is deployed. If database recovery is
 needed, follow the normal backup and restore procedure rather than modifying
 approved plan history.
+
+`20261226120000_plan_pauses_and_refresh_drafts` adds the pause status, pause
+history, a default-false workout flag, and one resumable refresh draft per plan.
+Apply the migration and runtime grants before deploying the pause feature.
+The migration commits the enum value first so PostgreSQL can use it in the
+lifecycle constraint and replacement unique index. The remaining changes run
+in one transaction and take locks on `training_plans` and the draft tables.
+The draft cleanup keeps the latest unapproved refresh draft and retains all
+approved drafts and revisions.
+For an application rollback, close active pauses before deploying a version that
+predates the pause status. Keep pause history and the schema in place.
 The CLI rejects a direct URL whose host, port, database, or effective PostgreSQL
 schema does not match the runtime URL after removing Neon's `-pooler` suffix.
 This foundation uses only the `public` schema; a different `schema` URL
